@@ -1,0 +1,65 @@
+export const machines = [
+  {id:'CNC-01',name:'立式加工中心',kind:'mill',x:-7,z:5.5,runtime:'待机'},
+  {id:'CNC-02',name:'立式加工中心',kind:'mill',x:-7,z:-.5,runtime:'运行'},
+  {id:'CNC-04',name:'立式加工中心',kind:'mill',x:-7,z:-6.5,runtime:'告警'},
+  {id:'CNC-05',name:'数控车床',kind:'lathe',x:7,z:5.5,runtime:'待机'},
+  {id:'CNC-03',name:'数控车床',kind:'lathe',x:7,z:-.5,runtime:'未采集'},
+  {id:'QC-01',name:'终检工位',kind:'qc',x:7,z:-6.5,runtime:'人工工位'}
+];
+export const orders = [
+  {id:'MO-0248',name:'精密轴承座',customer:'启航精密',quantity:100,good:60,due:'2026-11-30',batch:20,operations:[
+    {name:'粗加工',machine:'CNC-01',state:'已完成',done:100},
+    {name:'精车',machine:'CNC-03',state:'执行中',done:80},
+    {name:'终检',machine:'QC-01',state:'待领',done:60}
+  ]},
+  {id:'MO-0249',name:'液压阀块',customer:'恒越传动',quantity:80,good:32,due:'2026-12-02',operations:[
+    {name:'铣削',machine:'CNC-02',state:'执行中',done:48},
+    {name:'终检',state:'待安排',done:32}
+  ]},
+  {id:'MO-0250',name:'安装连接板',customer:'启航精密',quantity:60,good:18,due:'2026-11-28',operations:[
+    {name:'钻孔',machine:'CNC-04',state:'异常',done:24,note:'换刀后首件待确认'},
+    {name:'终检',state:'待安排',done:18}
+  ]},
+  {id:'MO-0251',name:'定位轴套',customer:'恒越传动',quantity:40,good:0,due:'2026-12-04',operations:[
+    {name:'车削',state:'待安排',done:0},
+    {name:'终检',state:'待安排',done:0}
+  ]}
+];
+export const demoOrder = orders[0];
+export function readReport(){
+  try{
+    const data=JSON.parse(localStorage.getItem('workshop-demo-v1'));
+    if(data?.phase==='claimed') return {phase:'claimed'};
+    if(data?.phase==='reported' && Number.isInteger(data.good) && Number.isInteger(data.hold) &&
+      data.good>=0 && data.hold>=0 && data.good+data.hold===demoOrder.batch) return data;
+  }catch{}
+  return {phase:'ready'};
+}
+export function snapshot(report,custom=[]){
+  const reported=report.phase==='reported';
+  return [...orders,...custom].map(order=>{
+    const demo=order===demoOrder;
+    const good=order.good+(demo&&reported?report.good:0);
+    const hold=demo&&reported?report.hold:0;
+    const operations=order.operations.map(operation=>{
+      if(!demo||operation.machine!=='QC-01') return operation;
+      if(reported) return {...operation,done:operation.done+demoOrder.batch,state:hold?'待判定':'已完成'};
+      return {...operation,state:report.phase==='claimed'?'执行中':'待领'};
+    });
+    const state=order.lifecycle&&order.lifecycle!=='已发布'?order.lifecycle:operations.some(op=>op.state==='异常')?'受阻':hold?'待判定':good===order.quantity?'已完成':
+      (good>0||operations.some(op=>op.done>0||['执行中','异常','待判定','已完成'].includes(op.state)))?'生产中':'待开工';
+    return {...order,good,hold,state,operations,percent:Math.round(good/order.quantity*100)};
+  });
+}
+export function assignment(machineId,current){
+  let completed;
+  for(const order of current){
+    if(order.lifecycle&&order.lifecycle!=='已发布') continue;
+    for(const operation of order.operations){
+      if(operation.machine!==machineId||['待流转','待安排','待发布'].includes(operation.state)) continue;
+      if(operation.state!=='已完成') return {order,operation};
+      completed??={order,operation};
+    }
+  }
+  return completed??{};
+}

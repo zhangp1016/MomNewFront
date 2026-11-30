@@ -1,0 +1,20 @@
+{
+  "name": "minimom-workshop-demo",
+  "version": "0.25.0",
+  "description": "",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "preview": "vite preview",
+    "build:offline": "npm run build && node scripts/build-offline.mjs"
+  },
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  },
+  "private": true
+}

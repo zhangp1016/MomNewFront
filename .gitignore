@@ -1,0 +1,9 @@
+node_modules/
+dist/
+MiniMOM-Workshop-Demo.html
+.env
+.env.*
+!.env.example
+*.log
+
+node_modules
