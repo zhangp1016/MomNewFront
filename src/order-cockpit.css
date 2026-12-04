@@ -1,0 +1,192 @@
+:root {
+  --cockpit-surface:#122238;
+  --cockpit-card:#182e44;
+  --cockpit-accent:#79d4fa;
+  --cockpit-selected:#42b7ee;
+  --cockpit-teal:#32c9ac;
+  --cockpit-amber:#ffd181;
+  --cockpit-red:#ff9fa3;
+}
+[data-theme=light] {
+  --cockpit-surface:#f0f6fb;
+  --cockpit-card:#fff;
+  --cockpit-accent:#125f89;
+  --cockpit-selected:#1d81b4;
+  --cockpit-teal:#157d69;
+  --cockpit-amber:#875500;
+  --cockpit-red:#a62c3b;
+}
+#orders .list-head { gap:12px; margin-bottom:15px; }
+#orders .cockpit-new { background:#14699f; color:white; white-space:nowrap; }
+.cockpit-kpis {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(115px,1fr));
+  gap:10px;
+  margin-bottom:14px;
+}
+.cockpit-kpis button {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:7px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--cockpit-surface);
+  text-align:left;
+}
+.cockpit-kpis span { color:var(--muted); font-size:13px; }
+.cockpit-kpis strong { color:var(--cockpit-accent); font-size:25px; font-variant-numeric:tabular-nums; }
+.cockpit-kpis [data-tone=due] strong { color:var(--cockpit-amber); }
+.cockpit-kpis [data-tone=exception] strong { color:var(--cockpit-red); }
+.cockpit-kpis button:is(:hover,[aria-pressed=true]) {
+  border-color:var(--cockpit-selected);
+  background:color-mix(in srgb,var(--cockpit-selected) 14%,var(--cockpit-surface));
+}
+.cockpit-toolbar,.cockpit-date-controls {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.cockpit-toolbar {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:9px 10px;
+  background:var(--cockpit-surface);
+}
+.cockpit-filters,.cockpit-date-controls>div,.cockpit-results,.cockpit-risks {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.cockpit-filters label { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; }
+.cockpit-filters select,.cockpit-date-controls button {
+  padding:6px 8px;
+  max-width:180px;
+  color:inherit;
+  font:inherit;
+  background:var(--cockpit-card);
+  border:1px solid var(--line);
+  border-radius:6px;
+}
+.cockpit-results { color:var(--muted); margin:12px 0; font-size:13px; }
+.cockpit-results button { color:var(--cockpit-accent); text-decoration:underline; }
+.cockpit-scroll { overflow:auto; padding-bottom:5px; scrollbar-width:thin; }
+.cockpit-board {
+  display:grid;
+  grid-auto-flow:column;
+  grid-auto-columns:minmax(175px,1fr);
+  gap:10px;
+  align-items:stretch;
+}
+.cockpit-board:has(>.cockpit-lane:only-child) { grid-auto-columns:minmax(0,1fr); }
+.cockpit-board:has(>.cockpit-lane:only-child) .cockpit-cards {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,215px),1fr));
+}
+.cockpit-lane {
+  min-height:385px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--cockpit-surface);
+}
+.cockpit-lane h2 {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin:0;
+  padding:11px 10px;
+  font-size:14px;
+  border-bottom:1px solid var(--line);
+}
+.cockpit-lane h2 b { color:var(--cockpit-accent); font-variant-numeric:tabular-nums; }
+.cockpit-cards { padding:7px; display:flex; flex-direction:column; gap:8px; }
+.cockpit-no-cards { padding:6px; color:var(--muted); font-size:12px; }
+.cockpit-card { border:1px solid var(--line); border-radius:8px; background:var(--cockpit-card); }
+.cockpit-card:is(:hover,[data-selected=true]) { border-color:var(--cockpit-selected); }
+.cockpit-card-main { display:grid; gap:8px; width:100%; text-align:left; padding:10px; border-radius:8px; }
+.cockpit-card-main progress { display:block; height:5px; }
+.cockpit-card-top,.cockpit-card-meta,.cockpit-card-foot {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:5px;
+  flex-wrap:wrap;
+}
+.cockpit-card-top strong { color:var(--cockpit-accent); font-size:13px; overflow-wrap:anywhere; }
+.cockpit-card-top .pill { font-size:11px; padding:2px 5px; }
+.cockpit-product { overflow-wrap:anywhere; font-size:14px; }
+.cockpit-card-meta,.cockpit-card-foot { color:var(--muted); font-size:11px; }
+.cockpit-card-foot { padding:5px 10px; border-top:1px solid var(--line); }
+.cockpit-card-foot button { padding:4px 1px; color:var(--cockpit-accent); }
+.cockpit-risk {
+  display:inline-block;
+  padding:3px 6px;
+  border-radius:5px;
+  font-size:11px;
+  white-space:nowrap;
+  color:var(--cockpit-amber);
+  background:color-mix(in srgb,var(--cockpit-amber) 13%,transparent);
+}
+.cockpit-risk[data-tone=danger] {
+  color:var(--cockpit-red);
+  background:color-mix(in srgb,var(--cockpit-red) 13%,transparent);
+}
+.cockpit-table td:first-child button { padding:0; color:var(--cockpit-accent); }
+.cockpit-table tbody tr { cursor:pointer; }
+.cockpit-table tbody tr:is(:hover,[data-selected=true]),.cockpit-date-row[data-selected=true] {
+  background:color-mix(in srgb,var(--cockpit-selected) 12%,var(--cockpit-surface));
+}
+.cockpit-context { padding:11px; border:1px solid var(--line); border-radius:8px; background:var(--cockpit-surface); }
+.cockpit-context>div { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.cockpit-context p { margin:8px 0 0; font-size:13px; }
+.cockpit-date-controls { margin-bottom:9px; font-size:12px; }
+.cockpit-date-legend span { display:flex; align-items:center; gap:6px; color:var(--muted); }
+.cockpit-date-legend span::before { content:""; display:inline-block; width:14px; height:7px; }
+.cockpit-date-legend .plan::before { border:1px solid var(--cockpit-accent); }
+.cockpit-date-legend .actual::before { background:var(--cockpit-teal); }
+.cockpit-date-legend .forecast::before { border:1px dashed var(--cockpit-amber); }
+.cockpit-date-legend .due::before { width:7px; background:var(--cockpit-red); transform:rotate(45deg); }
+.cockpit-date-legend .delivered::before { width:7px; border-radius:50%; background:var(--cockpit-teal); }
+.cockpit-dates { min-width:900px; border:1px solid var(--line); border-radius:8px; background:var(--cockpit-surface); overflow:hidden; }
+.cockpit-date-heading,.cockpit-date-row { display:grid; grid-template-columns:248px minmax(0,1fr); }
+.cockpit-date-heading { background:var(--cockpit-card); align-items:stretch; font-size:12px; }
+.cockpit-date-heading>b { align-self:center; padding:10px; }
+.cockpit-date-heading>div { display:grid; grid-template-columns:repeat(14,minmax(0,1fr)); }
+.cockpit-date-heading span { display:grid; align-content:center; min-height:41px; border-left:1px solid var(--line); text-align:center; }
+.cockpit-date-heading span.today { color:var(--cockpit-accent); background:color-mix(in srgb,var(--cockpit-selected) 16%,transparent); }
+.cockpit-date-row { border-top:1px solid var(--line); }
+.cockpit-date-row button { display:grid; gap:4px; text-align:left; padding:8px 10px; }
+.cockpit-date-row button>span { display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap; font-size:12px; }
+.cockpit-date-row button b { color:var(--cockpit-accent); font-size:13px; }
+.cockpit-date-track {
+  position:relative;
+  border-left:1px solid var(--line);
+  background-image:linear-gradient(to right,transparent calc(100% - 1px),var(--line) calc(100% - 1px));
+  background-size:calc(100% / var(--days)) 100%;
+}
+.cockpit-today-band { position:absolute; inset:0 auto 0 var(--pos); width:calc(100% / var(--days)); background:color-mix(in srgb,var(--cockpit-selected) 14%,transparent); }
+.cockpit-date-bar { position:absolute; left:var(--from); width:calc(var(--to) - var(--from)); border-radius:3px; }
+.cockpit-date-bar.plan { top:22%; height:19%; border:1px solid var(--cockpit-accent); }
+.cockpit-date-bar.actual { top:48%; height:12%; background:var(--cockpit-teal); }
+.cockpit-date-point { position:absolute; left:var(--pos); top:75%; width:9px; height:9px; border-radius:50%; transform:translate(-50%,-50%); }
+.cockpit-date-point.due { top:32%; border-radius:1px; transform:translate(-50%,-50%) rotate(45deg); background:var(--cockpit-red); }
+.cockpit-date-point.forecast { top:75%; border:2px dashed var(--cockpit-amber); border-radius:1px; }
+.cockpit-date-point.registered { top:75%; background:var(--muted); width:6px; height:6px; }
+.cockpit-date-point.delivered { top:92%; background:var(--cockpit-teal); }
+.cockpit-date-empty,.cockpit-date-note { color:var(--muted); font-size:12px; }
+.cockpit-date-empty { position:absolute; left:10px; top:40%; }
+.cockpit-date-note { margin:9px 0 0; }
+@media(max-width:1050px) {
+  body[data-page=orders][data-detail=true] #orders { right:24px; }
+}
+@media(max-width:700px) {
+  body[data-page=orders][data-detail=true] #orders { right:10px; }
+  #orders .list-head h1 { font-size:19px; }
+  .cockpit-kpis { gap:6px; }
+  .cockpit-kpis button { padding:8px; }
+}

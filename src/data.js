@@ -7,20 +7,20 @@ export const machines = [
   {id:'QC-01',name:'终检工位',kind:'qc',x:7,z:-6.5,runtime:'人工工位'}
 ];
 export const orders = [
-  {id:'MO-0248',name:'精密轴承座',customer:'启航精密',quantity:100,good:60,due:'2026-11-30',batch:20,operations:[
+  {id:'MO-0248',name:'精密轴承座',customer:'启航精密',quantity:100,good:60,due:'2026-11-30',schedule:{planStart:'2026-11-24',planEnd:'2026-11-29',actualStart:'2026-11-25'},batch:20,operations:[
     {name:'粗加工',machine:'CNC-01',state:'已完成',done:100},
     {name:'精车',machine:'CNC-03',state:'执行中',done:80},
     {name:'终检',machine:'QC-01',state:'待领',done:60}
   ]},
-  {id:'MO-0249',name:'液压阀块',customer:'恒越传动',quantity:80,good:32,due:'2026-12-02',operations:[
+  {id:'MO-0249',name:'液压阀块',customer:'恒越传动',quantity:80,good:32,due:'2026-12-02',schedule:{planStart:'2026-11-28',planEnd:'2026-12-01',actualStart:'2026-11-29',forecast:'2026-12-05'},operations:[
     {name:'铣削',machine:'CNC-02',state:'执行中',done:48},
     {name:'终检',state:'待安排',done:32}
   ]},
-  {id:'MO-0250',name:'安装连接板',customer:'启航精密',quantity:60,good:18,due:'2026-11-28',operations:[
+  {id:'MO-0250',name:'安装连接板',customer:'启航精密',quantity:60,good:18,due:'2026-11-28',schedule:{planStart:'2026-11-22',planEnd:'2026-11-27',actualStart:'2026-11-24'},operations:[
     {name:'钻孔',machine:'CNC-04',state:'异常',done:24,note:'换刀后首件待确认'},
     {name:'终检',state:'待安排',done:18}
   ]},
-  {id:'MO-0251',name:'定位轴套',customer:'恒越传动',quantity:40,good:0,due:'2026-12-04',operations:[
+  {id:'MO-0251',name:'定位轴套',customer:'恒越传动',quantity:40,good:0,due:'2026-12-04',schedule:{planStart:'2026-12-02',planEnd:'2026-12-04'},operations:[
     {name:'车削',state:'待安排',done:0},
     {name:'终检',state:'待安排',done:0}
   ]}
