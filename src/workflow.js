@@ -278,7 +278,7 @@ function sampleOrders(){
   return [draft,ready,{...finished,lifecycle:'已发布',good:20,operations:finished.operations.map(op=>({...op,state:'已完成',done:20})),history:[...finished.history,{action:'预置完工',time:'2026-11-25'}]}];
 }
 
-export function advanceProductionTask(order,current){
+export function advanceProductionTask(order,current,execution){
   if(!order||order.lifecycle!=='已发布')throw new Error('订单尚未发布生产。');
   const index=order.operations.findIndex(op=>op.state!=='已完成');
   if(index<0)return order;
@@ -303,9 +303,15 @@ export function advanceProductionTask(order,current){
     if(next)next.state=busy(next.machine)?'待安排':'待领';
     else good=order.quantity;
   }else throw new Error('当前工序状态不支持直接报工。');
-  const history=appendHistory(order,op.name+' · '+operations[index].state);
+  if(execution&&op.state!=='执行中'){
+    operations[index].state='执行中';
+    operations[index].operator=execution.actor;
+    operations[index].startedBy??=execution.actor;
+    operations[index].startedAt??=execution.time;
+  }
+  const history=appendHistory(order,op.name+' · '+operations[index].state,execution?.actor);
   const reports=op.state==='执行中'?[...(order.reports??[]),{
-    time:history.at(-1).time,recordedAt:Date.now(),operation:op.name,machine:op.machine,quantity:order.quantity
+    time:history.at(-1).time,recordedAt:Date.now(),operation:op.name,machine:op.machine,quantity:order.quantity,operator:execution?.actor
   }]:order.reports;
   return {...order,operations,good,history,reports};
 }

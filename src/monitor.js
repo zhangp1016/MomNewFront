@@ -1,7 +1,7 @@
 import { blocksFor, motionAt, duration } from './demo-motion.js';
 import { escapeHtml, demoProgram, filesFor } from './workflow.js';
 import { assignment } from './data.js';
-const operators={'CNC-01':'李师傅','CNC-02':'王师傅','CNC-03':'张师傅','CNC-04':'赵师傅','QC-01':'陈师傅'};
+import { taskOwner } from './shop-duty.js';
 export function monitorStatus(machine,orders){
   const {order,operation}=assignment(machine.id,orders);
   const executing=operation?.state==='执行中',fault=operation?.state==='异常';
@@ -13,7 +13,7 @@ export function monitorStatus(machine,orders){
   const seed=['MO-0248','MO-0249','MO-0250'].includes(order?.id);
   const program=operation?.program??(seed&&machine.kind!=='qc'?demoProgram(order.id,order.operations.indexOf(operation)):null);
   const attachment=program&&order?filesFor(item??order).find(f=>f.kind==='program'&&f.name===program.name&&f.version===program.version):null;
-  return {order,operation,route,batchQuantity,processVersion:item?.processVersion??order?.processVersion,program,attachment,operator:active?operators[machine.id]??'待确认':'—',remaining,executing,fault,source:'本地模拟 · 实际设备未连接'};
+  return {order,operation,route,batchQuantity,processVersion:item?.processVersion??order?.processVersion,program,attachment,operator:active?taskOwner(operation)??'待确认':'—',remaining,executing,fault,source:'本地模拟 · 实际设备未连接'};
 }
 export function readings(machine,status,tick,paused=false){
   const available=machine.kind!=='qc'&&status.executing&&!paused;

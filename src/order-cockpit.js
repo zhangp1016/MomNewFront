@@ -33,7 +33,7 @@ export function cockpitContext(order){
   const next={
     register:'补齐基础信息并登记',
     prepare:'关联已发布的工艺版本',
-    arrange:order.lifecycle&&order.lifecycle!=='已发布'?'核对工艺与工位后发布生产':operation?.state==='待领'?'等待工位领单':'安排开工工位',
+    arrange:order.lifecycle&&order.lifecycle!=='已发布'?'核对工艺与工位后发布生产':operation?.state==='待领'?'等待工位开工':'安排开工工位',
     production:operation?.state==='异常'?'确认异常原因并协调恢复':order.state==='待判定'?'处理待判定数量':'跟进批次与报工',
     complete:'等待交付',
     delivered:'交付完成'

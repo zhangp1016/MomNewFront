@@ -109,10 +109,10 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
         ${batch.released?route(batch.operations,batch.quantity):'<p class="muted">待下达</p>'}</div>`).join(''):'<p class="muted">暂无加工批次</p>'}
       </section>`).join(''):route(operations,order.quantity)}</article>
     <article class="order-work-card"><h2>报工记录</h2>${reports.length?`<div class="table-wrap"><table><thead><tr>
-      <th>时间</th><th>产品 / 批次</th><th>工序</th><th>工位</th><th>处理件数</th><th>待判定</th>
+      <th>时间</th><th>产品 / 批次</th><th>工序</th><th>工位</th><th>操作人</th><th>处理件数</th><th>待判定</th>
       </tr></thead><tbody>${reports.slice().sort((a,b)=>(b.recordedAt??0)-(a.recordedAt??0)).map(report=>`<tr>
       <td>${esc(report.time??'时间未记录')}</td><td>${esc(report.product??order.name)}${report.batch?' · '+report.batch:''}</td>
-      <td>${esc(report.operation)}</td><td>${esc(report.machine??'—')}</td><td>${report.quantity}</td><td>${report.hold??'—'}</td></tr>`).join('')}</tbody></table></div>`:
+      <td>${esc(report.operation)}</td><td>${esc(report.machine??'—')}</td><td>${esc(report.operator??'未记录')}</td><td>${report.quantity}</td><td>${report.hold??'—'}</td></tr>`).join('')}</tbody></table></div>`:
       '<p class="muted">暂无逐笔报工记录。已有加工数量可在工序中查看。</p>'}</article></div>`;
   const technical=`<article class="order-work-card">${order.items?itemControls():`<h2>产品与技术准备</h2>
     <p>${esc(order.name)} · ${esc(order.processVersion??'工艺版本未登记')}</p>${renderFiles(order)}

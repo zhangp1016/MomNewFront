@@ -32,7 +32,7 @@ export const demoOrder = orders[0];
 export function readReport(){
   try{
     const data=JSON.parse(localStorage.getItem('workshop-demo-v1'));
-    if(data?.phase==='claimed') return {phase:'claimed'};
+    if(data?.phase==='claimed') return data;
     if(data?.phase==='reported' && Number.isInteger(data.good) && Number.isInteger(data.hold) &&
       data.good>=0 && data.hold>=0 && data.good+data.hold===demoOrder.batch) return data;
   }catch{}
@@ -47,13 +47,13 @@ export function snapshot(report,custom=[]){
     const hold=demo&&reported?report.hold:0;
     const operations=order.operations.map(operation=>{
       if(!demo||operation.machine!=='QC-01') return operation;
-      if(reported) return {...operation,done:operation.done+demoOrder.batch,state:hold?'待判定':'已完成'};
-      return {...operation,state:report.phase==='claimed'?'执行中':'待领'};
+      if(reported) return {...operation,done:operation.done+demoOrder.batch,state:hold?'待判定':'已完成',operator:report.operator,startedAt:report.startedAt};
+      return {...operation,state:report.phase==='claimed'?'执行中':'待领',operator:report.operator,startedAt:report.startedAt};
     });
     const state=order.lifecycle&&order.lifecycle!=='已发布'?order.lifecycle:operations.some(op=>op.state==='异常')?'受阻':hold?'待判定':good===order.quantity?'已完成':
       (good>0||operations.some(op=>op.done>0||['执行中','异常','待判定','已完成'].includes(op.state)))?'生产中':'待开工';
     const reports=demo&&reported?[{
-      time:report.time,recordedAt:report.recordedAt,operation:'终检',machine:'QC-01',quantity:demoOrder.batch,hold
+      time:report.time,recordedAt:report.recordedAt,operation:'终检',machine:'QC-01',operator:report.operator,quantity:demoOrder.batch,hold
     }]:order.reports;
     const history=demo&&reported&&report.time?[...(order.history??[]),{
       time:report.time,action:'终检报工',note:report.good+' 件合格 · '+hold+' 件待判定'

@@ -11,7 +11,7 @@ export function availableAt(batch,index){
   return Math.max(0,upstream-batch.operations[index].done);
 }
 
-export function updateBatchTask(batch,index,state,done,stationBusy,entry){
+export function updateBatchTask(batch,index,state,done,stationBusy,entry,execution){
   const op=batch.operations[index];
   if(!batch.released||!op||op.state!==state||op.done!==done){
     throw new Error('工序状态或数量已变化，请重新查看现场任务。');
@@ -22,7 +22,7 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry){
   let {good,hold=0,reports=[],rechecks=[]}=batch;
   if(entry){
     const {quantity,held,time,recordedAt}=entry;
-    if(state!=='执行中') throw new Error('请先领取工序任务。');
+    if(state!=='执行中') throw new Error('请先确认开工。');
     const available=availableAt(batch,index);
     if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>available){
       throw new Error('报工数量须为正整数，且不能超过当前可加工数。');
@@ -39,12 +39,17 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry){
     const reinspection=final?consumeRechecks(rechecks,quantity):null;
     if(reinspection) rechecks=reinspection.pending;
     reports=[...reports,{quantity,hold:final?held:undefined,time,recordedAt,operation:op.name,
-      machine:op.machine,inspection:final,available:final?available:undefined,reinspection:reinspection?.sources}];
+      machine:op.machine,operator:execution?.actor,inspection:final,available:final?available:undefined,reinspection:reinspection?.sources}];
   }else{
-    if(state!=='待安排'&&state!=='待领') throw new Error('当前工序不可安排或领单。');
+    if(state!=='待安排'&&state!=='待领') throw new Error('当前工序无法开工。');
     if(!availableAt(batch,index)) throw new Error('上道工序暂未流转可加工数量。');
     if(stationBusy(op.machine,index)) throw new Error(op.machine+' 已被其他任务占用。');
-    target.state=state==='待安排'?'待领':'执行中';
+    target.state=execution||state==='待领'?'执行中':'待领';
+    if(execution){
+      target.operator=execution.actor;
+      target.startedBy??=execution.actor;
+      target.startedAt??=execution.time;
+    }
   }
   return {...batch,operations,good,hold,reports,rechecks};
 }
