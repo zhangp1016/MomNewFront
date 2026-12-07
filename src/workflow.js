@@ -63,7 +63,7 @@ export function processEditor(order){
   <h3>关联资料</h3><p class="muted">本浏览器内保存附件，单笔合计上限 2 MB。</p>${docRows}
   <p id="edit-error" role="alert"></p><button class="primary" type="submit">保存工艺草稿</button></form>`;
 }
-function readFile(file){
+export function readFile(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(reader.result.split(',')[1]);

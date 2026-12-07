@@ -1,3 +1,4 @@
+import { renderInspection } from './inspection-view.js';
 import { deliveryStatus } from './order-fulfillment.js';
 import { escapeHtml as esc, renderFiles } from './workflow.js';
 import { orderItems, itemPhase } from './order-items.js';
@@ -82,20 +83,9 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
   const technical=`<article class="order-work-card">${order.items?itemControls('technical'):`<h2>产品与技术准备</h2>
     <p>${esc(order.name)} · ${esc(order.processVersion??'工艺版本未登记')}</p>${renderFiles(order)}
     ${button('打开快捷详情','order',order.id)}`}</article>`;
-  const pendingInspection=order.items?items.flatMap(item=>item.batches.filter(batch=>batch.hold).map(batch=>({item,batch}))):[];
-  const quality=`<div class="order-work-stack"><article class="order-work-card"><h2>异常与待判定</h2>
-    ${exceptions.length?`<ul>${exceptions.map(op=>`<li>${esc(op.productName??order.name)} · ${esc(op.name)} ·
-      ${esc(op.note??op.state)} ${op.machine?button(esc(op.machine),'locate-machine',esc(op.machine)):''}</li>`).join('')}</ul>`:''}
-    ${order.hold?`<p>${order.hold} 件待判定</p>`:(!exceptions.length?'<p class="muted">暂无异常</p>':'')}
-    ${pendingInspection.map(({item,batch})=>`<form class="inspection-form fulfillment-form" data-id="${esc(order.id)}" data-item="${esc(item.id)}" data-batch="${esc(batch.id)}">
-      <b>${esc(item.name)} · 批次 ${batch.number} · ${batch.hold} 件待判定</b>
-      <label>处理数量<input name="quantity" type="number" min="1" max="${batch.hold}" value="${batch.hold}" step="1" required></label>
-      <label>处理方式<select name="decision"><option value="accept">确认合格</option><option value="recheck">返工后复检</option></select></label>
-      <label>判定说明<input name="reason" maxlength="160" required></label>
-      <button type="submit" class="workflow-button">提交判定</button><p class="fulfillment-error" role="alert"></p>
-      </form>`).join('')}
-    ${order.hold&&!pendingInspection.length?'<p class="muted">预置终检记录可在现场任务查看。</p>':''}
-    </article><article class="order-work-card"><h2>处理记录</h2>${records(history.filter(entry=>entry.action.startsWith('质量判定')))}</article></div>`;
+  const legacyQualityHistory=history.filter(entry=>entry.action.startsWith('质量判定')&&!entry.inspectionRecord);
+  const quality=tab==='quality'?renderInspection(order,exceptions,button,
+    legacyQualityHistory.length?records(legacyQualityHistory):''):'';
   const status=deliveryStatus(order);
   const shippable=status.filter(row=>row.available);
   const completed=status.reduce((total,row)=>total+row.shipped,0);

@@ -1,3 +1,4 @@
+import { consumeRechecks, inspectionPending } from './inspection-records.js';
 import { dateIndex, localDay } from './order-timeline.js';
 
 const stationStates=new Set(['待领','执行中','异常']);
@@ -18,11 +19,12 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry){
   const operations=batch.operations.map(value=>({...value}));
   const target=operations[index];
   const final=index===operations.length-1;
-  let {good,hold=0,reports=[]}=batch;
+  let {good,hold=0,reports=[],rechecks=[]}=batch;
   if(entry){
     const {quantity,held,time,recordedAt}=entry;
     if(state!=='执行中') throw new Error('请先领取工序任务。');
-    if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>availableAt(batch,index)){
+    const available=availableAt(batch,index);
+    if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>available){
       throw new Error('报工数量须为正整数，且不能超过当前可加工数。');
     }
     if(!Number.isSafeInteger(held)||held<0||held>quantity||(!final&&held)){
@@ -34,18 +36,21 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry){
     if(next?.state==='待流转'&&target.done>next.done) next.state='待安排';
     if(target.done===batch.quantity) target.state=final&&hold?'待判定':'已完成';
     else if(!availableAt({...batch,operations},index)) target.state='待流转';
-    reports=[...reports,{quantity,hold:final?held:undefined,time,recordedAt,operation:op.name,machine:op.machine}];
+    const reinspection=final?consumeRechecks(rechecks,quantity):null;
+    if(reinspection) rechecks=reinspection.pending;
+    reports=[...reports,{quantity,hold:final?held:undefined,time,recordedAt,operation:op.name,
+      machine:op.machine,inspection:final,available:final?available:undefined,reinspection:reinspection?.sources}];
   }else{
     if(state!=='待安排'&&state!=='待领') throw new Error('当前工序不可安排或领单。');
     if(!availableAt(batch,index)) throw new Error('上道工序暂未流转可加工数量。');
     if(stationBusy(op.machine,index)) throw new Error(op.machine+' 已被其他任务占用。');
     target.state=state==='待安排'?'待领':'执行中';
   }
-  return {...batch,operations,good,hold,reports};
+  return {...batch,operations,good,hold,reports,rechecks};
 }
 
-export function resolveInspection(batch,quantity,decision){
-  if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>(batch.hold??0)){
+export function resolveInspection(batch,quantity,decision,{report=-1,reason='',time=''}={}){
+  if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>inspectionPending(batch,report)){
     throw new Error('处理数量须为正整数，且不能超过当前待判定数。');
   }
   if(!['accept','recheck'].includes(decision)) throw new Error('请选择处理方式。');
@@ -60,7 +65,9 @@ export function resolveInspection(batch,quantity,decision){
     final.done-=quantity;
     if(['待判定','待流转'].includes(final.state)) final.state='待安排';
   }
-  return {...batch,operations,hold,good};
+  const dispositions=[...(batch.dispositions??[]),{report,quantity,decision,reason,time}];
+  const rechecks=decision==='recheck'?[...(batch.rechecks??[]),{report,quantity}]:batch.rechecks;
+  return {...batch,operations,hold,good,dispositions,rechecks};
 }
 
 export function deliveryStatus(order){

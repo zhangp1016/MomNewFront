@@ -116,3 +116,17 @@ body[data-page=order-workspace] #world { visibility:hidden; }
 .partial-report small { flex-basis:100%; }
 .task-card .partial-report label { width:95px; margin:0; font-size:12px; }
 .task-card .partial-report input { padding:5px; }
+
+.inspection-record { border:1px solid var(--line); border-radius:7px; padding:9px; margin-top:8px; }
+.inspection-record summary { cursor:pointer; }
+.inspection-record summary span { margin-left:8px; color:var(--muted); font-size:12px; }
+.inspection-measurements { flex-basis:100%; }
+.inspection-measurement {
+  display:grid; grid-template-columns:repeat(5,minmax(100px,1fr)) auto;
+  align-items:end; gap:6px; padding:6px 0;
+}
+.inspection-measurement label { min-width:0; }
+.inspection-measurements button { margin-top:6px; }
+@media(max-width:850px) {
+  .inspection-measurement { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
+}

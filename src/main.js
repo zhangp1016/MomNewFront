@@ -4,11 +4,13 @@ import productSamples from './assets/product-samples.png?inline';
 import {loadCategories,persistCategories,categoryKey,categoryPath,categoryIdFor,migrateCatalog,inCategory,categoryOptions,saveCategory,categoryEditor} from './categories.js';
 import './style.css';
 import { machines, demoOrder, readReport, snapshot, assignment } from './data.js';
-import { loadOrders, persistOrders, escapeHtml, filesFor, downloadFile, renderFiles, editor, operationRow, orderFromForm, transition, appendHistory, processEditor, processFromForm, loadVersions, persistVersions, processTransition, bindVersion, advanceProductionTask, processReadiness, processTemplate, compareVersions, nextProcessVersion, orderItemRow, itemVersionOptions, changeOrderItem, bindItemVersion, planItemBatches, releaseItemBatch } from './workflow.js';
+import { loadOrders, persistOrders, escapeHtml, filesFor, downloadFile, renderFiles, editor, operationRow, orderFromForm, transition, appendHistory, processEditor, processFromForm, loadVersions, persistVersions, processTransition, bindVersion, advanceProductionTask, processReadiness, processTemplate, compareVersions, nextProcessVersion, orderItemRow, itemVersionOptions, readFile, changeOrderItem, bindItemVersion, planItemBatches, releaseItemBatch } from './workflow.js';
 import { loadCatalog, persistCatalog, productEditor, productFromForm } from './catalog.js';
 import { renderCockpit, cockpitContext } from './order-cockpit.js';
 import './order-cockpit.css';
 import { orderItems } from './order-items.js';
+import { saveInspectionDetails } from './inspection-records.js';
+import { measurementRow } from './inspection-view.js';
 import { availableAt, deliveryRecord, occupiesStation, resolveInspection, updateBatchTask } from './order-fulfillment.js';
 import { renderOrderItems } from './order-items-view.js';
 import { dateIndex, localDay, orderStage } from './order-timeline.js';
@@ -878,6 +880,25 @@ document.addEventListener('click',async e=>{
       clearOrderFilters();openOrder(id);
     }catch(error){document.querySelector('#workflow-error').textContent=error.message;}
   }
+  if(action==='add-inspection-row'){
+    const rows=control.closest('form').querySelector('.inspection-measurements>div');
+    rows.insertAdjacentHTML('beforeend',measurementRow());
+    rows.lastElementChild.querySelector('[name=measureItem]').focus();
+    return;
+  }
+  if(action==='remove-inspection-row'){
+    const form=control.closest('form');
+    control.closest('.inspection-measurement').remove();
+    form.querySelector('[data-action=add-inspection-row]').focus();
+    return;
+  }
+  if(action==='download-inspection'){
+    const {id,item,batch,report}=control.dataset;
+    const target=byOrder(id)?.items?.find(line=>line.id===item)?.batches.find(entry=>entry.id===batch);
+    const attachment=target?.reports?.[Number(report)]?.details?.attachment;
+    if(attachment) downloadFile(attachment);
+    return;
+  }
   if(action==='production-task'){
     control.disabled=true;
     try{await writeOrder(()=>advanceTask(control.dataset));render();}
@@ -912,9 +933,10 @@ function updateOrderBatch(orderId,itemId,batchId,update){
   const next=changeOrderItem(order,itemId,line=>{
     const batch=line.batches.find(entry=>entry.id===batchId&&entry.released);
     if(!batch) throw new Error('批次尚未下达。');
-    const {updated,action,note}=update(batch);
+    const {updated,action,note,inspectionRecord}=update(batch);
     const detail=line.name+' · 批次 '+batch.number+(note?' · '+note:'');
     history=appendHistory(order,action,detail);
+    if(inspectionRecord) history.at(-1).inspectionRecord=true;
     return {...line,batches:line.batches.map(entry=>entry===batch?updated:entry)};
   });
   storeOrder({...next,history});
@@ -1027,6 +1049,52 @@ app.addEventListener('submit',async e=>{
     finally{submit.disabled=false;}
     return;
   }
+  if(e.target.matches('.inspection-record-form')){
+    e.preventDefault();
+    const form=e.target, submit=form.querySelector('[type=submit]');
+    if(submit.disabled)return;
+    submit.disabled=true;
+    const fields=new FormData(form);
+    const {id,item,batch,report,revision}=form.dataset;
+    const details={
+      inspector:fields.get('inspector').trim(),date:fields.get('date'),sent:Number(fields.get('sent')),document:fields.get('document').trim(),
+      measurements:[...form.querySelectorAll('.inspection-measurement')].map(row=>({
+        serial:row.querySelector('[name=serial]').value.trim(),
+        item:row.querySelector('[name=measureItem]').value.trim(),
+        requirement:row.querySelector('[name=requirement]').value.trim(),
+        actual:row.querySelector('[name=actual]').value.trim(),
+        result:row.querySelector('[name=result]').value
+      }))
+    };
+    try{
+      const file=fields.get('attachment');
+      let attachment;
+      if(file?.name){
+        if(!file.size||file.size>1024*1024||!/\.(pdf|png|jpe?g|txt|csv)$/i.test(file.name)){
+          throw new Error('请上传不超过 1 MB 的 PDF、图片、TXT 或 CSV 文件。');
+        }
+        attachment={name:file.name,content:await readFile(file)};
+      }
+      if(!form.isConnected) return;
+      await writeOrder(()=>updateOrderBatch(id,item,batch,target=>({
+        updated:saveInspectionDetails(target,Number(report),details,attachment,Number(revision)),
+        action:'保存检验记录',note:'终检记录 '+(Number(report)+1)+' · '+details.inspector
+      })));
+      render();
+      const updated=[...orderWorkspacePanel.querySelectorAll('.inspection-record-form')].find(node=>
+        node.dataset.batch===batch&&node.dataset.report===report);
+      if(updated){
+        updated.closest('details').open=true;
+        const message=document.createElement('p');
+        message.setAttribute('role','status');
+        message.textContent='检验记录已保存';
+        updated.append(message);
+      }
+    }catch(error){
+      if(form.isConnected) form.querySelector('.fulfillment-error').textContent=error.name==='QuotaExceededError'?'浏览器存储空间不足，请缩小附件后重试。':error.message;
+    }finally{submit.disabled=false;}
+    return;
+  }
   if(e.target.matches('.partial-report,.inspection-form,#order-delivery')){
     e.preventDefault();
     const form=e.target;
@@ -1047,7 +1115,10 @@ app.addEventListener('submit',async e=>{
           const reason=fields.get('reason').trim();
           if(!reason) throw new Error('请填写判定说明。');
           updateOrderBatch(id,item,batch,target=>({
-            updated:resolveInspection(target,quantity,decision),
+            updated:resolveInspection(target,quantity,decision,{
+              report:Number(form.dataset.report),reason,time:new Date().toLocaleString('zh-CN',{hour12:false})
+            }),
+            inspectionRecord:true,
             action:decision==='accept'?'质量判定 · 确认合格':'质量判定 · 返工复检',
             note:quantity+' 件 · '+reason
           }));
