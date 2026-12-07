@@ -1,3 +1,4 @@
+import { deliveryStatus } from './order-fulfillment.js';
 import { escapeHtml as esc } from './workflow.js';
 import { stages, orderStage, orderDates, orderRisks, localDay, isoDay } from './order-timeline.js';
 
@@ -44,6 +45,8 @@ export function cockpitContext(order){
     <p><small>下一步</small> ${next}</p></section>`;
 }
 
+const shippedCount=order=>deliveryStatus(order).reduce((sum,line)=>sum+line.shipped,0);
+
 function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilter}){
   return `<div class="cockpit-scroll"><div class="cockpit-board" aria-label="履约看板">${stages
     .filter(stage=>stageFilter==='all'||stage.id===stageFilter)
@@ -58,6 +61,7 @@ function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilte
               <small>${esc(order.customer)}</small>
               <span class="cockpit-card-meta"><span>交期 ${esc(order.due)}</span><span>${orderLabel(order)}</span></span>
               ${progress(order)}
+              ${shippedCount(order)?`<small>已交付 ${shippedCount(order)} / ${order.quantity} 件</small>`:''}
               ${risks.length?`<span class="cockpit-risks">${riskLabels(risks)}</span>`:''}
             </button>
             ${linked(order).length?`<div class="cockpit-card-foot"><small>${esc(linked(order).join(' · '))}</small>${button('车间定位','locate',esc(order.id))}</div>`:''}
@@ -72,7 +76,7 @@ function orderTable(rows,{selected,progress,orderLabel,badge,button,linked}){
       <td>${button(`<strong>${esc(order.id)}</strong>`,'order',esc(order.id))}<small>${esc(order.name)}</small></td>
       <td>${esc(order.customer)}</td><td>${esc(order.due)}</td><td>${badge(order.state)}<small>${stageLabel(stage)}</small></td>
       <td>${order.items?order.items.filter(item=>item.processVersionId).length+' / '+order.items.length+' 项就绪':order.processVersion?esc(order.processVersion):order.lifecycle&&order.lifecycle!=='已发布'?'待关联':'已准备'}</td>
-      <td class="table-progress">${orderLabel(order)}${progress(order)}</td>
+      <td class="table-progress">${orderLabel(order)}${progress(order)}${shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}</td>
       <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div></td>
       <td>${esc(linked(order).join(' · ')||'待分配')}</td>
       <td class="row-actions">${button('查看详情','order',esc(order.id))}${linked(order).length?button('车间定位','locate',esc(order.id)):''}</td>
@@ -103,7 +107,7 @@ function dateTimeline(rows,{offset,today,selected,orderLabel}){
       ${rows.map(({order,stage,dates,risks})=>{
         const running=order.operations.some(op=>op.state==='执行中')&&!risks.some(risk=>risk.type==='exception');
         const actualEnd=dates.actualEnd??(running?today:dates.lastOperation??dates.actualStart);
-        const hasMarker=[dates.due,dates.registered,dates.forecast,dates.delivered].some(day=>day!==null&&days.includes(day));
+        const hasMarker=[dates.due,dates.registered,dates.forecast,dates.delivered,...dates.shipments].some(day=>day!==null&&days.includes(day));
         const overlaps=(from,to)=>from!==null&&to!==null&&from<=to&&from<=end&&to>=start;
         const hasWindowData=hasMarker||overlaps(dates.planStart,dates.planEnd)||overlaps(dates.actualStart,actualEnd);
         return `<div class="cockpit-date-row" data-selected="${selected===order.id}">
@@ -111,7 +115,7 @@ function dateTimeline(rows,{offset,today,selected,orderLabel}){
           <span><span>${esc(order.name)}</span><small>${orderLabel(order)}</small></span><span><small>交期 ${esc(order.due)}</small>${riskLabels(risks)}</span></button>
           <div class="cockpit-date-track" style="--days:${windowDays}">
             ${todayBand}${bar(dates.planStart,dates.planEnd,'plan','计划生产')}${bar(dates.actualStart,actualEnd,'actual','实际生产')}
-            ${point(dates.registered,'registered','登记')}${point(dates.due,'due','要求交期')}${point(dates.forecast,'forecast','预计交付')}${point(dates.delivered,'delivered','实际交付')}
+            ${point(dates.registered,'registered','登记')}${point(dates.due,'due','要求交期')}${point(dates.forecast,'forecast','预计交付')}${dates.shipments.filter(day=>day!==dates.delivered).map(day=>point(day,'delivered','部分交付')).join('')}${point(dates.delivered,'delivered','交付完成')}
             ${hasWindowData?'':'<small class="cockpit-date-empty">本时间窗口无记录</small>'}
             ${dates.due!==null&&!days.includes(dates.due)?`<button class="cockpit-jump-due" data-action="order-due" data-id="${dates.due}">定位交期</button>`:''}
           </div></div>`;

@@ -1,15 +1,16 @@
+import { deliveryStatus } from './order-fulfillment.js';
 import { escapeHtml as esc, renderFiles } from './workflow.js';
 import { orderItems, itemPhase } from './order-items.js';
 import { orderStage, stages, orderDates, orderRisks, localDay, isoDay } from './order-timeline.js';
 
 const tabs=[
   ['overview','订单概览'],['technical','产品与技术准备'],['plan','生产计划'],
-  ['execution','生产执行'],['history','履约记录']
+  ['execution','生产执行'],['quality','质量与异常'],['delivery','交付记录'],['history','履约记录']
 ];
 const phaseLabels={prepare:'待技术准备',arrange:'生产安排',production:'生产执行',complete:'已完工'};
 const datesLabel=day=>day===null?'—':isoDay(day);
 
-export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabel,canPlan,itemControls}){
+export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabel,canPlan,canDeliver,itemControls}){
   const items=orderItems(order);
   const stage=orderStage(order);
   const dates=orderDates(order);
@@ -81,7 +82,40 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
   const technical=`<article class="order-work-card">${order.items?itemControls('technical'):`<h2>产品与技术准备</h2>
     <p>${esc(order.name)} · ${esc(order.processVersion??'工艺版本未登记')}</p>${renderFiles(order)}
     ${button('打开快捷详情','order',order.id)}`}</article>`;
-  const panels={overview,technical,plan,execution,history:`<article class="order-work-card"><h2>履约记录</h2>${records(history)}</article>`};
+  const pendingInspection=order.items?items.flatMap(item=>item.batches.filter(batch=>batch.hold).map(batch=>({item,batch}))):[];
+  const quality=`<div class="order-work-stack"><article class="order-work-card"><h2>异常与待判定</h2>
+    ${exceptions.length?`<ul>${exceptions.map(op=>`<li>${esc(op.productName??order.name)} · ${esc(op.name)} ·
+      ${esc(op.note??op.state)} ${op.machine?button(esc(op.machine),'locate-machine',esc(op.machine)):''}</li>`).join('')}</ul>`:''}
+    ${order.hold?`<p>${order.hold} 件待判定</p>`:(!exceptions.length?'<p class="muted">暂无异常</p>':'')}
+    ${pendingInspection.map(({item,batch})=>`<form class="inspection-form fulfillment-form" data-id="${esc(order.id)}" data-item="${esc(item.id)}" data-batch="${esc(batch.id)}">
+      <b>${esc(item.name)} · 批次 ${batch.number} · ${batch.hold} 件待判定</b>
+      <label>处理数量<input name="quantity" type="number" min="1" max="${batch.hold}" value="${batch.hold}" step="1" required></label>
+      <label>处理方式<select name="decision"><option value="accept">确认合格</option><option value="recheck">返工后复检</option></select></label>
+      <label>判定说明<input name="reason" maxlength="160" required></label>
+      <button type="submit" class="workflow-button">提交判定</button><p class="fulfillment-error" role="alert"></p>
+      </form>`).join('')}
+    ${order.hold&&!pendingInspection.length?'<p class="muted">预置终检记录可在现场任务查看。</p>':''}
+    </article><article class="order-work-card"><h2>处理记录</h2>${records(history.filter(entry=>entry.action.startsWith('质量判定')))}</article></div>`;
+  const status=deliveryStatus(order);
+  const shippable=status.filter(row=>row.available);
+  const completed=status.reduce((total,row)=>total+row.shipped,0);
+  const delivery=`<div class="order-work-stack"><article class="order-work-card"><h2>交付进度 · ${completed} / ${order.quantity} 件</h2>
+    <div class="table-wrap"><table><thead><tr><th>产品</th><th>要求数量</th><th>已合格</th><th>已交付</th><th>可交付</th></tr></thead>
+      <tbody>${status.map(({item,shipped,available})=>`<tr><td>${esc(item.name)}</td><td>${item.quantity}</td>
+      <td>${item.good}</td><td>${shipped}</td><td>${available}</td></tr>`).join('')}</tbody></table></div>
+    ${canDeliver&&shippable.length?`<form id="order-delivery" class="fulfillment-form" data-id="${esc(order.id)}">
+      <label>交付产品<select name="itemId">${shippable.map(({item,available})=>`<option value="${esc(item.id)}">${esc(item.name)} · 可交付 ${available} 件</option>`).join('')}</select></label>
+      <label>本次交付<input name="quantity" type="number" min="1" step="1" required></label>
+      <label>实际日期<input name="date" type="date" value="${isoDay(localDay())}" max="${isoDay(localDay())}" required></label>
+      <label>交付单号<input name="reference" maxlength="80"></label>
+      <button type="submit" class="workflow-button">登记交付</button><p class="fulfillment-error" role="alert"></p>
+    </form>`:canDeliver?'': '<p class="muted">'+(order.lifecycle==='草稿'?'请先登记订单。':'预置订单仅供查看。')+'</p>'}
+    </article><article class="order-work-card"><h2>历次交付</h2>
+    ${order.deliveries?.length?`<div class="table-wrap"><table><thead><tr><th>日期</th><th>交付单号</th><th>产品</th><th>数量</th></tr></thead>
+      <tbody>${order.deliveries.slice().reverse().map(entry=>`<tr><td>${esc(entry.date)}</td><td>${esc(entry.reference||'—')}</td>
+      <td>${esc(entry.product)}</td><td>${entry.quantity}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">暂无交付记录</p>'}
+    </article></div>`;
+  const panels={overview,technical,plan,execution,quality,delivery,history:`<article class="order-work-card"><h2>履约记录</h2>${records(history)}</article>`};
 
   return `<header class="order-work-header"><div>${button('‹ 返回订单驾驶舱','order-work-back')}
     <h1 tabindex="-1">${esc(order.id)}</h1><p>${esc(order.customer)}${order.customerNumber?' · '+esc(order.customerNumber):''} ${badge(order.state)}</p>

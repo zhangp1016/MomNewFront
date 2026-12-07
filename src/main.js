@@ -9,6 +9,7 @@ import { loadCatalog, persistCatalog, productEditor, productFromForm } from './c
 import { renderCockpit, cockpitContext } from './order-cockpit.js';
 import './order-cockpit.css';
 import { orderItems } from './order-items.js';
+import { availableAt, deliveryRecord, occupiesStation, resolveInspection, updateBatchTask } from './order-fulfillment.js';
 import { renderOrderItems } from './order-items-view.js';
 import { dateIndex, localDay, orderStage } from './order-timeline.js';
 import { orderWorkspace } from './order-workspace.js';
@@ -334,9 +335,10 @@ function renderOrderWorkspace(){
     return;
   }
   const controls={button,badge,progress,orderLabel};
-  const canPlan=custom.some(item=>item.id===order.id)&&!['register','complete','delivered'].includes(orderStage(order));
+  const editable=custom.some(item=>item.id===order.id);
+  const canPlan=editable&&!['register','complete','delivered'].includes(orderStage(order));
   orderWorkspacePanel.innerHTML=orderWorkspace(order,orderWorkspaceTab,{
-    ...controls,linked,canPlan,itemControls:view=>renderOrderItems(order,versions,controls,view)
+    ...controls,linked,canPlan,canDeliver:editable&&order.lifecycle!=='草稿',itemControls:view=>renderOrderItems(order,versions,controls,view)
   });
 }
 function clearPreview(){if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;previewFile=null;}
@@ -562,12 +564,28 @@ function renderPublishedTasks(){
   if(!tasks.length) return '';
   return `<article class="glass task-card"><h2>已发布生产任务</h2>
     ${tasks.map(({order,item,batch})=>{
-      const index=batch.operations.findIndex(op=>op.state!=='已完成');
-      const op=batch.operations[index];
-      const action={'待领':'领单','待安排':'安排工位','执行中':'整批完工'}[op?.state];
-      return `<div class="published-task"><strong>${order.id} · ${escapeHtml(item.name)}${item!==order?' · 批次 '+batch.number:''}</strong>
-        <small>${batch.quantity} 件 · ${op?escapeHtml(op.name+' · '+op.machine+' · '+op.state):'全部工序已完成'}</small>
-        ${action?`<button data-action="production-task" data-id="${order.id}" data-item="${item!==order?item.id:''}" data-batch="${item!==order?batch.id:''}" data-step="${index}" data-state="${op.state}">${action}</button>`:''}
+      const modern=item!==order;
+      const legacyStep=batch.operations.findIndex(op=>op.state!=='已完成');
+      const steps=batch.operations.map((op,index)=>{
+        if(!modern&&index!==legacyStep) return '';
+        if(modern&&op.state==='待流转') return '';
+        const attrs=`data-id="${order.id}" data-item="${modern?item.id:''}" data-batch="${modern?batch.id:''}" data-step="${index}" data-state="${op.state}" data-done="${op.done}"`;
+        const action={'待领':'领单','待安排':'安排工位','执行中':modern?null:'整批完工'}[op.state];
+        const available=modern?availableAt(batch,index):0;
+        const inspection=index===batch.operations.length-1;
+        return `<div class="site-operation"><small>${escapeHtml(op.name+' · '+op.machine+' · '+op.state)} · ${op.done}/${batch.quantity} 件</small>
+          ${action?`<button data-action="production-task" ${attrs}>${action}</button>`:''}
+          ${modern&&op.state==='执行中'?`<form class="partial-report" ${attrs}>
+            <small>可报工 ${available} 件</small>
+            <label>本次报工<input name="quantity" type="number" min="1" max="${available}" value="${available}" step="1" required></label>
+            ${inspection?'<label>待判定<input name="held" type="number" min="0" step="1" value="0" required></label>':''}
+            <button type="submit">提交报工</button><p class="fulfillment-error" role="alert"></p>
+          </form>`:''}</div>`;
+      }).join('');
+      return `<div class="published-task"><strong>${order.id} · ${escapeHtml(item.name)}${modern?' · 批次 '+batch.number:''}</strong>
+        <small>${batch.good} / ${batch.quantity} 件合格${batch.hold?' · '+batch.hold+' 件待判定':''}</small>
+        ${batch.operations.every(op=>op.state==='已完成')?'<small>全部工序已完成</small>':''}
+        ${steps}
         ${button('查看订单','operator-order',order.id)}</div>`;
     }).join('')}<p id="task-error" role="alert"></p></article>`;
 }
@@ -888,24 +906,39 @@ document.addEventListener('keydown',e=>{
     else if(drawer) closeDrawer();
   }
 });
-function advanceTask({id,item,batch,step,state}){
-  const order=custom.find(o=>o.id===id);
-  const advance=task=>{
-    const index=task?.operations.findIndex(op=>op.state!=='已完成');
-    if(!task||index!==Number(step)||task.operations[index]?.state!==state) throw new Error('任务状态已变化，请重新打开现场任务。');
-    return advanceProductionTask(task,current);
-  };
-  if(!item){storeOrder(advance(order));return;}
-  let history;
-  const next=changeOrderItem(order,item,line=>{
-    const target=line.batches.find(entry=>entry.id===batch&&entry.released);
-    if(!target) throw new Error('批次尚未下达。');
-    const updated=advance({...target,batchId:target.id,lifecycle:'已发布'});
-    const entry=updated.history.at(-1);
-    history=appendHistory(order,entry.action,line.name+' · 批次 '+target.number);
-    return {...line,batches:line.batches.map(entry=>entry===target?{...entry,operations:updated.operations,good:updated.good,history:updated.history,reports:updated.reports}:entry)};
+function updateOrderBatch(orderId,itemId,batchId,update){
+  const order=custom.find(entry=>entry.id===orderId);
+  let history=order?.history;
+  const next=changeOrderItem(order,itemId,line=>{
+    const batch=line.batches.find(entry=>entry.id===batchId&&entry.released);
+    if(!batch) throw new Error('批次尚未下达。');
+    const {updated,action,note}=update(batch);
+    const detail=line.name+' · 批次 '+batch.number+(note?' · '+note:'');
+    history=appendHistory(order,action,detail);
+    return {...line,batches:line.batches.map(entry=>entry===batch?updated:entry)};
   });
   storeOrder({...next,history});
+}
+
+function advanceTask({id,item,batch,step,state,done},entry){
+  const index=Number(step);
+  if(!item){
+    const order=custom.find(o=>o.id===id);
+    if(!order||entry||index!==order.operations.findIndex(op=>op.state!=='已完成')||order.operations[index]?.state!==state){
+      throw new Error('任务状态已变化，请重新打开现场任务。');
+    }
+    storeOrder(advanceProductionTask(order,current));
+    return;
+  }
+  const stationBusy=(machine,stepIndex)=>current.some(order=>order.operations.some(op=>
+    op.machine===machine&&occupiesStation(op)&&(op.batchId!==batch||op.step!==stepIndex)));
+  updateOrderBatch(id,item,batch,target=>{
+    const updated=updateBatchTask(target,index,state,Number(done),stationBusy,entry);
+    const operation=updated.operations[index];
+    const action=operation.name+' · '+(entry&&operation.state!=='已完成'?'部分报工':operation.state);
+    const note=entry?entry.quantity+' 件'+(entry.held?'，其中 '+entry.held+' 件待判定':''):'';
+    return {updated,action,note};
+  });
 }
 
 app.addEventListener('input',e=>{
@@ -992,6 +1025,47 @@ app.addEventListener('submit',async e=>{
       if(form.isConnected){selectedVersion=version.id;workspaceVersion=version.id;clearPreview();drawer='version';render();}
     }catch(error){if(form.isConnected)form.querySelector('#edit-error').textContent=error.message;}
     finally{submit.disabled=false;}
+    return;
+  }
+  if(e.target.matches('.partial-report,.inspection-form,#order-delivery')){
+    e.preventDefault();
+    const form=e.target;
+    const submit=form.querySelector('button[type=submit]');
+    if(submit.disabled)return;
+    const fields=new FormData(form);
+    const quantity=Number(fields.get('quantity'));
+    const {id,item,batch}=form.dataset;
+    submit.disabled=true;
+    try{
+      await writeOrder(()=>{
+        if(form.matches('.partial-report')){
+          const recordedAt=Date.now();
+          advanceTask(form.dataset,{quantity,held:Number(fields.get('held')??0),recordedAt,
+            time:new Date(recordedAt).toLocaleString('zh-CN',{hour12:false})});
+        }else if(form.matches('.inspection-form')){
+          const decision=fields.get('decision');
+          const reason=fields.get('reason').trim();
+          if(!reason) throw new Error('请填写判定说明。');
+          updateOrderBatch(id,item,batch,target=>({
+            updated:resolveInspection(target,quantity,decision),
+            action:decision==='accept'?'质量判定 · 确认合格':'质量判定 · 返工复检',
+            note:quantity+' 件 · '+reason
+          }));
+        }else{
+          const record=custom.find(order=>order.id===id),view=byOrder(id);
+          if(!record||!view||record.lifecycle==='草稿') throw new Error('该订单无法登记交付。');
+          const update=deliveryRecord(view,{itemId:fields.get('itemId'),quantity,date:fields.get('date'),
+            reference:fields.get('reference').trim()});
+          const last=update.deliveries.at(-1);
+          storeOrder({...record,...update,history:appendHistory(record,update.deliveredOn?'交付完成':'登记部分交付',
+            last.product+' · '+last.quantity+' 件 · '+last.date)});
+        }
+      });
+      render();
+    }catch(error){
+      const status=form.querySelector('.fulfillment-error');
+      if(form.isConnected) status.textContent=error.message;
+    }finally{submit.disabled=false;}
     return;
   }
   if(e.target.id==='order-schedule'){

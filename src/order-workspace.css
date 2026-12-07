@@ -89,3 +89,30 @@ body[data-page=order-workspace] #world { visibility:hidden; }
   #order-workspace { inset:106px 10px 10px; padding:12px; }
   body[data-page=order-workspace] #detail:not(.order-editor-wide) { width:calc(100% - 20px); }
 }
+
+.fulfillment-form {
+  display:flex;
+  align-items:end;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:10px 0 0;
+  margin-top:10px;
+  border-top:1px solid var(--line);
+}
+.fulfillment-form>b { flex-basis:100%; font-size:13px; }
+.fulfillment-form label { display:grid; gap:4px; color:var(--muted); font-size:12px; }
+.fulfillment-form :is(input,select) {
+  padding:6px;
+  max-width:100%;
+  border:1px solid var(--line);
+  border-radius:5px;
+  background:var(--cockpit-surface);
+  color:inherit;
+}
+.fulfillment-error { flex-basis:100%; color:var(--cockpit-red); font-size:12px; margin:0; }
+.fulfillment-error:empty { display:none; }
+.site-operation { margin:6px 0; padding:7px 0 3px; border-top:1px solid var(--line); }
+.partial-report { display:flex; align-items:end; flex-wrap:wrap; gap:7px; margin:4px 0; }
+.partial-report small { flex-basis:100%; }
+.task-card .partial-report label { width:95px; margin:0; font-size:12px; }
+.task-card .partial-report input { padding:5px; }

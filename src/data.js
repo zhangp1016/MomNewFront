@@ -1,4 +1,5 @@
 import { summarizeItems } from './order-items.js';
+import { occupiesStation } from './order-fulfillment.js';
 
 export const machines = [
   {id:'CNC-01',name:'立式加工中心',kind:'mill',x:-7,z:5.5,runtime:'待机'},
@@ -66,8 +67,8 @@ export function assignment(machineId,current){
     if(!order.items&&order.lifecycle&&order.lifecycle!=='已发布') continue;
     for(const operation of order.operations){
       if(operation.machine!==machineId||['待流转','待安排','待发布'].includes(operation.state)) continue;
-      if(operation.state!=='已完成') return {order,operation};
-      completed??={order,operation};
+      if(occupiesStation(operation)) return {order,operation};
+      if(operation.state==='已完成') completed??={order,operation};
     }
   }
   return completed??{};

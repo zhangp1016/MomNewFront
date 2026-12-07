@@ -39,7 +39,7 @@ export function orderDates(order){
   const datesFor=pattern=>history.filter(log=>pattern.test(log.action)).map(log=>dateIndex(log.time)).filter(day=>day!==null);
   const dates=order.schedule??{};
   const actualStart=dateIndex(dates.actualStart)??datesFor(/ · 执行中$/).at(0)??null;
-  const lastOperation=datesFor(/ · (执行中|已完成)$|预置完工/).at(-1)??null;
+  const lastOperation=datesFor(/ · (执行中|已完成|部分报工)$|预置完工|终检报工/).at(-1)??null;
   const actualEnd=dateIndex(dates.actualEnd)??(order.good>=order.quantity?lastOperation:null);
   return {
     due:dateIndex(order.due),
@@ -50,7 +50,8 @@ export function orderDates(order){
     actualEnd,
     lastOperation,
     forecast:dateIndex(dates.forecast),
-    delivered:dateIndex(order.deliveredOn)
+    delivered:dateIndex(order.deliveredOn),
+    shipments:[...new Set((order.deliveries??[]).map(entry=>dateIndex(entry.date)).filter(day=>day!==null))]
   };
 }
 
