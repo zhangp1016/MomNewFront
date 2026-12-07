@@ -29,6 +29,12 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
   const steps=stages.map(({id,label})=>`<li ${id===stage?'aria-current="step"':''}>${label}</li>`).join('');
   const phaseName=stages.find(({id})=>id===stage)?.label;
   const firstOp=operations.find(op=>op.state==='执行中'&&op.machine);
+  const waitingOp=operations.find(op=>op.state==='待安排')??operations.find(op=>op.state==='待领');
+  const readableArrangement=showArrangement(order,canPlan);
+  const demoWaiting=!canPlan&&stage==='arrange';
+  const waitingHint=waitingOp
+    ?`${esc(waitingOp.name)} · ${waitingOp.machine?esc(waitingOp.machine)+' · '+esc(waitingOp.state):'待分配工位'}`
+    :'';
   const reports=order.items?items.flatMap(item=>item.batches.flatMap(batch=>(batch.reports??[]).map(report=>({...report,product:item.name,batch:batch.number})))):order.reports??[];
   const recent=history.slice(0,4);
 
@@ -65,7 +71,11 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
       ${firstOp?`<p>${esc(firstOp.name)} · ${button(esc(firstOp.machine),'locate-machine',esc(firstOp.machine))}</p>`:''}
       ${stage==='complete'?'<p>生产完工，待交付</p>'+button('查看交付记录','order-work-tab','delivery'):''}
       ${canPlan&&waitingQuantity?`<p>${waitingQuantity} 件未下达</p>${button('查看生产安排','order-work-tab','plan')}`:''}
-      ${!pending&&!order.hold&&!firstOp&&!waitingQuantity&&stage!=='complete'?'<p class="muted">暂无当前待跟进事项</p>':''}
+      ${waitingHint?`<p>${waitingHint}</p>`:''}
+      ${demoWaiting?`<p class="muted">预置订单仅供查看。</p>
+        ${readableArrangement?button('查看生产安排','order-work-tab','plan'):''}`:''}
+      ${waitingOp?.machine&&!demoWaiting?button('查看生产执行','order-work-tab','execution'):''}
+      ${!pending&&!order.hold&&!firstOp&&!waitingQuantity&&!waitingOp&&!demoWaiting&&stage!=='complete'?'<p class="muted">暂无当前待跟进事项</p>':''}
       </article></aside></div>`;
 
   const dateRows=[
@@ -75,7 +85,10 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
   const plan=`<div class="order-work-stack">
     ${canPlan?(order.items?renderArrangement(order,current,{button,badge}):`<article class="order-work-card">
       <h2>批次安排与下达</h2><p>历史订单按整批执行。${linked(order).length?' 关联工位 '+esc(linked(order).join(' · ')):''}</p>
-      ${order.lifecycle&&order.lifecycle!=='已发布'?button('查看技术准备与下达','order',order.id):''}</article>`):''}
+      ${order.lifecycle&&order.lifecycle!=='已发布'?button('查看技术准备与下达','order',order.id):''}</article>`):demoWaiting?`<article class="order-work-card">
+      <h2>开工准备</h2><p>${waitingHint||'等待开工'}</p>
+      <p class="muted">${order.processVersion?'':'工艺版本未登记。'} 预置订单仅供查看，新建订单可关联已发布工艺并下达批次。</p>
+      ${button('查看工序','order-work-tab','execution')}</article>`:''}
     <article class="order-work-card">
       <h2>计划与实际</h2><div class="table-wrap"><table><thead><tr><th>里程碑</th><th>计划 / 预计（人工）</th><th>实际</th></tr></thead><tbody>
       ${dateRows.map(([label,planned,actual])=>`<tr><td>${label}</td><td>${datesLabel(planned)}</td><td>${datesLabel(actual)}</td></tr>`).join('')}
@@ -133,7 +146,7 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
     ${order.remarks?`<p class="muted">${esc(order.remarks)}</p>`:''}</div>
     <div class="order-work-header-progress"><span>合格进度</span><strong>${orderLabel(order)}</strong>${progress(order)}
       ${linked(order).length?button('车间定位','locate',order.id):''}</div></header>
-    <div class="order-work-tabs" aria-label="订单详情视图">${tabs.filter(([id])=>id!=='plan'||showArrangement(order,canPlan)).map(([id,label])=>
+    <div class="order-work-tabs" aria-label="订单详情视图">${tabs.filter(([id])=>id!=='plan'||readableArrangement).map(([id,label])=>
       `<button data-action="order-work-tab" data-id="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</div>
     ${panels[tab]}`;
 }
