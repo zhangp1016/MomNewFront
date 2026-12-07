@@ -17,6 +17,7 @@ const activeOperation=order=>order.operations.find(op=>['异常','待判定'].in
 function matchesMetric(row,metric){
   if(metric==='all') return true;
   if(metric==='open') return row.stage!=='delivered';
+  if(metric==='prepare'&&row.order.items) return row.order.items.some(item=>!item.processVersionId);
   if(metric==='due'||metric==='exception') return row.risks.some(risk=>risk.type===metric);
   return row.stage===metric;
 }
@@ -32,12 +33,14 @@ export function cockpitContext(order){
     register:'补齐基础信息并登记',
     prepare:'关联已发布的工艺版本',
     arrange:order.lifecycle&&order.lifecycle!=='已发布'?'核对工艺与工位后发布生产':operation?.state==='待领'?'等待工位领单':'安排开工工位',
-    production:operation?.state==='异常'?'确认异常原因并协调恢复':order.state==='待判定'?'处理待判定数量':'跟进当前工序与报工',
+    production:operation?.state==='异常'?'确认异常原因并协调恢复':order.state==='待判定'?'处理待判定数量':'跟进批次与报工',
     complete:'等待交付',
     delivered:'交付完成'
   }[stage];
+  const pending=order.items?.filter(item=>!item.processVersionId).length;
   return `<section class="cockpit-context"><div>${riskLabels(risks)}<span class="mode">${stageLabel(stage)}</span></div>
     ${operation?.note?`<p>${esc(operation.machine)} · ${esc(operation.note)}</p>`:''}
+    ${pending&&stage!=='prepare'?`<p>${pending} 项产品待技术准备</p>`:''}
     <p><small>下一步</small> ${next}</p></section>`;
 }
 
@@ -68,7 +71,7 @@ function orderTable(rows,{selected,progress,orderLabel,badge,button,linked}){
     </tr></thead><tbody>${rows.map(({order,stage,risks})=>`<tr data-selected="${selected===order.id}" data-action="order" data-id="${esc(order.id)}">
       <td>${button(`<strong>${esc(order.id)}</strong>`,'order',esc(order.id))}<small>${esc(order.name)}</small></td>
       <td>${esc(order.customer)}</td><td>${esc(order.due)}</td><td>${badge(order.state)}<small>${stageLabel(stage)}</small></td>
-      <td>${order.processVersion?esc(order.processVersion):order.lifecycle&&order.lifecycle!=='已发布'?'待关联':'已准备'}</td>
+      <td>${order.items?order.items.filter(item=>item.processVersionId).length+' / '+order.items.length+' 项就绪':order.processVersion?esc(order.processVersion):order.lifecycle&&order.lifecycle!=='已发布'?'待关联':'已准备'}</td>
       <td class="table-progress">${orderLabel(order)}${progress(order)}</td>
       <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div></td>
       <td>${esc(linked(order).join(' · ')||'待分配')}</td>
@@ -98,7 +101,8 @@ function dateTimeline(rows,{offset,today,selected,orderLabel}){
     <div class="cockpit-scroll cockpit-date-wrap"><div class="cockpit-dates">
       <div class="cockpit-date-heading"><b>订单 / 产品</b><div>${days.map(day=>`<span class="${day===today?'today':''}" title="${isoDay(day)}">${isoDay(day).slice(5).replace('-','/')}${day===today?'<small>今天</small>':''}</span>`).join('')}</div></div>
       ${rows.map(({order,stage,dates,risks})=>{
-        const actualEnd=dates.actualEnd??(stage==='production'?today:null);
+        const running=order.operations.some(op=>op.state==='执行中')&&!risks.some(risk=>risk.type==='exception');
+        const actualEnd=dates.actualEnd??(running?today:dates.lastOperation??dates.actualStart);
         const hasMarker=[dates.due,dates.registered,dates.forecast,dates.delivered].some(day=>day!==null&&days.includes(day));
         const overlaps=(from,to)=>from!==null&&to!==null&&from<=to&&from<=end&&to>=start;
         const hasWindowData=hasMarker||overlaps(dates.planStart,dates.planEnd)||overlaps(dates.actualStart,actualEnd);
@@ -109,6 +113,7 @@ function dateTimeline(rows,{offset,today,selected,orderLabel}){
             ${todayBand}${bar(dates.planStart,dates.planEnd,'plan','计划生产')}${bar(dates.actualStart,actualEnd,'actual','实际生产')}
             ${point(dates.registered,'registered','登记')}${point(dates.due,'due','要求交期')}${point(dates.forecast,'forecast','预计交付')}${point(dates.delivered,'delivered','实际交付')}
             ${hasWindowData?'':'<small class="cockpit-date-empty">本时间窗口无记录</small>'}
+            ${dates.due!==null&&!days.includes(dates.due)?`<button class="cockpit-jump-due" data-action="order-due" data-id="${dates.due}">定位交期</button>`:''}
           </div></div>`;
       }).join('')}
     </div></div>

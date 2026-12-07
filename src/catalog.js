@@ -1,3 +1,4 @@
+import { orderItems } from './order-items.js';
 import {categoryOptions,categoryIdFor} from './categories.js';
 import { escapeHtml, appendHistory } from './workflow.js';
 
@@ -14,7 +15,7 @@ export function loadCatalog(versions,orders){
   let stored;
   try{stored=JSON.parse(localStorage.getItem(key));}catch{}
   const catalog=Array.isArray(stored)?stored:[...seeds];
-  for(const name of new Set([...versions,...orders].map(item=>item.name))){
+  for(const name of new Set([...versions,...orders.flatMap(orderItems)].map(item=>item.name))){
     if(!catalog.some(p=>p.name===name)) catalog.push({id:'PR-'+crypto.randomUUID(),code:'',name,parentId:null});
   }
   return catalog;

@@ -8,9 +8,10 @@ export const stages=[
 ];
 
 export function orderStage(order){
+  if(order.items) return order.deliveredOn&&order.phase==='complete'?'delivered':order.phase;
   if(order.lifecycle&&order.lifecycle!=='已发布'){
-    if(order.processVersionId) return 'arrange';
-    return order.lifecycle==='草稿'?'register':'prepare';
+    if(order.lifecycle==='草稿') return 'register';
+    return order.processVersionId?'arrange':'prepare';
   }
   if(order.quantity>0&&order.good>=order.quantity) return order.deliveredOn?'delivered':'complete';
   if(order.state==='待开工') return 'arrange';
@@ -38,7 +39,8 @@ export function orderDates(order){
   const datesFor=pattern=>history.filter(log=>pattern.test(log.action)).map(log=>dateIndex(log.time)).filter(day=>day!==null);
   const dates=order.schedule??{};
   const actualStart=dateIndex(dates.actualStart)??datesFor(/ · 执行中$/).at(0)??null;
-  const actualEnd=dateIndex(dates.actualEnd)??(order.good>=order.quantity?datesFor(/ · 已完成$|预置完工/).at(-1):null)??null;
+  const lastOperation=datesFor(/ · (执行中|已完成)$|预置完工/).at(-1)??null;
+  const actualEnd=dateIndex(dates.actualEnd)??(order.good>=order.quantity?lastOperation:null);
   return {
     due:dateIndex(order.due),
     registered:datesFor(/^(预置)?登记订单$|^预置订单登记$/).at(0)??null,
@@ -46,6 +48,7 @@ export function orderDates(order){
     planEnd:dateIndex(dates.planEnd),
     actualStart,
     actualEnd,
+    lastOperation,
     forecast:dateIndex(dates.forecast),
     delivered:dateIndex(order.deliveredOn)
   };

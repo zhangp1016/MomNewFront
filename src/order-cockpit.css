@@ -190,3 +190,63 @@
   .cockpit-kpis { gap:6px; }
   .cockpit-kpis button { padding:8px; }
 }
+
+body[data-page=orders] #detail.order-editor-wide {
+  width:min(800px,calc(100% - 42px));
+  right:50%;
+  transform:translateX(50%);
+}
+.order-items-heading,.order-item-panel>header,.order-batch {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+}
+.order-item-fields {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) minmax(80px,.75fr) minmax(105px,1fr) auto;
+  align-items:end;
+  gap:8px;
+  padding:9px;
+  margin:8px 0;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--cockpit-surface);
+}
+.order-item-fields>button { padding:7px; font-size:18px; color:var(--muted); }
+.order-item-panels { display:grid; gap:9px; }
+.order-item-panel { padding:11px; background:var(--cockpit-surface); border:1px solid var(--line); border-radius:8px; }
+.order-item-panel p { margin:7px 0; }
+.order-items-heading>button,.order-line-controls button,.order-batch button {
+  padding:5px 8px;
+  border:1px solid var(--line);
+  border-radius:5px;
+  color:var(--cockpit-accent);
+}
+.order-line-controls { display:flex; flex-wrap:wrap; align-items:end; gap:6px; margin-top:9px; }
+.order-line-controls label { display:grid; gap:4px; min-width:125px; color:var(--muted); font-size:12px; }
+.order-line-controls :is(select,input) {
+  width:100%;
+  padding:6px 7px;
+  color:inherit;
+  background:var(--cockpit-card);
+  border:1px solid var(--line);
+  border-radius:5px;
+  font:inherit;
+}
+.order-batch { border-top:1px solid var(--line); margin-top:9px; padding-top:8px; }
+.order-batch small { display:block; margin-top:3px; }
+.order-batch-route { display:grid; gap:4px; margin:6px 0; color:var(--muted); font-size:12px; }
+.order-batch-route button { padding:0; color:var(--cockpit-accent); }
+.order-item-files { margin-top:9px; }
+.order-item-files summary { cursor:pointer; color:var(--cockpit-accent); font-size:12px; }
+.cockpit-date-track .cockpit-jump-due {
+  position:absolute; right:5px; bottom:3px; display:block; padding:2px 5px;
+  border:1px solid var(--line); border-radius:4px; background:var(--cockpit-card);
+  color:var(--cockpit-accent); font-size:11px;
+}
+@media(max-width:520px) {
+  .order-item-fields { grid-template-columns:1fr 1fr; }
+}
+.order-editor-submit { display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+.order-editor-submit .primary { width:auto; margin:0; order:1; }

@@ -1,3 +1,5 @@
+import { orderItems } from './order-items.js';
+import { dateIndex } from './order-timeline.js';
 import { demoProgramText } from './demo-motion.js';
 import { machines, orders as seedOrders, assignment } from './data.js';
 
@@ -119,24 +121,99 @@ export function transition(order,action,note,current){
   return {...order,lifecycle:to,operations,history:appendHistory(order,label,note)};
 }
 
-export function editor(order,productName=''){
-  return `<form id="order-editor" data-id="${order?.id??''}"><div class="editor-fields">
-    <label>客户<input name="customer" required maxlength="80" value="${escapeHtml(order?.customer)}"></label>
-    <label>产品 / 零件<input name="product" required maxlength="80" list="known-products" value="${escapeHtml(order?.name??productName)}"></label>
-    <label>订单数量<input name="quantity" type="number" min="1" max="999999" step="1" required value="${order?.quantity??''}"></label>
-    <label>交期<input name="due" type="date" required value="${escapeHtml(order?.due)}"></label></div>
-    <p class="muted">登记订单后可随时补充技术资料，关联已发布的工艺版本后才能发布生产。</p>
-    <p id="edit-error" role="alert"></p><button type="submit" class="primary">提交订单</button></form>`;
+export function itemVersionOptions(name,selected,versions){
+  return '<option value="">暂不关联</option>'+versions.filter(v=>v.name===name&&v.lifecycle==='已发布')
+    .map(v=>`<option value="${escapeHtml(v.id)}" ${v.id===selected?'selected':''}>${escapeHtml(v.version)} · 已发布</option>`).join('');
 }
-export function orderFromForm(form,existing,orders){
+
+export function orderItemRow(item={},versions=[]){
+  return `<div class="order-item-fields" data-item-id="${escapeHtml(item.id)}">
+    <label>产品 / 零件<input name="product" required maxlength="80" list="known-products" value="${escapeHtml(item.name)}"></label>
+    <label>订单数量<input name="quantity" type="number" min="1" max="999999" step="1" required value="${item.quantity??''}"></label>
+    <label>工艺版本<select name="itemVersion">${itemVersionOptions(item.name,item.processVersionId,versions)}</select></label>
+    <button type="button" data-action="remove-order-item" aria-label="移除产品明细">×</button></div>`;
+}
+
+export function editor(order,productName='',versions=[]){
+  const items=order?orderItems(order):[{name:productName}];
+  return `<form id="order-editor" data-id="${escapeHtml(order?.id)}"><div class="editor-fields">
+    <label>客户<input name="customer" required maxlength="80" value="${escapeHtml(order?.customer)}"></label>
+    <label>客户订单号<input name="customerNumber" maxlength="80" value="${escapeHtml(order?.customerNumber)}"></label>
+    <label>要求交期<input name="due" type="date" required value="${escapeHtml(order?.due)}"></label>
+    <label>备注<input name="remarks" maxlength="240" value="${escapeHtml(order?.remarks)}"></label></div>
+    <div class="order-items-heading"><h3>产品明细</h3><button type="button" class="workflow-button" data-action="add-order-item">＋ 添加产品</button></div>
+    <div id="order-item-rows">${items.map(item=>orderItemRow(item,versions)).join('')}</div>
+    <p class="muted">可先登记，后续按产品补齐工艺并安排加工批次。</p>
+    <p id="edit-error" role="alert"></p><div class="order-editor-submit"><button type="submit" class="primary" value="register">登记订单</button><button type="submit" class="workflow-button" value="draft">保存草稿</button></div></form>`;
+}
+
+export function orderFromForm(form,existing,orders,versions,draft=false){
   const fields=new FormData(form);
-  const customer=fields.get('customer').trim(),name=fields.get('product').trim(),quantity=Number(fields.get('quantity'));
-  if(!customer||!name||!Number.isInteger(quantity)||quantity<1||quantity>999999||!fields.get('due')) throw new Error('请填写客户、产品、交期与有效数量。');
+  const customer=fields.get('customer').trim(),due=fields.get('due');
+  if(!customer||dateIndex(due)===null) throw new Error('请填写客户与有效交期。');
+  if(existing?.lifecycle==='已发布'||existing?.items?.some(item=>item.batches.some(batch=>batch.released))) {
+    throw new Error('已有批次下达，不能修改订单明细。');
+  }
+  const previous=existing?orderItems(existing):[];
+  const rows=[...form.querySelectorAll('.order-item-fields')];
+  if(!rows.length) throw new Error('至少填写一项产品。');
+  const items=rows.map(row=>{
+    const name=row.querySelector('[name=product]').value.trim();
+    const quantity=Number(row.querySelector('[name=quantity]').value);
+    const versionId=row.querySelector('[name=itemVersion]').value;
+    if(!name||!Number.isInteger(quantity)||quantity<1||quantity>999999) throw new Error('请为每项产品填写名称及有效数量。');
+    const old=previous.find(item=>item.id===row.dataset.itemId);
+    let item={id:old?.id===existing?.id||!old?.id?crypto.randomUUID():old.id,name,quantity,batches:[]};
+    if(versionId){
+      const version=versions.find(v=>v.id===versionId);
+      if(old?.name===name&&old.processVersionId===versionId){
+        item={...item,processVersionId:old.processVersionId,processVersion:old.processVersion,operations:old.operations,files:old.files,
+          batches:old.quantity===quantity?old.batches??[]:[]};
+      }else{
+        const bound=bindVersion(item,version);
+        item={...item,processVersionId:bound.processVersionId,processVersion:bound.processVersion,operations:bound.operations,files:bound.files};
+      }
+    }
+    return item;
+  });
+  if(new Set(items.map(item=>item.name)).size!==items.length) throw new Error('同一产品请合并为一项，再在明细中分批。');
   const number=Math.max(251,...orders.map(o=>Number(o.id.slice(3))))+1;
-  const same=existing?.name===name;
-  return {...existing,id:existing?.id??'MO-'+String(number).padStart(4,'0'),customer,name,quantity,due:fields.get('due'),good:0,
-    operations:same?existing.operations:[],files:same?existing.files:[],processVersionId:same?existing.processVersionId:null,processVersion:same?existing.processVersion:null,
-    lifecycle:'已登记',history:appendHistory(existing,existing?'修改订单':'登记订单')};
+  return {id:existing?.id??'MO-'+String(number).padStart(4,'0'),customer,due,items,
+    customerNumber:fields.get('customerNumber').trim(),remarks:fields.get('remarks').trim(),
+    schedule:existing?.schedule,lifecycle:draft?'草稿':'已登记',
+    history:appendHistory(existing,draft?'保存草稿':!existing||existing.lifecycle==='草稿'?'登记订单':'修改订单')};
+}
+
+export function changeOrderItem(order,itemId,update){
+  const item=order?.items?.find(item=>item.id===itemId);
+  if(!item) throw new Error('产品明细已变化，请重新打开订单。');
+  return {...order,items:order.items.map(entry=>entry===item?update(item):entry)};
+}
+
+export function bindItemVersion(item,version){
+  if(item.batches.some(batch=>batch.released)) throw new Error('已有批次下达，工艺版本已锁定。');
+  const {processVersionId,processVersion,operations,files}=bindVersion(item,version);
+  return {...item,processVersionId,processVersion,operations,files};
+}
+
+export function planItemBatches(item,input){
+  if(!item.processVersionId) throw new Error('请先关联已发布工艺。');
+  if(item.batches.some(batch=>batch.released)) throw new Error('已有批次下达，批次数量已锁定。');
+  const portions=input.trim().split(/[,，]/).map(value=>Number(value.trim()));
+  if(portions.some(quantity=>!Number.isInteger(quantity)||quantity<1)||portions.reduce((sum,quantity)=>sum+quantity,0)!==item.quantity){
+    throw new Error('各批均须为正整数，且合计必须等于明细数量。');
+  }
+  return {...item,batches:portions.map((quantity,index)=>({id:crypto.randomUUID(),number:index+1,quantity,good:0,released:false,operations:[]}))};
+}
+
+export function releaseItemBatch(item,batchId,current){
+  const batch=item.batches.find(batch=>batch.id===batchId);
+  if(!batch||batch.released||!item.operations?.length) throw new Error('批次已变化，或工艺路线尚未关联。');
+  if(item.operations.some(op=>!machines.some(machine=>machine.id===op.machine))) throw new Error('工艺路线含无效工位，请重新关联工艺。');
+  const occupant=assignment(item.operations[0].machine,current).operation;
+  const firstState=occupant&&occupant.state!=='已完成'?'待安排':'待领';
+  const operations=item.operations.map((op,index)=>({...op,done:0,state:index===0?firstState:'待流转'}));
+  return {...item,batches:item.batches.map(entry=>entry===batch?{...batch,released:true,operations}:entry)};
 }
 const seedVersions=seedOrders.filter(o=>o.id!=='MO-0251').map(o=>({
   id:'PV-'+o.id,name:o.name,version:'A.1',lifecycle:'已发布',files:filesFor(o),
@@ -199,7 +276,8 @@ export function advanceProductionTask(order,current){
   const operations=order.operations.map(operation=>({...operation}));
   const busy=machine=>{
     const occupant=assignment(machine,current);
-    return occupant.order?.id!==order.id&&occupant.operation&&occupant.operation.state!=='已完成';
+    if(!occupant.operation||occupant.operation.state==='已完成') return false;
+    return order.batchId?occupant.operation.batchId!==order.batchId:occupant.order?.id!==order.id;
   };
   let good=order.good;
   if(op.state==='待安排'){

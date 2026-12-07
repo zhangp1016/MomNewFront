@@ -1,3 +1,5 @@
+import { summarizeItems } from './order-items.js';
+
 export const machines = [
   {id:'CNC-01',name:'立式加工中心',kind:'mill',x:-7,z:5.5,runtime:'待机'},
   {id:'CNC-02',name:'立式加工中心',kind:'mill',x:-7,z:-.5,runtime:'运行'},
@@ -38,6 +40,7 @@ export function readReport(){
 export function snapshot(report,custom=[]){
   const reported=report.phase==='reported';
   return [...orders,...custom].map(order=>{
+    if(order.items) return summarizeItems(order);
     const demo=order===demoOrder;
     const good=order.good+(demo&&reported?report.good:0);
     const hold=demo&&reported?report.hold:0;
@@ -54,7 +57,7 @@ export function snapshot(report,custom=[]){
 export function assignment(machineId,current){
   let completed;
   for(const order of current){
-    if(order.lifecycle&&order.lifecycle!=='已发布') continue;
+    if(!order.items&&order.lifecycle&&order.lifecycle!=='已发布') continue;
     for(const operation of order.operations){
       if(operation.machine!==machineId||['待流转','待安排','待发布'].includes(operation.state)) continue;
       if(operation.state!=='已完成') return {order,operation};
