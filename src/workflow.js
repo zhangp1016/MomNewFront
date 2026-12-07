@@ -206,13 +206,23 @@ export function planItemBatches(item,input){
   return {...item,batches:portions.map((quantity,index)=>({id:crypto.randomUUID(),number:index+1,quantity,good:0,released:false,operations:[]}))};
 }
 
+export function releaseReadiness(item,current){
+  if(!item.processVersionId||!item.operations?.length) return {reason:'请先关联已发布的工艺'};
+  const first=item.operations[0];
+  if(item.operations.some(op=>!machines.some(machine=>machine.id===op.machine))){
+    return {first,reason:'工艺路线含无效工位，请重新关联工艺'};
+  }
+  const occupant=assignment(first.machine,current);
+  const occupied=occupant.operation&&occupant.operation.state!=='已完成';
+  return {first,occupant:occupied?occupant:null,state:occupied?'待安排':'待领'};
+}
+
 export function releaseItemBatch(item,batchId,current){
   const batch=item.batches.find(batch=>batch.id===batchId);
-  if(!batch||batch.released||!item.operations?.length) throw new Error('批次已变化，或工艺路线尚未关联。');
-  if(item.operations.some(op=>!machines.some(machine=>machine.id===op.machine))) throw new Error('工艺路线含无效工位，请重新关联工艺。');
-  const occupant=assignment(item.operations[0].machine,current).operation;
-  const firstState=occupant&&occupant.state!=='已完成'?'待安排':'待领';
-  const operations=item.operations.map((op,index)=>({...op,done:0,state:index===0?firstState:'待流转'}));
+  if(!batch||batch.released) throw new Error('批次已变化，请重新打开订单。');
+  const readiness=releaseReadiness(item,current);
+  if(readiness.reason) throw new Error(readiness.reason+'。');
+  const operations=item.operations.map((op,index)=>({...op,done:0,state:index===0?readiness.state:'待流转'}));
   return {...item,batches:item.batches.map(entry=>entry===batch?{...batch,released:true,operations}:entry)};
 }
 const seedVersions=seedOrders.filter(o=>o.id!=='MO-0251').map(o=>({

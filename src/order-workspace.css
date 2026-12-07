@@ -130,3 +130,18 @@ body[data-page=order-workspace] #world { visibility:hidden; }
 @media(max-width:850px) {
   .inspection-measurement { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); }
 }
+
+.arrangement-heading { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:8px; }
+.arrangement-heading span { color:var(--muted); font-size:13px; }
+.arrangement-item dl { grid-template-columns:minmax(105px,auto) minmax(0,1fr); }
+.arrangement-item dd { overflow-wrap:anywhere; }
+.arrangement-note {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;
+  padding:8px 10px; border:1px solid var(--line); border-radius:6px; font-size:13px;
+}
+.arrangement-note[data-busy=true] {
+  background:color-mix(in srgb,var(--cockpit-amber) 12%,transparent);
+  color:var(--cockpit-amber);
+}
+.arrangement-actions,.arrangement-split { margin-top:9px; }
+.arrangement-split summary { cursor:pointer; color:var(--cockpit-accent); font-size:13px; }

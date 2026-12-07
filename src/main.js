@@ -14,7 +14,7 @@ import { measurementRow } from './inspection-view.js';
 import { availableAt, deliveryRecord, occupiesStation, resolveInspection, updateBatchTask } from './order-fulfillment.js';
 import { renderOrderItems } from './order-items-view.js';
 import { dateIndex, localDay, orderStage } from './order-timeline.js';
-import { orderWorkspace } from './order-workspace.js';
+import { orderWorkspace, showArrangement } from './order-workspace.js';
 import './order-workspace.css';
 import { readLayout, saveLayout, defaultLayout, place, addElement, layoutKey, types, registerDevices, referencedDevice } from './layout.js';
 import { monitorStatus, renderMonitor, updateMonitor, renderMonitorBottom, selectReplay } from './monitor.js';
@@ -339,8 +339,9 @@ function renderOrderWorkspace(){
   const controls={button,badge,progress,orderLabel};
   const editable=custom.some(item=>item.id===order.id);
   const canPlan=editable&&!['register','complete','delivered'].includes(orderStage(order));
+  if(orderWorkspaceTab==='plan'&&!showArrangement(order,canPlan)) orderWorkspaceTab='overview';
   orderWorkspacePanel.innerHTML=orderWorkspace(order,orderWorkspaceTab,{
-    ...controls,linked,canPlan,canDeliver:editable&&order.lifecycle!=='草稿',itemControls:view=>renderOrderItems(order,versions,controls,view)
+    ...controls,linked,canPlan,current,canDeliver:editable&&order.lifecycle!=='草稿',itemControls:()=>renderOrderItems(order,versions,controls,'technical')
   });
 }
 function clearPreview(){if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;previewFile=null;}
@@ -754,7 +755,8 @@ document.addEventListener('click',async e=>{
   if(['bind-item','plan-item','release-whole','release-batch'].includes(action)){
     const orderId=selectedOrder,section=control.closest('[data-item]');
     const itemId=section.dataset.item,versionId=section.querySelector('[data-item-version]')?.value;
-    const portions=section.querySelector('[data-item-plan]')?.value,scrollTop=detail.scrollTop;
+    const surface=section.closest('#detail,#order-workspace');
+    const portions=section.querySelector('[data-item-plan]')?.value,scrollTop=surface.scrollTop;
     control.disabled=true;
     try{
       await writeOrder(()=>{
@@ -772,7 +774,7 @@ document.addEventListener('click',async e=>{
         storeOrder({...next,history:appendHistory(order,label,next.items.find(item=>item.id===itemId).name)});
       });
       render();
-      if(selectedOrder===orderId) detail.scrollTop=scrollTop;
+      if(selectedOrder===orderId) surface.scrollTop=scrollTop;
     }catch(error){
       const errorBox=section.closest('#detail,#order-workspace')?.querySelector('#workflow-error');
       if(errorBox){errorBox.textContent=error.message;errorBox.scrollIntoView({block:'nearest'});}
@@ -1144,23 +1146,29 @@ app.addEventListener('submit',async e=>{
     const form=e.target;
     const status=form.querySelector('#schedule-status');
     const fields=new FormData(form);
-    const values=Object.fromEntries(['planStart','planEnd','forecast'].map(key=>[key,fields.get(key)||'']));
+    const values=Object.fromEntries(['planStart','planEnd','forecast'].filter(key=>fields.has(key))
+      .map(key=>[key,fields.get(key)||'']));
+    const forecastOnly=Object.hasOwn(values,'forecast');
+    const dateDetails=form.closest('details');
     const submit=form.querySelector('button[type=submit]');
     submit.disabled=true;
     try{
       if(Object.values(values).some(value=>value&&dateIndex(value)===null)) throw new Error('请输入有效的计划日期。');
-      if(values.planStart&&values.planEnd&&dateIndex(values.planEnd)<dateIndex(values.planStart)){
-        throw new Error('计划完工不能早于计划开工。');
-      }
       await writeOrder(()=>{
         const record=custom.find(order=>order.id===form.dataset.id);
         const currentOrder=byOrder(form.dataset.id);
         if(!record||!currentOrder||['register','complete','delivered'].includes(orderStage(currentOrder))) throw new Error('当前阶段无法修改计划。');
-        storeOrder({...record,schedule:{...record.schedule,...values},history:appendHistory(record,'更新生产计划')});
+        const schedule={...record.schedule,...values};
+        const start=dateIndex(schedule.planStart),end=dateIndex(schedule.planEnd);
+        if(!forecastOnly&&start!==null&&end!==null&&end<start) throw new Error('计划完工不能早于计划开工。');
+        storeOrder({...record,schedule,history:appendHistory(record,forecastOnly?'更新预计交付':'更新生产计划')});
       });
       renderOrderWorkspace();
       const nextStatus=orderWorkspacePanel.querySelector('#schedule-status');
-      if(nextStatus) nextStatus.textContent='计划已保存';
+      if(nextStatus){
+        if(dateDetails) nextStatus.closest('details').open=true;
+        nextStatus.textContent=forecastOnly?'预计交付已保存':'计划日期已保存';
+      }
     }catch(error){status.textContent=error.message;}
     finally{submit.disabled=false;}
     return;

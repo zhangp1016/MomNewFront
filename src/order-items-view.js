@@ -2,11 +2,11 @@ import { escapeHtml as esc, itemVersionOptions, renderFiles } from './workflow.j
 import { itemPhase } from './order-items.js';
 
 export function renderOrderItems(order,versions,{button,badge,progress,orderLabel},view='all'){
-  const technical=view!=='plan', planning=view!=='technical';
+  const planning=view==='all';
   const draft=order.lifecycle==='草稿';
   const canEdit=!order.items.some(item=>item.batches.some(batch=>batch.released));
   return `<div class="order-items-heading"><h3>产品明细 · ${order.items.length} 项</h3>
-    ${technical&&canEdit?button(draft?'编辑并登记':'编辑订单','edit-order',order.id):''}</div>
+    ${canEdit?button(draft?'编辑并登记':'编辑订单','edit-order',order.id):''}</div>
     <p id="workflow-error" role="alert"></p>
     <div class="order-item-panels">${order.items.map(item=>{
       const released=item.batches.some(batch=>batch.released);
@@ -15,7 +15,7 @@ export function renderOrderItems(order,versions,{button,badge,progress,orderLabe
         <header><strong>${esc(item.name)}</strong>${badge(phase)}</header>
         <p class="muted">${orderLabel(item)}合格 · ${item.processVersion?esc(item.processVersion):'工艺待关联'}</p>
         ${progress(item)}
-        ${released||draft||!technical?'':`<div class="order-line-controls"><label>已发布工艺<select data-item-version>
+        ${released||draft?'':`<div class="order-line-controls"><label>已发布工艺<select data-item-version>
           ${itemVersionOptions(item.name,item.processVersionId,versions)}</select></label>${button('关联工艺','bind-item',item.id)}
           ${button('新建工艺版本','item-process',item.id)}</div>`}
         ${planning&&item.processVersionId&&!released&&!draft?`<div class="order-line-controls"><label>批次数量<input data-item-plan placeholder="例如 60,40" value="${item.batches.map(batch=>batch.quantity).join(',')}"></label>
@@ -26,7 +26,7 @@ export function renderOrderItems(order,versions,{button,badge,progress,orderLabe
             ${batch.released?'':button('下达批次','release-batch',batch.id)}</div>
             ${batch.released?`<div class="order-batch-route">${batch.operations.map(op=>`<span>${esc(op.name)} · ${op.machine?button(esc(op.machine),'locate-machine',esc(op.machine)):'待分配'} · ${op.done}/${batch.quantity} · ${esc(op.state)}</span>`).join('')}</div>`:''}`;
         }).join('')}</div>`:''}
-        ${technical&&item.files?.length?`<details class="order-item-files"><summary>技术资料 · ${item.files.length} 份</summary>${renderFiles(item)}</details>`:''}
+        ${item.files?.length?`<details class="order-item-files"><summary>技术资料 · ${item.files.length} 份</summary>${renderFiles(item)}</details>`:''}
       </section>`;
     }).join('')}</div>
     ${view==='all'?`<h3>订单记录</h3><ol class="history">${(order.history??[]).map(log=>`<li>${esc(log.action)}<small>${esc(log.time)}</small>${esc(log.note)}</li>`).join('')}</ol>`:''}`;
