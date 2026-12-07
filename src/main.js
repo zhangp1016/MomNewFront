@@ -561,7 +561,8 @@ function renderOperator(){
   operator.hidden=page!=='operator';
   if(operator.hidden) return;
   operator.innerHTML=renderOperatorWorkspace({tasks:operatorTasks(),machines,actor:siteActor,station:siteStation,
-    query:siteQuery,selected:siteSelected,report,notice:siteNotice,preview:previewMarkup()});
+    query:siteQuery,selected:siteSelected,report,notice:siteNotice,preview:previewMarkup(),
+    doneOpen:operator.querySelector('.site-done')?.open});
 }
 function render(){
   products.innerHTML=[...new Set(catalog.map(v=>v.name))].map(name=>`<option value="${escapeHtml(name)}"></option>`).join('');
@@ -875,6 +876,7 @@ document.addEventListener('click',async e=>{
   if(['site-open','site-docs','site-back'].includes(action)){
     clearPreview();siteNotice='';siteSelected=action==='site-back'?'':id;renderOperator();operator.scrollTop=0;
     if(action==='site-docs') operator.querySelector('#site-documents')?.focus();
+    else if(action==='site-open') operator.querySelector('#site-task-title')?.focus({preventScroll:true});
     return;
   }
   if(action==='site-quantity'){
@@ -899,6 +901,8 @@ document.addEventListener('click',async e=>{
   }
   if(['production-task','claim','reset-report'].includes(action)){
     const actor=siteActor;
+    const starting=action==='claim'||(action==='production-task'&&control.dataset.state!=='执行中');
+    const taskKey=action==='claim'?id:control.dataset.taskKey;
     control.disabled=true;
     try{
       await writeOrder(()=>{
@@ -912,8 +916,14 @@ document.addEventListener('click',async e=>{
           save({phase:'ready'});
         }
       });
-      siteNotice=control.dataset.state==='执行中'?'报工已提交':action==='reset-report'?'终检演示已重置':'工序已开工';
+      const showStarted=starting&&page==='operator'&&siteActor===actor;
+      if(showStarted){clearPreview();siteSelected=taskKey;}
+      siteNotice=starting?'工序已开工，可在完成加工后提交报工':action==='reset-report'?'终检演示已重置':'报工已提交';
       render();
+      if(showStarted){
+        operator.scrollTop=0;
+        operator.querySelector('#site-task-title')?.focus({preventScroll:true});
+      }
     }catch(error){const box=document.querySelector('#task-error');if(box) box.textContent=error.message;}
     finally{control.disabled=false;}
     return;

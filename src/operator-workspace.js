@@ -59,26 +59,31 @@ const counts=task=>`<dl class="site-counts">
   <div><dt>当前可报工</dt><dd>${task.available} <small>件</small></dd></div></dl>`;
 const actionButton=(label,action,id='',css='workflow-button')=>
   `<button type="button" class="${css}" data-action="${action}" data-id="${esc(id)}">${label}</button>`;
-const command=(task,label)=>task.demo?actionButton(label,'claim','','site-primary'):
-  `<button type="button" class="site-primary" data-action="production-task" ${taskAttrs(task)}>${label}</button>`;
+const command=(task,label)=>task.demo?actionButton(label,'claim',task.key,'site-primary'):
+  `<button type="button" class="site-primary" data-action="production-task" data-task-key="${esc(task.key)}" ${taskAttrs(task)}>${label}</button>`;
 
 const canOperate=(task,actor)=>taskOwner(task.op)===actor&&(task.editable||task.demo);
 const taskState=task=>({active:'进行中',ready:'待开工'}[task.group]??task.statusLabel??task.state);
 const statusBadge=task=>`<span class="site-task-state" data-group="${task.group}">${esc(taskState(task))}</span>`;
 const taskTitle=task=>esc(task.item.name+' · '+task.op.name);
-const taskMeta=task=>`${esc(task.order.id)}${task.modern?' · 批次 '+esc(task.batch.number):''} · ${esc(task.op.machine)}`;
+const taskMeta=(task,leading=task.order.id)=>`${esc(leading)}${task.modern?' · 批次 '+esc(task.batch.number):''} · ${esc(task.op.machine)}`;
 
-export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview}){
+export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview,doneOpen=true}){
   const stations=machines.filter(machine=>dutyOwner(machine.id)===actor||
     tasks.some(task=>task.op.machine===machine.id&&task.op.operator===actor));
+  const assignedStations=stations.filter(machine=>dutyOwner(machine.id)===actor);
   const visible=tasks.filter(task=>stations.some(machine=>machine.id===task.op.machine)&&
     (!station||task.op.machine===station)&&
     [task.order.id,task.item.name,task.op.name,task.modern?'批次 '+task.batch.number:'',task.op.machine]
       .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const task=visible.find(entry=>entry.key===selected);
   const headline=`<header class="site-header">
-    <div class="site-heading"><h1>现场任务</h1>${task?'':`<label class="site-actor">当前人员（演示）
-      <select id="site-actor">${Object.keys(shopWorkers).map(name=>`<option ${name===actor?'selected':''}>${esc(name)}</option>`).join('')}</select></label>`}</div>
+    <div class="site-heading"><h1>现场任务</h1>${task?'':`<div class="site-identity">
+      <div><strong>${esc(actor)}</strong> <span class="site-role">现场操作员</span>
+        <p>负责工位 ${esc(assignedStations.map(machine=>machine.id).join('、')||'未分配')}</p></div>
+      <label class="site-actor">切换演示人员
+        <select id="site-actor">${Object.keys(shopWorkers).map(name=>`<option ${name===actor?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
+      </div>`}</div>
     ${task?`<dl class="site-context">
       <div><dt>工位</dt><dd>${esc(task.op.machine)}</dd></div><div><dt>工序</dt><dd>${esc(task.op.name)}</dd></div>
       <div><dt>订单</dt><dd>${esc(task.order.id)}</dd></div></dl>`:`<div class="site-toolbar">
@@ -98,16 +103,17 @@ export function renderOperatorWorkspace({tasks,machines,actor,station,query,sele
       return `<article class="site-task" data-group="${name}">
         <div class="site-task-body"><div class="site-task-head">
           <h3>${active?taskTitle(task):esc(task.order.id+' · '+task.item.name)}</h3>${statusBadge(task)}</div>
-          <p class="site-meta">${active?taskMeta(task):esc(task.op.name+' · '+task.op.machine)}
+          <p class="site-meta">${active?taskMeta(task):taskMeta(task,task.op.name)}
             ${task.op.operator?' · '+esc(task.op.operator):''}${active&&!task.editable&&!task.demo?' · 只读示例':''}</p>
           ${active?counts(task):task.reason?`<p class="site-wait">${esc(task.reason)}</p>`:''}
+          ${name==='done'?`<p class="site-complete-quantity">已报工 <strong>${task.op.done} / ${task.quantity}</strong> 件</p>`:''}
         </div><div class="site-task-actions">
           ${name==='ready'&&canWrite?command(task,'开工'):''}
           ${actionButton(label,'site-open',task.key,active?'site-primary':'site-link')}
           ${active?actionButton('作业资料','site-docs',task.key,'site-link'):''}</div>
       </article>`;
     }).join('');
-    if(name==='done')return `<details class="site-group site-done"><summary>${title} <small>${cards.length}</small></summary>
+    if(name==='done')return `<details class="site-group site-done" ${doneOpen?'open':''}><summary>${title} <small>${cards.length}</small></summary>
       <div class="site-group-body">${body||'<p class="site-empty">暂无已完成任务</p>'}</div></details>`;
     const empty=query.trim()?'没有匹配的任务':{active:'当前没有进行中的任务',ready:'当前无可开工任务',waiting:'当前没有等待任务'}[name];
     return `<section class="site-group" data-group="${name}"><h2>${title} <small>${cards.length}</small></h2>
@@ -122,7 +128,7 @@ function taskDetail(task,actor,report,preview){
   const files=workFiles(task);
   return `<article class="site-detail">
     ${actionButton('‹ 返回任务列表','site-back','','site-link')}
-    <div class="site-task-head"><h2>${taskTitle(task)}</h2>${statusBadge(task)}</div>
+    <div class="site-task-head"><h2 id="site-task-title" tabindex="-1">${taskTitle(task)}</h2>${statusBadge(task)}</div>
     <p class="site-meta">${taskMeta(task)} · 当班负责人 ${esc(dutyOwner(task.op.machine)??'未指定')}
       ${task.op.operator?' · 执行人 '+esc(task.op.operator):''}${task.op.startedAt?' · 开工 '+esc(task.op.startedAt):''}</p>
     ${counts(task)}<div class="site-detail-grid"><div class="site-detail-stack">
@@ -136,8 +142,9 @@ function taskDetail(task,actor,report,preview){
       ${preview}</div></section>
     <section class="site-panel"><h3>工序流转</h3><div class="site-panel-body"><ol class="site-route">${task.batch.operations.map((op,index)=>
       `<li ${index===task.index?'aria-current="step"':''}>${esc(op.name)}</li>`).join('')}</ol></div></section></div>
-    <section class="site-panel"><h3>${task.final?'终检报工':task.modern?'部分报工':'工序报工'}</h3><div class="site-panel-body">
+    <section class="site-panel"><h3>${task.group==='done'?'报工结果':task.final?'终检报工':task.modern?'部分报工':'工序报工'}</h3><div class="site-panel-body">
     ${showReport?reportForm(task):task.group==='ready'&&canWrite?command(task,'开工'):
+      task.group==='done'?`<p class="site-complete-quantity">已报工 <strong>${task.op.done} / ${task.quantity}</strong> 件</p>`:
       `<p class="site-empty">${esc(task.reason??(!task.editable&&!task.demo?'预置任务，仅供查看':!canWrite?'当前任务由 '+taskOwner(task.op)+' 执行':taskState(task)))}</p>`}
     ${task.modern&&showReport?`<details class="site-handoff"><summary>交接任务</summary>
       <form id="site-handoff" ${taskAttrs(task)}><label>接班人<select name="successor" required>
