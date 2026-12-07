@@ -293,7 +293,11 @@ export function advanceProductionTask(order,current){
     if(next)next.state=busy(next.machine)?'待安排':'待领';
     else good=order.quantity;
   }else throw new Error('当前工序状态不支持直接报工。');
-  return {...order,operations,good,history:appendHistory(order,op.name+' · '+operations[index].state)};
+  const history=appendHistory(order,op.name+' · '+operations[index].state);
+  const reports=op.state==='执行中'?[...(order.reports??[]),{
+    time:history.at(-1).time,recordedAt:Date.now(),operation:op.name,machine:op.machine,quantity:order.quantity
+  }]:order.reports;
+  return {...order,operations,good,history,reports};
 }
 
 export function compareVersions(base,next){

@@ -51,7 +51,13 @@ export function snapshot(report,custom=[]){
     });
     const state=order.lifecycle&&order.lifecycle!=='已发布'?order.lifecycle:operations.some(op=>op.state==='异常')?'受阻':hold?'待判定':good===order.quantity?'已完成':
       (good>0||operations.some(op=>op.done>0||['执行中','异常','待判定','已完成'].includes(op.state)))?'生产中':'待开工';
-    return {...order,good,hold,state,operations,percent:Math.round(good/order.quantity*100)};
+    const reports=demo&&reported?[{
+      time:report.time,recordedAt:report.recordedAt,operation:'终检',machine:'QC-01',quantity:demoOrder.batch,hold
+    }]:order.reports;
+    const history=demo&&reported&&report.time?[...(order.history??[]),{
+      time:report.time,action:'终检报工',note:report.good+' 件合格 · '+hold+' 件待判定'
+    }]:order.history;
+    return {...order,good,hold,state,operations,history,reports,percent:Math.round(good/order.quantity*100)};
   });
 }
 export function assignment(machineId,current){

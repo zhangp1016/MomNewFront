@@ -1,0 +1,94 @@
+import { escapeHtml as esc, renderFiles } from './workflow.js';
+import { orderItems, itemPhase } from './order-items.js';
+import { orderStage, stages, orderDates, orderRisks, localDay, isoDay } from './order-timeline.js';
+
+const tabs=[
+  ['overview','订单概览'],['technical','产品与技术准备'],['plan','生产计划'],
+  ['execution','生产执行'],['history','履约记录']
+];
+const phaseLabels={prepare:'待技术准备',arrange:'生产安排',production:'生产执行',complete:'已完工'};
+const datesLabel=day=>day===null?'—':isoDay(day);
+
+export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabel,canPlan,itemControls}){
+  const items=orderItems(order);
+  const stage=orderStage(order);
+  const dates=orderDates(order);
+  const risks=orderRisks(order,stage,dates,localDay());
+  const operations=order.operations;
+  const exceptions=operations.filter(op=>['异常','待判定'].includes(op.state));
+  const pending=order.items?.filter(item=>!item.processVersionId).length??Number(stage==='prepare');
+  const history=[...(order.history??[])].reverse();
+  const steps=stages.map(({id,label})=>`<li ${id===stage?'aria-current="step"':''}>${label}</li>`).join('');
+  const phaseName=stages.find(({id})=>id===stage)?.label;
+  const firstOp=operations.find(op=>op.state==='执行中'&&op.machine);
+  const reports=order.items?items.flatMap(item=>item.batches.flatMap(batch=>(batch.reports??[]).map(report=>({...report,product:item.name,batch:batch.number})))):order.reports??[];
+  const recent=history.slice(0,4);
+
+  const records=entries=>entries.length?`<ol class="order-work-events">${entries.map(event=>`<li>
+      <small>${esc(event.time||'时间未记录')}</small><div><b>${esc(event.action)}</b>
+      ${event.note?`<span>${esc(event.note)}</span>`:''}</div></li>`).join('')}</ol>`:'<p class="muted">暂无履约记录</p>';
+  const risksMarkup=risks.length?risks.map(risk=>`<span class="cockpit-risk" data-tone="${risk.tone}">${esc(risk.label)}</span>`).join(' '):'<span class="muted">暂无交期或执行风险</span>';
+  const productRows=items.map(item=>{
+    const phase=item.batches?phaseLabels[itemPhase(item)]:phaseName;
+    return `<tr><td><b>${esc(item.name)}</b></td><td>${badge(phase)}</td>
+      <td>${esc(item.processVersion??(item.batches||stage==='prepare'?'待关联':'—'))}</td>
+      <td class="table-progress">${orderLabel(item)}${progress(item)}</td>
+      <td>${item.batches?item.batches.length:'—'}</td></tr>`;
+  }).join('');
+  const overview=`<div class="order-work-grid"><div class="order-work-stack">
+    <article class="order-work-card"><h2>履约阶段</h2><ol class="order-work-stages">${steps}</ol></article>
+    <article class="order-work-card"><h2>产品进度</h2><div class="table-wrap"><table><thead><tr>
+      <th>产品</th><th>阶段</th><th>工艺版本</th><th>合格件数</th><th>加工批次</th>
+      </tr></thead><tbody>${productRows}</tbody></table></div></article>
+    <article class="order-work-card"><h2>近期动态</h2>${records(recent)}</article></div>
+    <aside class="order-work-stack"><article class="order-work-card"><h2>交期与风险</h2>
+      <dl><dt>要求交期</dt><dd>${datesLabel(dates.due)}</dd><dt>预计交付</dt><dd>${datesLabel(dates.forecast)}</dd></dl>
+      <p>${risksMarkup}</p>
+      ${exceptions.length?`<ul>${exceptions.map(op=>`<li>${esc(op.machine??'')} ${esc(op.note??op.name+' · '+op.state)}</li>`).join('')}</ul>`:''}
+      </article><article class="order-work-card"><h2>待跟进</h2>
+      ${pending?`<p>${pending} 项产品待技术准备</p>`:''}
+      ${order.hold?`<p>${order.hold} 件待判定</p>`:''}
+      ${firstOp?`<p>${esc(firstOp.name)} · ${button(esc(firstOp.machine),'locate-machine',esc(firstOp.machine))}</p>`:''}
+      ${stage==='complete'?'<p>生产完工，待交付</p>':''}
+      ${!pending&&!order.hold&&!firstOp&&stage!=='complete'?'<p class="muted">暂无当前待跟进事项</p>':''}
+      </article></aside></div>`;
+
+  const scheduleFields=[['planStart','计划开工'],['planEnd','计划完工'],['forecast','预计交付']];
+  const plan=`<div class="order-work-stack"><article class="order-work-card"><h2>计划日期</h2>
+    ${canPlan?`<form id="order-schedule" data-id="${esc(order.id)}">
+      ${scheduleFields.map(([field,label])=>`<label>${label}<input type="date" name="${field}" value="${esc(order.schedule?.[field])}"></label>`).join('')}
+      <button type="submit" class="workflow-button">保存计划</button><p id="schedule-status" role="status"></p></form>`:
+      `<dl>${scheduleFields.map(([field,label])=>`<dt>${label}</dt><dd>${datesLabel(dates[field])}</dd>`).join('')}</dl>`}
+    </article><article class="order-work-card">${order.items?itemControls('plan'):`<h2>生产安排</h2>
+    <p class="muted">此订单按整批执行。${linked(order).length?' 关联工位 '+esc(linked(order).join(' · ')):''}</p>`}</article></div>`;
+
+  const route=(ops,quantity)=>ops.length?`<div class="order-work-route">${ops.map(op=>`<div>
+      <b>${esc(op.name)}</b>${badge(op.state)}<small>${op.done} / ${quantity} 件</small>
+      ${op.machine?button(esc(op.machine),'locate-machine',esc(op.machine)):'<small>待分配工位</small>'}
+      ${op.note?`<small>${esc(op.note)}</small>`:''}</div>`).join('')}</div>`:'<p class="muted">暂无执行工序</p>';
+  const execution=`<div class="order-work-stack"><article class="order-work-card"><h2>批次与工序流转</h2>
+    ${order.items?items.map(item=>`<section class="order-work-product"><h3>${esc(item.name)}</h3>
+      ${item.batches.length?item.batches.map(batch=>`<div class="order-work-batch">
+        <h4>批次 ${batch.number} <small>${batch.good} / ${batch.quantity} 件合格</small></h4>
+        ${batch.released?route(batch.operations,batch.quantity):'<p class="muted">待下达</p>'}</div>`).join(''):'<p class="muted">暂无加工批次</p>'}
+      </section>`).join(''):route(operations,order.quantity)}</article>
+    <article class="order-work-card"><h2>报工记录</h2>${reports.length?`<div class="table-wrap"><table><thead><tr>
+      <th>时间</th><th>产品 / 批次</th><th>工序</th><th>工位</th><th>处理件数</th><th>待判定</th>
+      </tr></thead><tbody>${reports.slice().sort((a,b)=>(b.recordedAt??0)-(a.recordedAt??0)).map(report=>`<tr>
+      <td>${esc(report.time??'时间未记录')}</td><td>${esc(report.product??order.name)}${report.batch?' · '+report.batch:''}</td>
+      <td>${esc(report.operation)}</td><td>${esc(report.machine??'—')}</td><td>${report.quantity}</td><td>${report.hold??'—'}</td></tr>`).join('')}</tbody></table></div>`:
+      '<p class="muted">暂无逐笔报工记录。已有加工数量可在工序中查看。</p>'}</article></div>`;
+  const technical=`<article class="order-work-card">${order.items?itemControls('technical'):`<h2>产品与技术准备</h2>
+    <p>${esc(order.name)} · ${esc(order.processVersion??'工艺版本未登记')}</p>${renderFiles(order)}
+    ${button('打开快捷详情','order',order.id)}`}</article>`;
+  const panels={overview,technical,plan,execution,history:`<article class="order-work-card"><h2>履约记录</h2>${records(history)}</article>`};
+
+  return `<header class="order-work-header"><div>${button('‹ 返回订单驾驶舱','order-work-back')}
+    <h1 tabindex="-1">${esc(order.id)}</h1><p>${esc(order.customer)}${order.customerNumber?' · '+esc(order.customerNumber):''} ${badge(order.state)}</p>
+    ${order.remarks?`<p class="muted">${esc(order.remarks)}</p>`:''}</div>
+    <div class="order-work-header-progress"><span>合格进度</span><strong>${orderLabel(order)}</strong>${progress(order)}
+      ${linked(order).length?button('车间定位','locate',order.id):''}</div></header>
+    <div class="order-work-tabs" aria-label="订单详情视图">${tabs.map(([id,label])=>
+      `<button data-action="order-work-tab" data-id="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</div>
+    ${panels[tab]}`;
+}

@@ -182,16 +182,16 @@
 .cockpit-date-empty { position:absolute; left:10px; top:40%; }
 .cockpit-date-note { margin:9px 0 0; }
 @media(max-width:1050px) {
-  body[data-page=orders][data-detail=true] #orders { right:24px; }
+  body[data-page=orders][data-order-panel=side] #orders { right:24px; }
 }
 @media(max-width:700px) {
-  body[data-page=orders][data-detail=true] #orders { right:10px; }
+  body[data-page=orders][data-order-panel=side] #orders { right:10px; }
   #orders .list-head h1 { font-size:19px; }
   .cockpit-kpis { gap:6px; }
   .cockpit-kpis button { padding:8px; }
 }
 
-body[data-page=orders] #detail.order-editor-wide {
+body #detail.order-editor-wide {
   width:min(800px,calc(100% - 42px));
   right:50%;
   transform:translateX(50%);

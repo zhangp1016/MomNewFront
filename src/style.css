@@ -47,7 +47,7 @@ body[data-page=operator] .bottom{display:none}#fallback{position:fixed;left:24px
 .drawer h3 small{float:right;font-weight:normal}.drawer .row{padding:8px 7px;margin:4px 0;background:#203a5270}
 .drawer .row small{display:block;margin:3px 0 0}.drawer .row button{padding:0;color:#8bd9ff;text-decoration:underline;text-underline-offset:3px}
 #orders{position:fixed;inset:88px 24px 24px;z-index:1;padding:22px;overflow:auto}
-body[data-page=orders][data-detail=true] #orders{right:398px}
+body[data-page=orders][data-order-panel=side] #orders{right:398px}
 .list-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.list-head h1{margin:4px 0;font-size:25px}
 .filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.filters button{padding:6px 10px;border:1px solid var(--line);border-radius:6px}
 .table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:710px;text-align:left}th,td{padding:13px 10px;border-bottom:1px solid #36526d;white-space:nowrap}th{color:#b3cbe0;font-size:12px;background:#1b344b}td{font-size:13px}td small{display:block;margin-top:4px}.table-progress progress{display:block;height:4px;min-width:65px;margin-top:5px}
@@ -60,10 +60,10 @@ body[data-fallback=true] .tools{display:none}
 .plan-card{grid-column:var(--col);grid-row:var(--row);width:min(100%,175px)}
 body[data-detail=true] #fallback{right:395px}
 @media(max-width:1000px){.workshop-info{width:183px}#fallback{left:220px}.machine-tag{width:134px}.tag-top strong{font-size:12px}}
-@media(max-width:700px){.top{top:9px}.workshop-info{left:10px;top:auto;bottom:57px;width:auto;padding:6px 8px}.workshop-heading{display:none}#kpis{display:flex;margin:0;gap:5px}#kpis div{padding:4px;font-size:11px}#kpis strong{font-size:15px}#kpis small{font-size:9px;margin-top:2px}#exceptions{display:none}.machine-tag{width:106px;padding:3px 4px}.tag-top strong,.tag-task{font-size:9px}.tag-top .pill,.tag-order{font-size:8px}.tag-order{margin-top:3px}.drawer{top:106px}#orders,body[data-page=orders][data-detail=true] #orders{inset:106px 10px 10px;padding:12px}#fallback,body[data-detail=true] #fallback{inset:106px 10px 117px;padding:9px}.floor-plan{gap:6px;padding:4px}}
+@media(max-width:700px){.top{top:9px}.workshop-info{left:10px;top:auto;bottom:57px;width:auto;padding:6px 8px}.workshop-heading{display:none}#kpis{display:flex;margin:0;gap:5px}#kpis div{padding:4px;font-size:11px}#kpis strong{font-size:15px}#kpis small{font-size:9px;margin-top:2px}#exceptions{display:none}.machine-tag{width:106px;padding:3px 4px}.tag-top strong,.tag-task{font-size:9px}.tag-top .pill,.tag-order{font-size:8px}.tag-order{margin-top:3px}.drawer{top:106px}#orders,body[data-page=orders][data-order-panel=side] #orders{inset:106px 10px 10px;padding:12px}#fallback,body[data-detail=true] #fallback{inset:106px 10px 117px;padding:9px}.floor-plan{gap:6px;padding:4px}}
 
 .list-actions,.workflow-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.workflow-button,.workflow-actions button,.form-op button,.doc-row button,.published-task button{padding:7px 10px;border:1px solid #5aaad577;border-radius:7px;background:#184d70;color:#e4f5ff}.workflow-actions button:hover,.workflow-button:hover,.published-task button:hover{background:#21628b}
-body[data-page=orders] .drawer{width:min(440px,calc(100% - 48px))}body[data-page=orders][data-detail=true] #orders{right:483px}
+body[data-page=orders] .drawer{width:min(440px,calc(100% - 48px))}body[data-page=orders][data-order-panel=side] #orders{right:483px}
 #order-editor h3{font-size:15px;margin:19px 0 8px}#order-editor p{font-size:12px}.editor-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #order-editor label,.review-note{display:block;font-size:12px;color:#c1d7e8}
 #order-editor :is(input,select),.review-note input{display:block;width:100%;min-width:0;padding:7px;margin:4px 0 0;border:1px solid var(--line);border-radius:6px;background:#0c1d2f;color:#f3f9ff;font:inherit}
@@ -76,7 +76,7 @@ body[data-page=orders] .drawer{width:min(440px,calc(100% - 48px))}body[data-page
 #operator{align-content:start;gap:12px}#operator .task-card{justify-self:center}
 [role=alert]:empty{display:none}[role=alert]{color:#ffabab}.drawer :is(h2,b){overflow-wrap:anywhere}
 .top:has(~ .bottom .tools [data-action=pan][aria-pressed=true])~.bottom .tools{border-color:#63caff}
-@media(max-width:700px){body[data-page=orders] .drawer{width:min(440px,calc(100% - 20px))}body[data-page=orders][data-detail=true] #orders{right:10px}}
+@media(max-width:700px){body[data-page=orders] .drawer{width:min(440px,calc(100% - 20px))}body[data-page=orders][data-order-panel=side] #orders{right:10px}}
 #process{position:fixed;inset:88px 24px 24px;z-index:1;padding:22px;overflow:auto}
 body[data-page=process][data-detail=true] #process{right:483px}
 body[data-page=process] .drawer{width:min(440px,calc(100% - 48px))}

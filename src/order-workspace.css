@@ -1,0 +1,91 @@
+#order-modal-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:4;
+  background:#07142470;
+}
+[data-theme=light] #order-modal-backdrop { background:#273b5152; }
+body #detail.order-editor-wide { z-index:5; }
+
+#order-workspace {
+  position:fixed;
+  inset:88px 24px 24px;
+  z-index:1;
+  padding:22px;
+  overflow:auto;
+  scrollbar-width:thin;
+  background:var(--cockpit-surface);
+}
+body[data-page=order-workspace] #detail:not(.order-editor-wide) { width:min(440px,calc(100% - 48px)); }
+body[data-page=order-workspace] #world { visibility:hidden; }
+.order-work-header {
+  display:flex;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:18px;
+  padding:4px 0 16px;
+}
+.order-work-header h1 { margin:8px 0 4px; font-size:28px; }
+.order-work-header p { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:5px 0 0; }
+.order-work-header button,
+.order-work-card button[data-action],
+.order-work-tabs button {
+  padding:6px 9px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  color:var(--cockpit-accent);
+}
+.order-work-header-progress { min-width:min(250px,100%); display:grid; align-content:center; gap:6px; }
+.order-work-header-progress span { color:var(--muted); font-size:12px; }
+.order-work-header-progress strong { font-size:20px; }
+.order-work-header-progress button { justify-self:end; }
+.order-work-tabs { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 14px; }
+.order-work-tabs button[aria-pressed=true] {
+  color:var(--cockpit-accent);
+  border-color:var(--cockpit-selected);
+  background:color-mix(in srgb,var(--cockpit-selected) 18%,var(--cockpit-surface));
+}
+.order-work-grid { display:grid; grid-template-columns:minmax(0,2.25fr) minmax(240px,1fr); gap:12px; align-items:start; }
+.order-work-stack { display:grid; gap:12px; min-width:0; }
+.order-work-card { min-width:0; padding:13px; border:1px solid var(--line); border-radius:8px; background:var(--cockpit-card); }
+.order-work-card h2 { margin:0 0 12px; font-size:16px; }
+.order-work-card table { min-width:520px; }
+.order-work-card dl { display:grid; grid-template-columns:1fr auto; gap:8px 12px; margin:8px 0; }
+.order-work-card dt { color:var(--muted); }
+.order-work-card dd { margin:0; font-variant-numeric:tabular-nums; }
+.order-work-card ul { margin:8px 0; padding-left:19px; }
+.order-work-stages {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(92px,1fr));
+  gap:6px;
+  margin:0;
+  padding:0;
+  list-style:none;
+  font-size:13px;
+}
+.order-work-stages li { padding:9px 5px; text-align:center; border:1px solid var(--line); border-radius:5px; color:var(--muted); }
+.order-work-stages [aria-current=step] {
+  color:var(--cockpit-accent);
+  border-color:var(--cockpit-selected);
+  font-weight:700;
+  background:color-mix(in srgb,var(--cockpit-selected) 14%,var(--cockpit-surface));
+}
+.order-work-events { list-style:none; margin:0; padding:0; }
+.order-work-events li { display:grid; grid-template-columns:minmax(105px,155px) 1fr; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+.order-work-events li span { display:block; margin-top:3px; color:var(--muted); font-size:12px; }
+.order-work-product+.order-work-product, .order-work-batch+.order-work-batch { border-top:1px solid var(--line); margin-top:12px; }
+.order-work-product h3 { margin:12px 0 8px; font-size:15px; }
+.order-work-batch h4 { margin:8px 0; font-size:13px; }
+.order-work-batch h4 small { margin-left:6px; font-weight:400; }
+.order-work-route { display:flex; flex-wrap:wrap; gap:8px; }
+.order-work-route>div { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:7px; border:1px solid var(--line); border-radius:6px; }
+#order-schedule { display:flex; gap:9px; align-items:end; flex-wrap:wrap; }
+#order-schedule label { display:grid; gap:4px; color:var(--muted); font-size:12px; }
+#order-schedule input { padding:6px; border:1px solid var(--line); border-radius:5px; background:var(--cockpit-surface); color:inherit; }
+#schedule-status { flex-basis:100%; margin:0; color:var(--cockpit-accent); }
+#schedule-status:empty { display:none; }
+@media(max-width:850px) { .order-work-grid { grid-template-columns:1fr; } }
+@media(max-width:700px) {
+  #order-workspace { inset:106px 10px 10px; padding:12px; }
+  body[data-page=order-workspace] #detail:not(.order-editor-wide) { width:calc(100% - 20px); }
+}
