@@ -872,8 +872,16 @@ document.addEventListener('click',async e=>{
     if(attachment) downloadFile(attachment);
     return;
   }
-  if(action==='site-open'||action==='site-back'){
-    clearPreview();siteNotice='';siteSelected=action==='site-open'?id:'';renderOperator();operator.scrollTop=0;
+  if(['site-open','site-docs','site-back'].includes(action)){
+    clearPreview();siteNotice='';siteSelected=action==='site-back'?'':id;renderOperator();operator.scrollTop=0;
+    if(action==='site-docs') operator.querySelector('#site-documents')?.focus();
+    return;
+  }
+  if(action==='site-quantity'){
+    const input=control.closest('form').elements.quantity;
+    const value=input.valueAsNumber;
+    const min=Number(input.min),max=Number(input.max);
+    input.value=Math.min(max,Math.max(min,Number.isFinite(value)?value+Number(id):min));
     return;
   }
   if(action==='site-preview'||action==='site-download'){
