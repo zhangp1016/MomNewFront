@@ -1,5 +1,12 @@
 export const orderItems=order=>order.items??[order];
 
+// The snapshot already flattens released batches. Their parent order stays registered.
+export function linkedStations(order){
+  if(!order||!order.items&&order.lifecycle&&order.lifecycle!=='已发布')return [];
+  const ids=(order.operations??[]).filter(op=>op.machine&&!['待流转','待发布'].includes(op.state)).map(op=>op.machine);
+  return [...new Set(ids)];
+}
+
 export function itemPhase(item){
   const batches=item.batches;
   if(!item.processVersionId) return 'prepare';

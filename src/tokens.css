@@ -1,0 +1,219 @@
+/* Design tokens. Dark values are the default; the light theme only redefines tokens. */
+:root {
+  /* legacy names kept for existing rules */
+  --line:#4269859c;
+  --muted:#abc4d8;
+  --blue:#50ccff;
+  /* app */
+  --app-bg:#071221;
+  --world-glow:#19364b;
+  --text:#f0f7ff;
+  --text-nav:#bfd1e2;
+  --text-label:#c1d7e8;
+  --placeholder:#aec4d7;
+  --accent-text:#8bd9ff;
+  --focus-ring:#73dcff;
+  /* glass surfaces */
+  --glass-from:#142e46eb;
+  --glass-to:#091524f0;
+  --glass-border:#4a799b81;
+  /* tiles, rows and panels */
+  --tile-bg:#132a40;
+  --tile-border:#35566d;
+  --row-bg:#203a5270;
+  --th-bg:#1b344b;
+  --th-text:#b3cbe0;
+  --plan-grid:#153047;
+  --plan-aisle:#13293f;
+  /* device tag and floor-plan card; the ring colours match the selection rings in scene.js */
+  --tag-text:#f3f9ff;
+  --tag-border:#669cbeab;
+  --tag-active-bg:#12394f;
+  --tag-active-border:#60ddff;
+  --ring-idle:#7597ae;
+  --ring-run:#5fdba9;
+  --ring-alarm:#ff646a;
+  --ring-select:#43cdff;
+  /* controls */
+  --pressed-bg:#135185;
+  --pressed-ring:#59cfff6b;
+  --control-bg:#102339;
+  --selected-bg:#204e6b;
+  --selected-border:#5bcaff88;
+  --mode-text:#a9d5ef;
+  --mode-bg:#20465c90;
+  --mode-border:#497a9366;
+  --input-bg:#0c1d2f;
+  --select-bg:#11263b;
+  /* buttons */
+  --btn-primary-bg:#176ed5;
+  --btn-primary-border:#3184e7;
+  --btn-primary-hover:#1379ed;
+  --btn-secondary-bg:transparent;
+  --btn-secondary-text:#d7e7f6;
+  --btn-secondary-border:#45627e;
+  --btn-secondary-hover:#243e59;
+  /* status */
+  --status-neutral-bg:#8599ab25;
+  --status-neutral-text:#c1d5e6;
+  --status-info-bg:#1473b844;
+  --status-info-text:#89deff;
+  --status-ok-bg:#227a6142;
+  --status-ok-text:#8ceac4;
+  --status-warn-bg:#d688303a;
+  --status-warn-text:#ffd090;
+  --status-queued-bg:#6d53af48;
+  --status-queued-text:#c9b8ff;
+  --status-danger-bg:#d8444835;
+  --status-danger-text:#ff9c9d;
+  --alert-text:#ffabab;
+  --progress-fill:#3dd3e4;
+  --progress-track:#50647d66;
+  /* Business pages, details and dialogs */
+  --page-surface:#101e30;
+  --panel-surface:#142539;
+  --panel-inset:#0f1e30;
+  --panel-border:#385370;
+  --panel-rule:#2e455e;
+  --field-border:#435f7d;
+  --icon-accent:#70c7ff;
+  --scrim:#030b16bf;
+  --shadow-modal:0 24px 68px #01081380;
+  --shadow-drawer:0 12px 40px #020a1666;
+  --panel-radius:14px;
+  --panel-padding:22px;
+  --control-radius:7px;
+  --control-height:38px;
+  --title-size:clamp(20px,1.8vw,24px);
+  --font-heading:16px;
+  --font-panel:18px;
+  --font-body:14px;
+  --font-meta:13px;
+  --font-tag:12px;
+  --card-radius:12px;
+  --inset-radius:8px;
+  --gap:14px;
+  --inner-gap:10px;
+  --page-padding:20px;
+  --card-padding:16px;
+  --page-shadow:0 6px 24px #07132412;
+  --shadow-soft:0 2px 5px #07132408;
+  --accent-soft:color-mix(in srgb,var(--icon-accent) 11%,var(--panel-surface));
+  --accent-line:color-mix(in srgb,var(--icon-accent) 46%,var(--panel-border));
+  --hover-row:color-mix(in srgb,var(--icon-accent) 5%,transparent);
+  --field-bg:var(--panel-surface);
+  --button-text:#fff;
+  /* type and radius scales */
+  --font-10:10px;
+  --font-11:11px;
+  --font-12:12px;
+  --font-13:13px;
+  --font-14:14px;
+  --font-15:15px;
+  --font-16:16px;
+  --font-22:22px;
+  --font-24:24px;
+  --font-25:25px;
+  --radius-5:5px;
+  --radius-6:6px;
+  --radius-7:7px;
+  --radius-8:8px;
+  --radius-9:9px;
+}
+:root[data-theme=light] {
+  --line:#b5cad8;
+  --muted:#536e82;
+  --blue:#176f9d;
+  --app-bg:#dfe7ef;
+  --world-glow:#f5f9fc;
+  --text:#20374b;
+  --text-nav:#33546c;
+  --text-label:#406079;
+  --placeholder:#7790a2;
+  --accent-text:#176f9d;
+  --glass-from:#fffffff2;
+  --glass-to:#eef5faf5;
+  --glass-border:#adc4d7;
+  --tile-bg:#eaf3f8;
+  --tile-border:#bbcfdf;
+  --row-bg:#e5eff6;
+  --th-bg:#e5eff6;
+  --th-text:#29495f;
+  --plan-grid:#c3d3de;
+  --plan-aisle:#e6eef4;
+  --tag-text:#25475f;
+  --tag-border:#9bbdd0;
+  --tag-active-bg:#d7f0ff;
+  --tag-active-border:#278cb7;
+  --pressed-bg:#d9effe;
+  --pressed-ring:#68a9d2;
+  --control-bg:#e5eff5;
+  --selected-bg:#dceefb;
+  --selected-border:#83b5d1;
+  --mode-text:#285f80;
+  --mode-bg:#e1eff8;
+  --mode-border:#afcbdc;
+  --input-bg:#fff;
+  --select-bg:#fff;
+  --btn-secondary-bg:transparent;
+  --btn-secondary-text:#234567;
+  --btn-secondary-border:#b3c7da;
+  --btn-secondary-hover:#e3effd;
+  --status-neutral-bg:#dbe6ed;
+  --status-neutral-text:#3b596c;
+  --status-info-bg:#dcefff;
+  --status-info-text:#17659b;
+  --status-ok-bg:#d8f2e6;
+  --status-ok-text:#207251;
+  --status-warn-bg:#ffefd5;
+  --status-warn-text:#92520c;
+  --status-danger-bg:#f8dde0;
+  --status-danger-text:#a82b38;
+  --alert-text:#ad2939;
+  --progress-fill:#2381ae;
+  --progress-track:#d5e2eb;
+  --page-surface:#f4f7fb;
+  --panel-surface:#fff;
+  --panel-inset:#f1f5fa;
+  --panel-border:#bdcfe0;
+  --panel-rule:#dae4ee;
+  --field-border:#b1c5d9;
+  --icon-accent:#265cc6;
+  --btn-primary-bg:#315fbe;
+  --btn-primary-border:#315fbe;
+  --btn-primary-hover:#244f9e;
+  --focus-ring:#2764c9;
+  --status-queued-bg:#eee9fc;
+  --status-queued-text:#6946a3;
+  --accent-soft:color-mix(in srgb,var(--icon-accent) 8%,var(--panel-surface));
+  --scrim:#13294470;
+  --shadow-modal:0 24px 60px #22374d40;
+  --shadow-drawer:0 12px 36px #23466c2b;
+}
+@media(max-width:700px) {
+  :root { --panel-padding:16px; --panel-radius:12px; --page-padding:12px; --card-padding:12px; --gap:10px; }
+}
+
+/* Shared card colors apply equally to workspaces, dialogs and scene overlays. */
+:root {
+  --card-gap:12px;
+  --card-pad:16px;
+  --card-ground:#0c192a;
+  --card-text:var(--text);
+  --card-sub:var(--muted);
+  --card-blue:var(--icon-accent);
+  --card-green:var(--status-ok-text);
+  --card-red:var(--status-danger-text);
+  --card-line:var(--panel-rule);
+  --card-track:#559ffc;
+}
+[data-theme=light] {
+  --card-ground:#f1f5fa;
+  --card-text:#1d3048;
+  --card-sub:#586a80;
+  --card-blue:#265cc6;
+  --card-green:#116e51;
+  --card-red:#ad363c;
+  --card-line:#dce5ef;
+  --card-track:#3972d9;
+}

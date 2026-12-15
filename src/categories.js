@@ -1,5 +1,8 @@
 import {escapeHtml} from './workflow.js';
-export const categoryKey='workshop-product-categories-v1';
+import { editorActions } from './surfaces.js';
+import { localStore, keys } from './services/local-store.js';
+import { validCategories } from './services/records.js';
+export const categoryKey=keys.categories;
 const defaults=[
   ['axis','轴类零件',null],['step-shaft','阶梯轴','axis'],['transmission','传动轴','axis'],
   ['disc','盘套类零件',null],['sleeve','轴套','disc'],['flange','法兰','disc'],
@@ -8,11 +11,9 @@ const defaults=[
   ['plate','板类零件',null],['connection','连接板','plate'],['other','其他零件',null]
 ].map(([id,name,parentId])=>({id,name,parentId}));
 export function loadCategories(){
-  try{const data=JSON.parse(localStorage.getItem(categoryKey));if(Array.isArray(data))return data;}
-  catch{}
-  return defaults.map(c=>({...c}));
+  return localStore.read('categories',()=>defaults.map(c=>({...c})),validCategories);
 }
-export function persistCategories(categories){localStorage.setItem(categoryKey,JSON.stringify(categories));}
+export function persistCategories(categories){localStore.write('categories',categories);}
 export function categoryPath(categories,id){
   const path=[],seen=new Set();
   while(id&&!seen.has(id)){
@@ -46,5 +47,9 @@ export function saveCategory(categories,{id,name,parentId}){
   return {node,categories:[...categories.filter(c=>c.id!==node.id),node]};
 }
 export function categoryEditor(categories,existing,selected){
-  return `<form id="category-editor" data-id="${escapeHtml(existing?.id)}"><label>分类名称<input name="name" required maxlength="60" value="${escapeHtml(existing?.name)}"></label><label>上级分类<select name="parent">${categoryOptions(categories,existing?existing.parentId:selected,existing?.id)}</select></label><p id="edit-error" role="alert"></p><button class="primary" type="submit">保存分类</button></form>`;
+  return `<form id="category-editor" data-id="${escapeHtml(existing?.id)}">
+    <div class="dialog-body">
+      <label>分类名称<input name="name" required maxlength="60" value="${escapeHtml(existing?.name)}"></label>
+      <label>上级分类<select name="parent">${categoryOptions(categories,existing?existing.parentId:selected,existing?.id)}</select></label>
+    </div>${editorActions('保存分类')}</form>`;
 }

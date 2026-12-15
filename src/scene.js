@@ -1,3 +1,4 @@
+import { autoDensity, placeLabels } from './label-placement.js';
 import { createLatheAsset } from './lathe-asset.js';
 import { createMillAsset } from './mill-asset.js';
 import * as T from 'three';
@@ -6,7 +7,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export function mountScene(root, machines, select, onMove) {
   const renderer = new T.WebGLRenderer({antialias:true});
-  let dirty=true;
+  let dirty=true,density='auto',width=0,height=0,obstacles=[],refreshBounds=true;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.autoUpdate = false;
@@ -235,7 +236,7 @@ export function mountScene(root, machines, select, onMove) {
     ring.rotation.x=-Math.PI/2;ring.position.y=.035;ring.visible=false;p.add(ring);
     const tag=document.createElement('button');tag.className='machine-tag';tag.type='button';tag.onclick=()=>select(item.id);root.append(tag);
     const outline=new T.BoxHelper(p,0x66dcff);outline.visible=false;scene.add(outline);
-    return {item,p,tag,ring,outline};
+    return {item,p,tag,ring,outline,priority:0};
   }
   function removeEntry(entry){
     entry.tag.remove();entry.p.userData.importedAsset?.dispose();scene.remove(entry.p);scene.remove(entry.outline);
@@ -279,14 +280,15 @@ export function mountScene(root, machines, select, onMove) {
     if(!entry)return;
     const point=ray.ray.intersectPlane(plane,new T.Vector3());
     if(!point)return;
-    drag={entry,offset:entry.p.position.clone().sub(point),pointer:event.pointerId};
+    if(select(entry.item.id)===false)return;
+    drag={entry,x:entry.item.x,z:entry.item.z,offset:entry.p.position.clone().sub(point),pointer:event.pointerId};
     controls.enabled=false;
     renderer.domElement.setPointerCapture(event.pointerId);
-    select(entry.item.id);
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   renderer.domElement.addEventListener('pointermove',event=>{
     if(!drag||event.pointerId!==drag.pointer)return;
+    if(Math.hypot(event.clientX-down[0],event.clientY-down[1])<3)return;
     rayFor(event);const point=ray.ray.intersectPlane(plane,new T.Vector3());
     if(!point)return;
     point.add(drag.offset);
@@ -296,8 +298,13 @@ export function mountScene(root, machines, select, onMove) {
   });
   function endDrag(event){
     if(!drag||event.pointerId!==drag.pointer)return false;
-    const {entry}=drag;drag=null;controls.enabled=true;
-    onMove(entry.item.id,entry.item.x,entry.item.z);
+    const {entry,x,z}=drag;drag=null;controls.enabled=true;
+    if(event.type!=='pointercancel'&&Math.hypot(event.clientX-down[0],event.clientY-down[1])>=3){
+      onMove(entry.item.id,entry.item.x,entry.item.z);
+    }else{
+      entry.item.x=x;entry.item.z=z;entry.p.position.set(x,0,z);
+      entry.p.updateMatrixWorld(true);entry.outline.update();renderer.shadowMap.needsUpdate=true;dirty=true;
+    }
     if(renderer.domElement.hasPointerCapture(event.pointerId))renderer.domElement.releasePointerCapture(event.pointerId);
     return true;
   }
@@ -314,21 +321,26 @@ export function mountScene(root, machines, select, onMove) {
     const center=focused ? group.reduce((v,e)=>v.add(e.p.position),new T.Vector3()).multiplyScalar(1/group.length) : new T.Vector3();
     if(focused) center.x+=group.length===1?3.0:3.8;
     const offset=mode==='top'?new T.Vector3(0,43,.02):focused?new T.Vector3(5,21,24):new T.Vector3(4,23,25);
-    goal={target:center,position:center.clone().add(offset.multiplyScalar(focused?1:Math.max(1.1,1.1/Math.max(.8,camera.aspect))))};dirty=true;
+    goal={target:center,position:center.clone().add(offset.multiplyScalar(focused?1:Math.min(1.75,Math.max(1.1,.85/camera.aspect))))};dirty=true;
   }
   controls.addEventListener('start',()=>{goal=null;dirty=true;});
   controls.addEventListener('change',()=>{dirty=true;});
   camera.position.set(4.4,25.3,27.5);
   controls.update();
+  const obstacleNodes=[...document.querySelectorAll('.top,.workshop-info,.view-controls,.legend,#detail,#layout-toolbar,#model-library,#layout-editor,.scene-settings')];
+  const observer=new ResizeObserver(()=>{refreshBounds=true;dirty=true;});
+  obstacleNodes.forEach(node=>observer.observe(node));
   const resize=()=>{
     if(!root.clientWidth||!root.clientHeight)return;
-    camera.aspect=root.clientWidth/root.clientHeight;
+    width=root.clientWidth;height=root.clientHeight;refreshBounds=true;
+    camera.aspect=width/height;
     camera.fov=camera.aspect<1?56:41;
     camera.updateProjectionMatrix();
-    renderer.setSize(root.clientWidth,root.clientHeight);dirty=true;
+    renderer.setSize(width,height);dirty=true;
   };
   new ResizeObserver(resize).observe(root);
   resize();
+  if(camera.aspect<.8)view('angle');
   const projected=new T.Vector3();
   let active=true;
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)dirty=true;});
@@ -344,17 +356,39 @@ export function mountScene(root, machines, select, onMove) {
     controls.update();
     if(!dirty)return;
     dirty=false;renderer.render(scene,camera);
-    for(const {item,p,tag} of entries){
+    if(refreshBounds){
+      obstacles=obstacleNodes.map(node=>node.getBoundingClientRect()).filter(r=>r.width&&r.height);
+      refreshBounds=false;
+    }
+    const anchors=[];
+    for(const {item,p,tag,priority} of entries){
+      if(tag.hidden)continue;
       projected.set(p.position.x,item.type==='qc'?2.42:item.device?2.91:item.type==='rack'?2.15:1.15,p.position.z).project(camera);
-      tag.style.visibility = projected.z>1 || Math.abs(projected.x)>1 || Math.abs(projected.y)>1?'hidden':'visible';
-      tag.style.left=(projected.x*.5+.5)*100+'%';
-      tag.style.top=(.5-projected.y*.5)*100+'%';
+      if(projected.z< -1||projected.z>1)continue;
+      anchors.push({id:item.id,x:(projected.x*.5+.5)*width,y:(.5-projected.y*.5)*height,priority,editing});
+    }
+    const positions=placeLabels(anchors,{width,height,obstacles,
+      density:density==='auto'?autoDensity(width,camera.position.distanceTo(controls.target)):density});
+    for(const {item,tag} of entries){
+      if(tag.hidden)continue;
+      const r=positions.get(item.id);
+      tag.style.visibility=r?'visible':'hidden';
+      if(!r)continue;
+      if(tag.dataset.size!==r.kind){
+        tag.dataset.size=r.kind;
+        tag.style.width=r.w+'px';tag.style.height=r.h+'px';
+      }
+      tag.style.transform=`translate3d(${r.left.toFixed(1)}px,${r.top.toFixed(1)}px,0)`;
+      tag.style.setProperty('--link-x',r.offsetX+'px');
+      tag.style.setProperty('--link-y',r.offsetY+'px');
+      tag.style.setProperty('--link-length',Math.hypot(r.dx,r.dy)+'px');
+      tag.style.setProperty('--link-angle',Math.atan2(r.dy,r.dx)+'rad');
     }
   });
   function update(states,ids,selected){
-    lastStates=states;lastIds=ids;lastSelected=selected;dirty=true;
-    for(const {item,p,tag,ring,outline} of entries){
-      tag.hidden=!item.device&&!editing;
+    lastStates=states;lastIds=ids;lastSelected=selected;dirty=true;refreshBounds=true;
+    for(const entry of entries){
+      const {item,p,tag,ring,outline}=entry;
       const machineItem=machines.find(m=>m.id===item.id);
       const data=item.device&&machineItem?states(machineItem):null;
       const dimmed=!editing&&data?.dimmed&&!ids.includes(item.id);
@@ -362,7 +396,11 @@ export function mountScene(root, machines, select, onMove) {
       p.userData.runtime=data?.state==='运行'?'执行中':data?.state==='告警'?'报警':'待机';
       p.userData.importedAsset?.pose([0,0,0],0,p.userData.runtime,1);
       if(editing)tag.textContent=item.id+' · '+item.name;else tag.innerHTML=data?.html??'';
-      tag.title=item.name+(data?' · '+data.state:'');
+      tag.title=item.id+' · '+item.name+(data?' · '+data.state:'');
+      tag.setAttribute('aria-label',tag.title+(data?.task?' · '+data.task:''));
+      entry.priority=editing?(item.id===editSelected?4:item.device?1:0):
+        item.id===selected?4:ids.includes(item.id)?3:
+        data?.state==='告警'||data?.task==='待判定'?2:data?.task==='执行中'?1:0;
       tag.dataset.state=data?.state??'';
       tag.dataset.active=String(editing?item.id===editSelected:ids.includes(item.id));
       ring.visible=(!dimmed&&item.device)||editing&&item.id===editSelected;
@@ -371,7 +409,8 @@ export function mountScene(root, machines, select, onMove) {
         data?.task==='待判定'?'#ffb75b':ids.includes(item.id)?'#43cdff':data?.state==='运行'?'#5fdba9':'#7597ae');
     }
   }
-  return {view,setLayout,setActive(value){if(active!==value)dirty=true;active=value;controls.enabled=value;},
+  return {view,setLayout,setActive(value){if(active!==value)dirty=refreshBounds=true;active=value;controls.enabled=value&&!drag;},
+  setDensity(value){density=value;dirty=true;},
   setQuality(value){
     renderer.setPixelRatio(value==='performance'?1:Math.min(devicePixelRatio,value==='high'?2:1.5));
     renderer.shadowMap.enabled=value!=='performance';renderer.shadowMap.needsUpdate=true;resize();

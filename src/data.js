@@ -1,3 +1,4 @@
+import { localStore } from './services/local-store.js';
 import { summarizeItems } from './order-items.js';
 import { occupiesStation } from './order-fulfillment.js';
 
@@ -30,14 +31,11 @@ export const orders = [
 ];
 export const demoOrder = orders[0];
 export function readReport(){
-  try{
-    const data=JSON.parse(localStorage.getItem('workshop-demo-v1'));
-    if(data?.phase==='claimed') return data;
-    if(data?.phase==='reported' && Number.isInteger(data.good) && Number.isInteger(data.hold) &&
-      data.good>=0 && data.hold>=0 && data.good+data.hold===demoOrder.batch) return data;
-  }catch{}
-  return {phase:'ready'};
+  return localStore.read('report',()=>({phase:'ready'}),data=>
+    ['ready','claimed'].includes(data?.phase)||data?.phase==='reported'&&Number.isInteger(data.good)&&
+    Number.isInteger(data.hold)&&data.good>=0&&data.hold>=0&&data.good+data.hold===demoOrder.batch);
 }
+export function persistReport(report){localStore.write('report',report,'orders');}
 export function snapshot(report,custom=[]){
   const reported=report.phase==='reported';
   return [...orders,...custom].map(order=>{

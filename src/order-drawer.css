@@ -1,0 +1,40 @@
+.order-operations { min-width:0; width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; }
+.order-operations :is(th,td) { padding:8px 2px; white-space:normal; border:none; text-align:left; font-size:14px; }
+.order-operations th { background:var(--card-ground); color:var(--card-sub); font-size:12px; font-weight:500; padding-block:6px; }
+.order-operations th:first-child { width:20%; border-radius:6px 0 0 6px; }
+.order-operations th:nth-child(2) { width:24%; }
+.order-operations th:nth-child(3) { width:23%; }
+.order-operations th:last-child { border-radius:0 6px 6px 0; }
+.order-operations :is(th,td):first-child { padding-left:9px; }
+.order-operations :is(th,td):last-child:not([colspan]) { padding-right:9px; text-align:right; }
+.order-operations tbody tr+tr td { border-top:1px solid var(--card-line); }
+.order-operations tbody tr:last-child td { padding-bottom:1px; }
+.order-operations td[colspan] { color:var(--card-sub); }
+.order-operations button { color:var(--card-blue); padding:0; }
+.order-operations button:hover { text-decoration:underline; }
+.operation-state { display:inline-flex; gap:6px; align-items:center; color:var(--card-sub); }
+.operation-state::before { content:""; width:6px; height:6px; flex:none; background:currentColor; border-radius:50%; }
+.operation-state[data-state="已完成"] { color:var(--card-green); }
+.operation-state[data-state="执行中"] { color:var(--card-blue); }
+.operation-state:is([data-state="异常"],[data-state="待判定"]) { color:var(--card-red); }
+.detail-card .order-preparation { padding-bottom:12px; }
+.detail-card .order-preparation .review-note { margin-top:0; }
+.detail-card .order-item-panel {
+  background:transparent;
+  border:0;
+  border-top:1px solid var(--card-line);
+  border-radius:0;
+  padding:12px 0 2px;
+}
+.detail-card .order-line-controls label { flex:1 1 140px; min-width:0; }
+.detail-card .order-item-panel>header,.detail-card .order-batch { flex-wrap:wrap; }
+.detail-card .order-item-panel :is(.muted,.order-batch-route) { font-size:14px; }
+.detail-card .order-item-panels { grid-template-columns:minmax(0,1fr); }
+@container(max-width:355px) {
+  .order-operations :is(th,td):first-child { padding-left:4px; }
+  .order-operations :is(th,td):last-child:not([colspan]) { padding-right:4px; }
+  .due-hint { font-size:12px; }
+}
+@container(max-width:315px) {
+  .operation-state::before { display:none; }
+}

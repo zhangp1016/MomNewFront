@@ -1,6 +1,5 @@
-export function familyRoot(product,catalog){
+export function familyRoot(product,catalog,byId=new Map(catalog.map(item=>[item.id,item]))){
   if(!product)return null;
-  const byId=new Map(catalog.map(item=>[item.id,item]));
   const seen=new Set();
   let node=product;
   while(node.parentId&&byId.has(node.parentId)){
@@ -29,8 +28,9 @@ export function familyMembers(root,catalog){
 }
 export function availableFamilies(visible,catalog){
   const roots=new Map();
+  const byId=new Map(catalog.map(item=>[item.id,item]));
   for(const product of visible){
-    const root=familyRoot(product,catalog);
+    const root=familyRoot(product,catalog,byId);
     if(root)roots.set(root.id,root);
   }
   return [...roots.values()];

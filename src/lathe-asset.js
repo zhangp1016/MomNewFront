@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import latheUrl from './assets/models/grab3d-lathe.glb?url&inline';
+import latheUrl from './assets/models/grab3d-lathe.glb?url';
 import parts from './assets/models/lathe-parts.json';
 
 let assetPromise;

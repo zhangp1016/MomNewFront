@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import millUrl from './assets/models/grab3d-cnc.glb?url&inline';
+import millUrl from './assets/models/grab3d-cnc.glb?url';
 import parts from './assets/models/mill-parts.json';
 
 let assetPromise;

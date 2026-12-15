@@ -1,8 +1,10 @@
 import { orderItems } from './order-items.js';
 import {categoryOptions,categoryIdFor} from './categories.js';
 import { escapeHtml, appendHistory } from './workflow.js';
+import { editorActions } from './surfaces.js';
 
-const key='workshop-product-catalog-v1';
+import { localStore } from './services/local-store.js';
+import { validCatalog } from './services/records.js';
 const seeds=[
   {id:'PR-001',code:'BRZ-1001',name:'精密轴承座',material:'45号钢',category:'轴承座',description:'基础型轴承座，适用于常规安装。',parentId:null},
   {id:'PR-005',code:'BRZ-1001-L',name:'加长型轴承座',material:'45号钢',category:'轴承座',description:'基于精密轴承座的安装结构变型。',difference:'加长安装段，需重新审核工艺。',parentId:'PR-001'},
@@ -12,24 +14,29 @@ const seeds=[
   {id:'PR-004',code:'SLV-4100',name:'定位轴套',material:'40Cr',category:'轴套',parentId:null}
 ];
 export function loadCatalog(versions,orders){
-  let stored;
-  try{stored=JSON.parse(localStorage.getItem(key));}catch{}
-  const catalog=Array.isArray(stored)?stored:[...seeds];
+  return catalogWithProducts(localStore.read('catalog',()=>[...seeds],validCatalog),versions,orders);
+}
+// Orders and process versions can introduce products. Do not persist the derived list on startup.
+export function catalogWithProducts(products,versions,orders){
+  const catalog=[...products],names=new Set(products.map(p=>p.name));
   for(const name of new Set([...versions,...orders.flatMap(orderItems)].map(item=>item.name))){
-    if(!catalog.some(p=>p.name===name)) catalog.push({id:'PR-'+crypto.randomUUID(),code:'',name,parentId:null});
+    if(!names.has(name))catalog.push({id:'PR-'+crypto.randomUUID(),code:'',name,parentId:null});
   }
   return catalog;
 }
-export function persistCatalog(catalog){localStorage.setItem(key,JSON.stringify(catalog));}
+export function persistCatalog(catalog){
+  localStore.write('catalog',catalog,'categories','versions','orders');
+}
 export function productEditor(product,parent,categories=[],selectedCategory=null){
   return `<form id="product-editor" data-id="${product?.id??''}" data-parent="${parent?.id??''}">
+  <div class="dialog-body">
   ${parent?`<p class="muted">衍生自 ${escapeHtml(parent.name)} · ${escapeHtml(parent.code)}</p>`:''}
   <div class="editor-fields"><label>产品编号<input name="code" maxlength="40" required value="${escapeHtml(product?.code)}"></label><label>产品名称<input name="name" maxlength="80" required value="${escapeHtml(product?.name)}"></label>
   <label>所属分类<select name="categoryId">${categoryOptions(categories,product?categoryIdFor(product,categories):parent?categoryIdFor(parent,categories):selectedCategory)}</select></label><label>材料<input name="material" maxlength="80" value="${escapeHtml(product?.material??parent?.material)}"></label></div>
   <label>产品说明<textarea name="description" maxlength="500" rows="3">${escapeHtml(product?.description)}</textarea></label>
   ${parent?`<label>差异说明<textarea name="difference" maxlength="500" rows="3" required>${escapeHtml(product?.difference)}</textarea></label>`:''}
   <label>产品图片<input name="photo" type="file" accept="image/png,image/jpeg,image/webp"></label><p class="muted">可选，支持 PNG、JPEG、WebP，最大 1 MB。</p>
-  <p role="alert" id="edit-error"></p><button class="primary" type="submit">保存产品</button></form>`;
+  </div>${editorActions('保存产品')}</form>`;
 }
 export async function productFromForm(form,existing,parent,catalog,referenced,categories=[]){
   const data=new FormData(form);

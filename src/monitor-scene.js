@@ -163,7 +163,10 @@ export function mountMonitorModel(root,kind,onPart){
     previousAspect=aspect;
   };
   const observer=new ResizeObserver(resize);observer.observe(root);resize();
-  let playing=true,last=performance.now(), sample=null, sinceSample=0, spin=0;
+  let inView=true;
+  const visibility=new IntersectionObserver(([entry])=>{inView=entry.isIntersecting;});
+  visibility.observe(root);
+  let visible=true,playing=true,last=performance.now(), sample=null, sinceSample=0, spin=0;
   let imported=null,disposed=false,currentMode='outside';
   (kind==='lathe'?createLatheAsset({motion:true,height:3.15}):createMillAsset({motion:true,height:3.15})).then(asset=>{
     if(disposed){asset.dispose();return;}
@@ -174,7 +177,7 @@ export function mountMonitorModel(root,kind,onPart){
     asset.mode(currentMode==='detail'?'透视':currentMode);root.dataset.assetSource='Grab3D · CC0';
     root.parentElement.querySelector('#monitor-asset-source').textContent=kind==='lathe'?'Grab3D · CC0 · 车床改编模型':'Grab3D · CC0 · 分部件运动';
   }).catch(()=>{root.dataset.assetSource='内置示意模型';});
-  renderer.setAnimationLoop(now=>{const delta=Math.min((now-last)/1000,.05);last=now;if(playing&&sample)sinceSample=Math.min(1,sinceSample+delta);
+  renderer.setAnimationLoop(now=>{const delta=Math.min((now-last)/1000,.05);last=now;if(!visible||!inView||document.hidden)return;if(playing&&sample)sinceSample=Math.min(1,sinceSample+delta);
     if(sample){
       const cycle=Math.min(59.999,sample.cycle+sinceSample);
       const pose=motionAt(kind,cycle).pose;
@@ -195,5 +198,5 @@ export function mountMonitorModel(root,kind,onPart){
     }
     controls.update();renderer.render(scene,camera);
   });
-  return {view,focus,trajectory(value){trajectoryEnabled=value;pathGroup.visible=value&&currentMode!=='outside';},sample(value,history=false){sample=value;sinceSample=0;if(history)spin=value.elapsed*8;},selectPart(id){markers.forEach(p=>{p.marker.material.color.set(p.id===id?0xffcb6c:0x54dcff);p.marker.scale.setScalar(p.id===id?1.35:.75);});},mode(value){currentMode=value;imported?.mode(value==='detail'?'透视':value);markers.forEach(p=>p.marker.visible=value!=='outside'||p.id==='panel');if(value==='detail')focus('work');else if(focused)view(frontView);shell.visible=value!=='inside'&&value!=='detail';shell.traverse(o=>{if(o.isMesh&&o.material===glazed){o.material.opacity=value==='透视'?.15:.38;}});if(value==='透视')shell.children.forEach(o=>{if(o.material!==glazed)o.visible=false;});else shell.children.forEach(o=>o.visible=true);},play(value){playing=value;},dispose(){disposed=true;imported?.dispose();renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();scene.traverse(o=>{o.geometry?.dispose();if(o.material&&!Array.isArray(o.material)){o.material.map?.dispose();o.material.dispose();}});environment.dispose();renderer.dispose();renderer.domElement.remove();}};
+  return {view,focus,visible(value){visible=value;},trajectory(value){trajectoryEnabled=value;pathGroup.visible=value&&currentMode!=='outside';},sample(value,history=false){sample=value;sinceSample=0;if(history)spin=value.elapsed*8;},selectPart(id){markers.forEach(p=>{p.marker.material.color.set(p.id===id?0xffcb6c:0x54dcff);p.marker.scale.setScalar(p.id===id?1.35:.75);});},mode(value){currentMode=value;imported?.mode(value==='detail'?'透视':value);markers.forEach(p=>p.marker.visible=value!=='outside'||p.id==='panel');if(value==='detail')focus('work');else if(focused)view(frontView);shell.visible=value!=='inside'&&value!=='detail';shell.traverse(o=>{if(o.isMesh&&o.material===glazed){o.material.opacity=value==='透视'?.15:.38;}});if(value==='透视')shell.children.forEach(o=>{if(o.material!==glazed)o.visible=false;});else shell.children.forEach(o=>o.visible=true);},play(value){playing=value;},dispose(){disposed=true;imported?.dispose();renderer.setAnimationLoop(null);observer.disconnect();visibility.disconnect();controls.dispose();scene.traverse(o=>{o.geometry?.dispose();if(o.material&&!Array.isArray(o.material)){o.material.map?.dispose();o.material.dispose();}});environment.dispose();renderer.dispose();renderer.domElement.remove();}};
 }
