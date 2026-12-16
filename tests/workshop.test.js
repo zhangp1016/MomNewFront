@@ -14,7 +14,7 @@ test('常用视窗的标签不越界，不与工具栏、抽屉或其他标签�
     ];
     for(const drawer of [false,true]){
       if(drawer&&width>=800)obstacles.push({left:width-410,top:88,right:width,bottom:height-98});
-      for(const density of ['compact','standard','detailed']){
+      for(const density of ['pin','compact','standard','detailed']){
         const anchors=Array.from({length:18},(_,i)=>({id:'C-'+i,x:width*(i%2?.72:.28),y:height*(.28+i*.035),priority:i===6?4:i%3}));
         const labels=placeLabels(anchors,{width,height,obstacles,density});
         assert.ok(labels.has('C-6'));

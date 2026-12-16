@@ -25,6 +25,24 @@ export async function createMillAsset({motion=false,height=2.65}={}){
   const door=model.getObjectByName('cnc-machine_door'),doorX=door.position.x;
   const bodyMesh=model.getObjectByName('cnc-machine_body');
   const lamp=model.getObjectByName('cnc-machine_stack_light_lens');
+  // Keep the source texture's seams and caution stickers, neutralize the mint paint.
+  bodyMesh.material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      float enamel = smoothstep(0.015,0.085,diffuseColor.g-diffuseColor.r);
+      float value = dot(diffuseColor.rgb,vec3(.21,.72,.07));
+      diffuseColor.rgb = mix(diffuseColor.rgb,value*vec3(.87,.92,.98),enamel);
+    `);
+  };
+  for(const part of [door,bodyMesh]){
+    part.material.roughness=.83;
+    if(part===door)part.material.color.set('#435266');
+  }
+  model.traverse(o=>{
+    if(o.isMesh&&o.name.includes('glass')){
+      o.material.color.set('#1c3449');o.material.opacity=.42;o.material.depthWrite=false;
+    }
+  });
   let table,spindle,tool;
   if(motion){
     const shell=bodyMesh;

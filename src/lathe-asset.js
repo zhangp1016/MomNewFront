@@ -21,6 +21,7 @@ export async function createLatheAsset({motion=false,height=2.65}={}){
   model.scale.setScalar(1.14);
   root.add(model);
   const body=model.getObjectByName('lathe-machine_body');
+  body.material.color.set('#a7afba');
   const chuck=model.getObjectByName('lathe-machine_chuck');
   let carriage;
   if(motion){
@@ -32,10 +33,10 @@ export async function createLatheAsset({motion=false,height=2.65}={}){
   }
   // Custom visual enclosure surrounds the downloaded engine-lathe asset.
   const enclosure=new T.Group();root.add(enclosure);
-  const teal=new T.MeshStandardMaterial({color:'#87b5b2',metalness:.18,roughness:.52});
+  const enamel=new T.MeshStandardMaterial({color:'#cbd4db',metalness:.31,roughness:.38});
   const white=new T.MeshStandardMaterial({color:'#d8e2e4',metalness:.13,roughness:.5});
   const dark=new T.MeshStandardMaterial({color:'#263847',metalness:.28,roughness:.48});
-  const glass=new T.MeshPhysicalMaterial({color:'#b7d6dc',metalness:0,roughness:.12,transparent:true,opacity:.22,depthWrite:false});
+  const glass=new T.MeshPhysicalMaterial({color:'#1a2937',metalness:0,roughness:.12,transparent:true,opacity:.34,depthWrite:false});
   const screen=new T.MeshStandardMaterial({color:'#223d50',emissive:'#236784',emissiveIntensity:.3,roughness:.22});
   const lamp=new T.MeshStandardMaterial({color:'#7acba0',emissive:'#7acba0',emissiveIntensity:.5});
   function box(parent,mat,x,y,z,w,h,d){
@@ -43,10 +44,10 @@ export async function createLatheAsset({motion=false,height=2.65}={}){
     mesh.position.set(x,y,z);mesh.castShadow=mat!==glass;mesh.receiveShadow=true;parent.add(mesh);return mesh;
   }
   box(enclosure,dark,0,.10,0,3.52,.20,1.64);
-  box(enclosure,teal,0,.48,.61,3.42,.65,.16);
-  box(enclosure,teal,0,1.43,-.71,3.4,2.12,.16);
-  for(const x of [-1.61,1.61])box(enclosure,teal,x,1.42,0,.2,2.1,1.43);
-  box(enclosure,teal,0,2.41,0,3.42,.20,1.48);
+  box(enclosure,dark,0,.48,.61,3.42,.65,.16);
+  box(enclosure,dark,0,1.43,-.71,3.4,2.12,.16);
+  for(const x of [-1.61,1.61])box(enclosure,enamel,x,1.42,0,.2,2.1,1.43);
+  box(enclosure,enamel,0,2.41,0,3.42,.20,1.48);
   box(enclosure,white,0,2.22,.65,3.35,.18,.20);
   box(enclosure,white,-1.40,1.54,.69,.30,1.18,.18);
   box(enclosure,white,1.24,1.54,.69,.58,1.18,.18);
@@ -57,8 +58,8 @@ export async function createLatheAsset({motion=false,height=2.65}={}){
   const fixedWindow=new T.Group();fixedWindow.position.set(-.79,1.52,.70);enclosure.add(fixedWindow);
   const door=new T.Group();door.position.set(.20,1.52,.80);enclosure.add(door);
   for(const frame of [fixedWindow,door]){
-    for(const x of [-.46,.46])box(frame,white,x,0,0,.11,1.19,.09);
-    for(const y of [-.54,.54])box(frame,white,0,y,0,1.03,.13,.09);
+    for(const x of [-.46,.46])box(frame,dark,x,0,0,.11,1.19,.09);
+    for(const y of [-.54,.54])box(frame,dark,0,y,0,1.03,.132,.094);
     box(frame,glass,0,0,0,.82,.93,.025);
   }
   box(door,dark,.36,0,.1,.05,.30,.05);

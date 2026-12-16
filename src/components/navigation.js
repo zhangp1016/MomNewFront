@@ -9,8 +9,8 @@ const sections=[
 
 export function topBar(){
   return `<header class="top">
-    <button class="brand" data-action="workshop" aria-label="MiniMOM 精密机加工车间" title="返回车间">
-      ${icon('brand')}<span>MiniMOM<small>精密机加工车间</small></span>
+    <button class="brand" data-action="workshop" aria-label="MiniMOM">
+      ${icon('brand')}<span>MiniMOM</span>
     </button>
     <nav aria-label="主导航">${sections.map(([page,symbol,name])=>
       `<button data-action="${page}">${icon(symbol)}${name}</button>`).join('')}</nav>

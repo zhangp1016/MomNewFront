@@ -10,7 +10,7 @@
   --bar-height:54px;
 }
 .top>* { pointer-events:auto; }
-.top .brand,.top nav,.top .search,.top .header-tools>button {
+.top nav,.top .search,.top .header-tools>button {
   background:var(--glass-from);
   border:1px solid var(--glass-border);
   backdrop-filter:blur(14px);
@@ -24,13 +24,18 @@
   justify-self:start;
   gap:10px;
   text-align:left;
-  padding:5px 15px;
+  height:var(--bar-height);
+  padding:0;
+  border-radius:8px;
+  color:var(--text);
+  letter-spacing:-.45px;
   font-weight:720;
   font-size:19px;
   line-height:1.15;
 }
 .top .brand .ui-icon { width:26px; height:26px; color:var(--icon-accent); stroke-width:2; }
-.brand small { display:block; letter-spacing:.04em; margin-top:2px; color:var(--muted); font-size:12px; font-weight:500; }
+.top .brand:disabled { cursor:default; opacity:1; }
+.top .brand:enabled:hover { color:var(--icon-accent); }
 .top nav,.header-tools,.top nav button,.top .header-tools>button,.search { display:flex; align-items:center; }
 .top nav { padding:5px; gap:4px; }
 .top nav button,.top .header-tools>button {
@@ -42,7 +47,7 @@
 }
 .top nav button { height:100%; border-radius:9px; padding:0 clamp(11px,1.15vw,20px); }
 .top nav .ui-icon { width:18px; height:18px; }
-.top nav button:hover,.top .header-tools>button:hover:enabled,.top .brand:hover {
+.top nav button:hover,.top .header-tools>button:hover:enabled {
   background:var(--btn-secondary-hover);
   color:var(--text);
 }
@@ -84,8 +89,8 @@ body:not([data-page=workshop]) .header-tools .layout-entry { display:none; }
   .top .header-tools>button { padding:0; min-width:44px; }
 }
 @media(max-width:950px) {
-  .top .brand small,.top nav .ui-icon { display:none; }
-  .top .brand { font-size:17px; padding-inline:10px; gap:5px; }
+  .top nav .ui-icon { display:none; }
+  .top .brand { font-size:17px; gap:5px; }
   .top { gap:8px; --bar-height:46px; top:20px; }
   .header-tools { gap:6px; }
   .top nav button { padding-inline:9px; font-size:14px; }
@@ -100,7 +105,7 @@ body:not([data-page=workshop]) .header-tools .layout-entry { display:none; }
   .top nav button { padding-inline:clamp(6px,1.8vw,12px); font-size:13px; }
   .header-tools { grid-column:1/-1; }
   .header-tools .search-wrap { flex:1; }
-  .top .brand { padding:5px 8px; font-size:16px; }
+  .top .brand { font-size:16px; }
   .top .brand .ui-icon { width:20px; height:20px; }
   .top .header-tools>button { min-width:40px; }
   #results { width:calc(100vw - 20px); left:0; right:auto; }

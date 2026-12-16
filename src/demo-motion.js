@@ -38,6 +38,7 @@ export function motionAt(kind,cycle){
   }
   return {stage:blocks.at(-1),pose:[0,0,0]};
 }
-export function demoProgramText(kind){
-  return ['(VISUAL SIMULATION ONLY - GENERIC SAMPLE)', 'O1000', ...blocksFor(kind).map(b=>b.block+' '+b.code+' ('+b.phase+')'),'(END OF DISPLAY SAMPLE)'].join('\n');
+export function demoProgramText(kind,orderId){
+  const number=/^MO-\d{4}$/.test(orderId)?'O'+orderId.slice(-4):'O1000';
+  return ['(VISUAL SIMULATION ONLY - GENERIC SAMPLE)', number, ...blocksFor(kind).map(b=>b.block+' '+b.code+' ('+b.phase+')'),'(END OF DISPLAY SAMPLE)'].join('\n');
 }

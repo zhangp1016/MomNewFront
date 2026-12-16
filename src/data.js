@@ -3,12 +3,12 @@ import { summarizeItems } from './order-items.js';
 import { occupiesStation } from './order-fulfillment.js';
 
 export const machines = [
-  {id:'CNC-01',name:'立式加工中心',kind:'mill',x:-7,z:5.5,runtime:'待机'},
-  {id:'CNC-02',name:'立式加工中心',kind:'mill',x:-7,z:-.5,runtime:'运行'},
-  {id:'CNC-04',name:'立式加工中心',kind:'mill',x:-7,z:-6.5,runtime:'告警'},
-  {id:'CNC-05',name:'数控车床',kind:'lathe',x:7,z:5.5,runtime:'待机'},
-  {id:'CNC-03',name:'数控车床',kind:'lathe',x:7,z:-.5,runtime:'未采集'},
-  {id:'QC-01',name:'终检工位',kind:'qc',x:7,z:-6.5,runtime:'人工工位'}
+  {id:'CNC-01',name:'立式加工中心',kind:'mill',x:-6.4,z:6,runtime:'待机'},
+  {id:'CNC-02',name:'立式加工中心',kind:'mill',x:-6.4,z:-.5,runtime:'运行'},
+  {id:'CNC-04',name:'立式加工中心',kind:'mill',x:-6.4,z:-6.5,runtime:'告警'},
+  {id:'CNC-05',name:'数控车床',kind:'lathe',x:6.4,z:6,runtime:'待机'},
+  {id:'CNC-03',name:'数控车床',kind:'lathe',x:6.4,z:-.5,runtime:'未采集'},
+  {id:'QC-01',name:'终检工位',kind:'qc',x:6.4,z:-6.5,runtime:'人工工位'}
 ];
 export const orders = [
   {id:'MO-0248',name:'精密轴承座',customer:'启航精密',quantity:100,good:60,due:'2026-11-30',schedule:{planStart:'2026-11-24',planEnd:'2026-11-29',actualStart:'2026-11-25'},batch:20,operations:[

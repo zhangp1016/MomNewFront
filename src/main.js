@@ -1,4 +1,7 @@
 import {filePreview,documentKinds} from './product-docs.js';
+import {createShowcase,presentationMarkup} from './showcase.js';
+import {orderRoutes} from './workshop-route.js';
+import {routeStrip} from './pages/route.js';
 import { workshopOverview, workshopToolbar, updateOverview, machineLabel } from './pages/workshop.js';
 import {familyRoot} from './product-family.js';
 import {renderLibraryPage,versionIndex,filterProducts} from './pages/catalog.js';
@@ -30,7 +33,8 @@ import { dateIndex, localDay, orderStage } from './order-timeline.js';
 import { orderWorkspace, showArrangement } from './order-workspace.js';
 import './order-workspace.css';
 import { readLayout, saveLayout, defaultLayout, place, addElement, types, registerDevices, referencedDevice } from './layout.js';
-import { monitorStatus, renderMonitor, updateMonitor, renderMonitorBottom, selectReplay } from './monitor.js';
+import { monitorStatus } from './monitor/signals.js';
+import { mountMonitor } from './monitor/controller.js';
 import {mountSurfaces, panelHeader, editorActions, icon} from './surfaces.js';
 import './surfaces.css';
 import './detail-cards.css';
@@ -57,14 +61,17 @@ let page='workshop', drawer=null, selectedOrder=null, selectedMachine=null, came
 let stageFilter='all', orderView='board', orderSort='due', orderMetric='all', orderCustomer='', orderDateOffset=0;
 const smallWorkshop=matchMedia('(max-width:760px)');
 let workshopFilter='全部',tagDensity='auto',showWalls=true,workshopQuality='auto',overviewExpanded=!smallWorkshop.matches;
+let focusedOverview=false,workshopMotion=true;
+let tracking=null;
 let layout=readLayout(), draftLayout=null, layoutSelected=null;
 registerDevices(layout);
 let undoLayouts=[],redoLayouts=[],snapLayout=true,layoutPane='library',previousCamera='angle';
 let theme=readPreference('workshop-theme')==='light'?'light':'dark';
-let scenePromise=null,sceneFailed=false;
-let monitorOptions={tab:'joint',metrics:[0,3],range:60,expanded:false,mode:'inside'};
-let monitorObserver=null;
-let monitorId=null, monitorModel=null, monitorPaused=false, monitorAdaptive=false, monitorTick=0, monitorTimer=null;
+let scenePromise=null,sceneFailed=false,sceneInterrupted=false;
+function sceneStatus(){
+  return sceneInterrupted?'interrupted':scene?'ready':sceneFailed?'failed':'loading';
+}
+let monitorId=null,monitorPage=null,returnMachine=null;
 let scene, versions=loadVersions(), selectedVersion=null, versionDraft=null;
 let catalog=loadCatalog(versions,current), selectedProduct=catalog[0]?.id, productSearch='';
 const collapsed=new Set(['axis','disc','plate','other']);
@@ -93,9 +100,10 @@ ${workshopOverview()}
 <section id="order-workspace" class="workbench" aria-label="订单详情工作台" hidden></section>
 <section id="process" class="glass" hidden></section><section id="monitor" hidden></section><section id="operator" hidden></section>
 <div id="fallback" class="glass" hidden></div><aside id="model-library" class="layout-panel" aria-label="设备模型库" hidden></aside><div id="layout-toolbar" class="glass" hidden></div><aside id="layout-editor" class="layout-panel" aria-label="元素属性" hidden></aside>
-${workshopToolbar()}`;
+${workshopToolbar()}
+${presentationMarkup()}`;
 const appVersion=document.querySelector('meta[name="application-version"]')?.content;
-if(appVersion)app.querySelector('.brand').title='MiniMOM V'+appVersion+' · 返回车间';
+const brand=app.querySelector('.brand');
 const products=document.createElement('datalist');products.id='known-products';app.append(products);
 const orderWorkspacePanel=document.querySelector('#order-workspace');
 const orderDrafts=inlineDrafts(orderWorkspacePanel,'form,.order-line-controls');
@@ -108,6 +116,25 @@ const results=document.querySelector('#results'), query=document.querySelector('
 const orderPage=document.querySelector('#orders'), fallback=document.querySelector('#fallback'), layoutEditor=document.querySelector('#layout-editor');
 const settingsPanel=document.querySelector('#scene-settings');
 const settingsButton=app.querySelector('[data-action=scene-settings]');
+const showcase=createShowcase(app.querySelector('.showcase'),{
+  items:()=>machines,orders:()=>current,canAutoplay:()=>workshopMotion&&workshopQuality!=='performance',
+  notify:message=>surfaces.notify(message,true),
+  onStop:step=>{
+    if(!step.immediate){
+      scene.update(machine=>{
+        const task=assignment(machine.id,current);
+        return {state:machine.runtime,task:task.operation?.state,dimmed:step.ids.length&&!step.ids.includes(machine.id),
+          html:machineLabel({machine,...task,status:monitorStatus(machine,current),badge,progress})};
+      },step.ids,step.machine,step.route);
+    }
+    scene.present(step);
+  },
+  onExit:()=>{
+    scene.endPresentation(camera,workshopIds());
+    renderWorkshop();
+    app.querySelector('[data-action=showcase]').focus({preventScroll:true});
+  }
+});
 function showSettings(open,focus=true){
   settingsPanel.hidden=!open;
   settingsButton.setAttribute('aria-expanded',String(open));
@@ -125,6 +152,7 @@ function applyTheme(){
   toggle.title='切换到'+target+'主题';
   toggle.innerHTML=icon(theme==='light'?'moon':'sun')+'<span>'+target+'</span>';
   scene?.setTheme(theme==='light');
+  monitorPage?.refresh();
 }
 function layoutFieldChanged(){
   const owner=layoutEditor.querySelector('[name=demoOwner]');
@@ -212,6 +240,7 @@ async function endLayout(commit){
   app.querySelector('.layout-entry')?.focus({preventScroll:true});
 }
 function selectElement(id){
+  if(showcase.active){showcase.focus(id);return;}
   if(draftLayout){
     if(!applyLayoutFields())return false;
     layoutPane='properties';layoutSelected=id;scene?.setEditing(true,id);render();
@@ -279,70 +308,35 @@ function chooseTemplate(target){
       <p class="muted">跨产品复用工序模板时，需要补充该产品的图纸和工艺文件，再独立审核。</p>
     </div>${editorActions('创建工艺草稿')}</form>`);
 }
-function stopMonitor(){
-  monitorObserver?.disconnect();monitorObserver=null;
-  monitorModel?.dispose();monitorModel=null;
-  if(monitorTimer!==null){clearInterval(monitorTimer);monitorTimer=null;}
-}
 function showMonitor(id){
   if(draftLayout||!byMachine(id))return;
-  stopMonitor();monitorId=id;monitorPaused=!monitorStatus(byMachine(id),current).executing;monitorAdaptive=false;monitorTick=0;monitorOptions={tab:'joint',metrics:[0,3],range:60,expanded:false,mode:'inside'};
-  page='monitor';drawer=null;render();
-  const panel=document.querySelector('#monitor');
-  panel.scrollTop=0;panel.querySelector('h1').focus({preventScroll:true});
+  if(page!=='monitor')returnMachine=page==='workshop'?selectedMachine:null;
+  monitorId=id;page='monitor';drawer=null;render();
 }
-function refreshMonitor(){
-  const machine=byMachine(monitorId);
-  if(page==='monitor'&&machine)updateMonitor(document.querySelector('#monitor'),machine,monitorStatus(machine,current),Math.max(0,monitorTick-1),monitorPaused,monitorOptions);
+function returnFromMonitor(){
+  if(!returnMachine||!byMachine(returnMachine)){navigate('workshop');return;}
+  // The workshop renderer was suspended in place. Leave its orbit, filter
+  // and route untouched, including when a different station was inspected.
+  selectedMachine=returnMachine;selectedOrder=assignment(returnMachine,current).order?.id??null;
+  drawer='machine';page='workshop';render();
+  detail.querySelector('[data-action="monitor-open"]')?.focus({preventScroll:true});
 }
 function renderMonitorPage(){
   const panel=document.querySelector('#monitor');
+  const tab=monitorPage?.manual===(byMachine(monitorId)?.kind==='qc')?monitorPage?.tab:null;
+  monitorPage?.dispose();monitorPage=null;
   panel.hidden=page!=='monitor';
-  if(panel.hidden){stopMonitor();panel.replaceChildren();return;}
+  if(panel.hidden)return;
   const machine=byMachine(monitorId);
   if(!machine){navigate('workshop');return;}
-  const status=monitorStatus(machine,current);
-  stopMonitor();
-  panel.innerHTML=renderMonitor(machine,status,monitorPaused,monitorAdaptive,monitorOptions);
-  panel.dataset.expanded=String(monitorOptions.expanded);
-  renderMonitorBottom(panel,machine,status,monitorOptions);
-  const host=panel.querySelector('#monitor-model');
-  const unavailable=()=>{
-    if(!host.isConnected)return;
-    host.classList.add('model-unavailable');
-    host.innerHTML='<div class="monitor-model-fallback">'+icon('machine')+'<b>设备示意暂不可用</b><small>需要 WebGL 2，任务和遥测仍可查看</small><button data-action="monitor-retry">重新加载</button></div>';
-    panel.querySelectorAll('.monitor-camera button,.monitor-parts button').forEach(b=>b.disabled=true);
-  };
-  host.innerHTML='<div class="monitor-model-fallback" role="status">正在加载三维模型…</div>';
-  import('./monitor-scene.js').then(({mountMonitorModel})=>{
-    if(!host.isConnected||page!=='monitor')return;
-    host.replaceChildren();
-    monitorModel=mountMonitorModel(host,machine.kind,id=>panel.querySelector('[data-action="monitor-part"][data-id="'+id+'"]')?.click());
-    monitorModel.mode(monitorOptions.mode);
-    monitorModel.trajectory(!!monitorOptions.trajectory);
-    monitorOptions.onDisplay(monitorOptions.displaySample,monitorOptions.selectedTick!=null);
-    monitorModel.visible(!monitorOptions.expanded);
-  }).catch(unavailable);
-  monitorOptions.onDisplay=(sample,history)=>{
-    if(!monitorOptions.animationPaused||!monitorOptions.frozenSample)monitorOptions.frozenSample=sample;
-    monitorModel?.sample(history?sample:monitorOptions.frozenSample,history);
-    monitorModel?.play(!history&&!!sample?.advancing&&!monitorOptions.animationPaused);
-  };
-  const tick=()=>{
-    monitorOptions.replayAdvance=true;
-    updateMonitor(panel,machine,status,monitorTick++,monitorPaused,monitorOptions);
-    monitorOptions.replayAdvance=false;
-  };
-  if(monitorOptions.samples)updateMonitor(panel,machine,status,Math.max(0,monitorTick-1),monitorPaused,monitorOptions);else tick();
-  monitorTimer=setInterval(tick,1000);
-  monitorObserver=new ResizeObserver(()=>refreshMonitor());
-  monitorObserver.observe(panel.querySelector('#monitor-bottom-content'));
+  monitorPage=mountMonitor(panel,machine,current,tab);
 }
 function navigate(next){
   if(draftLayout){
     if(next!=='workshop')surfaces.notify('请先保存或退出布局编辑。',true);
     return;
   }
+  tracking=null;
   page=next;
   if(next!=='process'){productDetailOpen=false;productWorkspace=false;approvalQueue=false;clearPreview();}
   selectedOrder=null;
@@ -378,22 +372,47 @@ function resumeOrder(id){
     orderWorkspacePanel.querySelector('h1')?.focus({preventScroll:true});
   }else openOrder(id);
 }
+function trackedRoutes(){
+  return tracking?orderRoutes(byOrder(tracking.id),machines):[];
+}
+function trackedRoute(routes=trackedRoutes()){
+  return routes.find(route=>route.key===tracking?.key)??routes[0];
+}
+function workshopIds(){
+  return selectedMachine?[selectedMachine]:trackedRoute()?.ids??linked(byOrder(selectedOrder));
+}
+function returnToRoute(){
+  if(!tracking)return;
+  selectedMachine=null;selectedOrder=tracking.id;drawer=null;
+  focusedOverview=false;
+  scene?.view(camera,workshopIds());
+  render();
+}
 function openOrder(id, locate=false){
   if(draftLayout)return;
   const order=byOrder(id);
   if(!order) return;
   selectedVersion=null;
   if(locate) page='workshop';
+  focusedOverview=false;
   selectedOrder=id;
   selectedMachine=null;
   drawer='order';
-  if(page==='workshop') scene?.view(camera,linked(order));
+  if(page==='workshop'){
+    const routes=orderRoutes(order,machines);
+    const route=tracking?.id===id?trackedRoute(routes):routes[0];
+    tracking=route?{id,key:route.key}:null;
+    if(locate&&tracking&&innerWidth<1000)drawer=null;
+    scene?.view(camera,workshopIds());
+  }
   render();
 }
 function openMachine(id, locate=false){
   if(draftLayout){selectElement(id);return;}
   if(!byMachine(id)) return;
   if(locate) page='workshop';
+  focusedOverview=false;
+  if(locate||!trackedRoute()?.ids.includes(id))tracking=null;
   selectedMachine=id;
   selectedOrder=assignment(id,current).order?.id??null;
   drawer='machine';
@@ -401,22 +420,33 @@ function openMachine(id, locate=false){
   render();
 }
 function renderWorkshop(){
-  if(page!=='workshop'){showSettings(false,false);return;}
+  if(showcase.active){showcase.refresh();return;}
+  const strip=document.querySelector('#workshop-route');
+  if(page!=='workshop'){showSettings(false,false);if(page!=='monitor')tracking=null;strip.hidden=true;return;}
+  const routes=trackedRoutes(),route=trackedRoute(routes);
+  if(!route)tracking=null;
+  strip.hidden=!route;
+  strip.innerHTML=routeStrip(routes,route,drawer);
+  const activeRoute=selectedMachine?null:route;
   const assignments=new Map(machines.map(m=>[m.id,assignment(m.id,current)]));
   const taskFor=machine=>assignments.get(machine.id)??assignment(machine.id,current);
-  const card=machine=>machineLabel({machine,...taskFor(machine),status:monitorStatus(machine,current),badge,progress});
-  const ids=selectedMachine?[selectedMachine]:linked(byOrder(selectedOrder));
-  updateOverview({machines,current,filter:workshopFilter,assignments,badge,expanded:overviewExpanded});
+  function card(machine){
+    const op=activeRoute?.steps.find(step=>step.machine===machine.id);
+    const task=op?{order:byOrder(activeRoute.orderId),operation:op}:taskFor(machine);
+    return machineLabel({machine,...task,status:op?{remaining:null}:monitorStatus(machine,current),badge,progress});
+  }
+  const ids=workshopIds();
+  updateOverview({machines,current,filter:workshopFilter,assignments,badge,expanded:drawer||tracking?focusedOverview:overviewExpanded});
   scene?.update(machine=>({html:card(machine),state:machine.runtime,
-    task:taskFor(machine).operation?.state,dimmed:workshopFilter!=='全部'&&machine.runtime!==workshopFilter}),ids,selectedMachine);
-  if(scene){fallback.replaceChildren();return;}
-  if(!sceneFailed&&!draftLayout){
+    task:taskFor(machine).operation?.state,dimmed:route?!route.ids.includes(machine.id):workshopFilter!=='全部'&&machine.runtime!==workshopFilter}),ids,selectedMachine,activeRoute);
+  if(scene&&!sceneInterrupted){fallback.replaceChildren();return;}
+  if(!sceneFailed&&!sceneInterrupted&&!draftLayout){
     fallback.innerHTML=`<p class="scene-loading" role="status">${icon('layers')}正在加载三维车间…</p>`;
     return;
   }
-  const entries=(draftLayout??layout).filter(item=>draftLayout||item.device&&(workshopFilter==='全部'||byMachine(item.id)?.runtime===workshopFilter||ids.includes(item.id)));
+  const entries=(draftLayout??layout).filter(item=>draftLayout||item.device&&(route?route.ids.includes(item.id):workshopFilter==='全部'||byMachine(item.id)?.runtime===workshopFilter||ids.includes(item.id)));
   fallback.innerHTML=floorPlan(entries,{
-    editing:Boolean(draftLayout),selected:layoutSelected,linked:ids,failed:sceneFailed,
+    editing:Boolean(draftLayout),selected:layoutSelected,linked:ids,failed:sceneFailed,route:activeRoute,interrupted:sceneInterrupted,
     card:item=>card(byMachine(item.id))
   });
 }
@@ -681,9 +711,8 @@ function renderDetail(){
   if(drawer==='machine'&&machine){
     const status=monitorStatus(machine,current);
     const body=machineDrawer(machine,{status,badge,orderLabel,progress});
-    const monitor=machine.kind!=='qc';
-    const footer=(order?drawerAction(icon('order')+'查看订单详情','order',order.id,!monitor):'')+
-      (monitor?drawerAction('设备全景监控'+icon('external'),'monitor-open',machine.id,true):'');
+    const footer=(order?drawerAction(icon('order')+'查看订单详情','order',order.id,false):'')+
+      drawerAction((machine.kind==='qc'?'检验工位全景':'设备全景监控')+icon('external'),'monitor-open',machine.id,true);
     showDrawer(detail,'设备详情','machine',machine.id,body,footer);
     return;
   }
@@ -695,6 +724,7 @@ function renderDetail(){
 }
 function dismissDrawer(){
   clearPreview();
+  if(tracking&&page==='workshop'&&(drawer==='machine'||innerWidth<=900)){returnToRoute();return;}
   if(drawer==='version'&&selectedOrder) resumeOrder(selectedOrder);
   else closeDrawer();
 }
@@ -723,9 +753,12 @@ function render(){
   document.body.dataset.editing=String(Boolean(draftLayout));
   app.querySelector('.layout-entry').disabled=Boolean(draftLayout);
   document.body.dataset.page=page;
+  brand.disabled=page==='workshop';
+  brand.title='MiniMOM'+(appVersion?' V'+appVersion:'')+(brand.disabled?'':' · 返回车间');
+  brand.setAttribute('aria-label',brand.disabled?'MiniMOM':'MiniMOM，返回车间');
   scene?.setActive(page==='workshop');
   document.body.dataset.detail=String(Boolean(drawer||draftLayout));
-  document.body.dataset.scene=scene?'ready':sceneFailed?'failed':'loading';
+  document.body.dataset.scene=sceneStatus();
   for(const b of app.querySelectorAll('.top nav button,.tools :is([data-action=angle],[data-action=top],[data-action=pan])')) b.setAttribute('aria-pressed',String(b.dataset.action==='pan'?pan:[page==='order-workspace'?'orders':page==='monitor'?'workshop':page,camera].includes(b.dataset.action)));
   renderWorkshop(); renderDetail(); renderOrders(); renderOrderWorkspace(); renderProcess(); renderOperator(); renderLayoutEditor(); renderMonitorPage();
   if(page==='workshop')ensureScene();
@@ -737,11 +770,12 @@ function search(){
   results.hidden=false;
 }
 function closeDrawer(){
+  tracking=null;
   const versionId=drawer==='version'?selectedVersion:null;
   const quickOrder=page==='order-workspace'&&drawer==='order';
   const orderId=page==='orders'?selectedOrder:null;
   clearPreview();drawer=null; selectedOrder=page==='order-workspace'?workspaceOrderId:null; selectedMachine=null;
-  if(page==='workshop') scene?.view(camera);
+  if(page==='workshop') scene?.restore(camera);
   render();
   if(orderId) [...orderPage.querySelectorAll('button[data-action=order]')].find(item=>item.dataset.id===orderId)?.focus({preventScroll:true});
   if(quickOrder){
@@ -814,7 +848,7 @@ document.addEventListener('click',async e=>{
     !versions.some(v=>v.id===selectedVersion&&matchesApproval(v,id));
   const leavesVersion=leavesQueue||(action==='view-process'&&id!==selectedVersion)||
     ['close','workshop','orders','process','operator','close-approval-queue','close-product-workspace',
-      'order','operator-order','order-product','locate','locate-machine','machine','order-work-open',
+      'order','operator-order','order-product','locate','locate-machine','machine','order-work-open','route-exit','route-detail',
       'order-work-back','select-product','select-category','view-family','open-approval-queue','open-product-workspace',
       'new-process','fork-process','choose-template','edit-product','derive-product','product-order'].includes(action);
   if(leavesVersion&&confirmReviewExit(()=>control.click()))return;
@@ -835,113 +869,21 @@ document.addEventListener('click',async e=>{
     return;
   }
   if(action==='monitor-open'){showMonitor(id);return;}
-  if(action==='monitor-back'){navigate('workshop');return;}
-  if(action==='monitor-mode'){
-    monitorOptions.mode=id;monitorModel?.mode(id);
-    document.querySelector('#monitor-path-legend').hidden=!monitorOptions.trajectory||id==='outside';
-    document.querySelectorAll('[data-action="monitor-mode"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===id)));return;
-  }
-  if(action==='monitor-trajectory'){
-    monitorOptions.trajectory=!monitorOptions.trajectory;
-    if(monitorOptions.trajectory&&monitorOptions.mode==='outside'){
-      monitorOptions.mode='detail';monitorModel?.mode('detail');
-      document.querySelectorAll('[data-action="monitor-mode"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id==='detail')));
-    }
-    monitorModel?.trajectory(monitorOptions.trajectory);
-    control.setAttribute('aria-pressed',String(monitorOptions.trajectory));
-    document.querySelector('#monitor-path-legend').hidden=!monitorOptions.trajectory||monitorOptions.mode==='outside';return;
-  }
-  if(action==='monitor-retry'){renderMonitorPage();return;}
-  if(action==='monitor-expand'){
-    const panel=document.querySelector('#monitor'),expanded=!monitorOptions.expanded;
-    monitorOptions.expanded=expanded;panel.dataset.expanded=String(expanded);
-    monitorModel?.visible(!expanded);
-    control.innerHTML=expanded?icon('collapse')+'收起':icon('expand')+'展开';
-    control.setAttribute('aria-expanded',String(expanded));
-    panel.scrollTop=0;
-    refreshMonitor();return;
-  }
-  if(action==='monitor-joint'||action==='monitor-tab'){
-    const panel=document.querySelector('#monitor');
-    monitorOptions.tab=action==='monitor-joint'?'joint':id;
-    panel.querySelectorAll('[data-action="monitor-tab"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===monitorOptions.tab)));
-    renderMonitorBottom(panel,byMachine(monitorId),monitorStatus(byMachine(monitorId),current),monitorOptions);
-    refreshMonitor();
-    if(action==='monitor-joint')panel.querySelector('[data-action="monitor-tab"][data-id=joint]').focus({preventScroll:true});
-    panel.querySelector('.monitor-program').scrollIntoView({block:'start'});return;
-  }
-  if(action==='monitor-part-close'){
-    const info=document.querySelector('#monitor-part-info');info.hidden=true;
-    monitorModel?.selectPart(null);
-    const active=document.querySelector('[data-action="monitor-part"][aria-pressed=true]');
-    active?.setAttribute('aria-pressed','false');active?.focus({preventScroll:true});return;
-  }
-  if(action==='monitor-part'){
-    const info=document.querySelector('#monitor-part-info');info.hidden=false;monitorModel?.selectPart(id);
-    document.querySelectorAll('[data-action="monitor-part"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===id)));
-    const status=monitorStatus(byMachine(monitorId),current);
-    info.textContent=id==='spindle'?'主轴 · 参见模拟转速与负载':id==='table'?'加工区域 · '+(status.operation?.name??'暂无工序'):'操作面板 · '+(status.order?.id??'暂无程序');
-    const focus=document.createElement('button');focus.className='workflow-button';focus.dataset.action='monitor-part-focus';focus.dataset.id=id;focus.textContent='定位部件';info.append(focus);
-    const close=document.createElement('button');close.dataset.action='monitor-part-close';
-    close.setAttribute('aria-label','关闭部件信息');close.innerHTML=icon('close');info.append(close);
-    return;
-  }
-  if(action==='monitor-part-focus'){
-    if(id!=='panel'&&monitorOptions.mode==='outside'){
-      monitorOptions.mode='inside';monitorModel?.mode('inside');
-      document.querySelectorAll('[data-action="monitor-mode"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id==='inside')));
-    }
-    document.querySelector('#monitor-path-legend').hidden=!monitorOptions.trajectory||monitorOptions.mode==='outside';monitorModel?.focus(id);return;
-  }
-  if(action==='monitor-front'||action==='monitor-angle'){monitorModel?.view(action==='monitor-front');return;}
-  if(action==='monitor-motion'){
-    const paused=!monitorOptions.animationPaused;monitorOptions.animationPaused=paused;
-    control.innerHTML=paused?icon('play')+'播放动画':icon('pause')+'暂停动画';
-    refreshMonitor();return;
-  }
-  if(action==='monitor-stop'){
-    monitorPaused=!monitorPaused;
-    control.innerHTML=monitorPaused?icon('play')+'恢复演示':icon('pause')+'模拟停机';
-    monitorOptions.replayPlaying=false;delete monitorOptions.selectedTick;
-    // Reflect the switch immediately without adding a second sample for the current second.
-    monitorModel?.play(!monitorPaused&&!monitorOptions.animationPaused);
-    return;
-  }
-  if(action==='monitor-replay-step'||action==='monitor-replay-play'){
-    if(action==='monitor-replay-step'){monitorOptions.replayPlaying=false;selectReplay(monitorOptions,Number(id));}
-    else{
-      monitorOptions.replayPlaying=!monitorOptions.replayPlaying;
-      if(monitorOptions.replayPlaying&&(monitorOptions.selectedTick==null||monitorOptions.selectedTick===monitorOptions.samples.at(-1)?.tick)){
-        monitorOptions.selectedTick=monitorOptions.samples[Math.max(0,monitorOptions.samples.length-(monitorOptions.range??60))].tick;
-      }
-    }
-    updateMonitor(document.querySelector('#monitor'),byMachine(monitorId),monitorStatus(byMachine(monitorId),current),Math.max(0,monitorTick-1),monitorPaused,monitorOptions);return;
-  }
-  if(action==='monitor-live'||action==='monitor-event'){
-    monitorOptions.replayPlaying=false;
-    if(action==='monitor-event'){
-      monitorOptions.selectedTick=Number(id);
-      monitorOptions.tab='joint';
-      monitorOptions.range=120;
-    }else delete monitorOptions.selectedTick;
-    const panel=document.querySelector('#monitor'),machine=byMachine(monitorId),status=monitorStatus(machine,current);
-    panel.querySelectorAll('[data-action="monitor-tab"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===monitorOptions.tab)));
-    renderMonitorBottom(panel,machine,status,monitorOptions);
-    updateMonitor(panel,machine,status,Math.max(0,monitorTick-1),monitorPaused,monitorOptions);return;
-  }
-  if(action==='monitor-version-scenario'){
-    monitorOptions.versionScenario=monitorOptions.versionScenario==='mismatch'?'match':'mismatch';
-    refreshMonitor();return;
-  }
-  if(action==='monitor-adaptive'){
-    monitorAdaptive=!monitorAdaptive;
-    control.textContent='自适应 · '+(monitorAdaptive?'开':'关');
-    control.setAttribute('aria-pressed',String(monitorAdaptive));return;
-  }
+  if(action==='monitor-back'){returnFromMonitor();return;}
+  if(action.startsWith('monitor-')){monitorPage?.click(control);return;}
   if(action==='theme'){
     theme=theme==='light'?'dark':'light';
     if(!savePreference('workshop-theme',theme))surfaces.notify('当前主题仅在本页生效。',true);
     applyTheme();return;
+  }
+  if(action==='showcase'&&scene&&!draftLayout&&page==='workshop'){
+    showSettings(false,false);showcase.enter();return;
+  }
+  if(action==='route-exit'){closeDrawer();return;}
+  if(action==='route-detail'&&tracking){
+    if(drawer)returnToRoute();
+    else openOrder(tracking.id);
+    return;
   }
   if(action==='workshop-filter'){
     workshopFilter=id;
@@ -949,7 +891,11 @@ document.addEventListener('click',async e=>{
     [...app.querySelectorAll('[data-action=workshop-filter]')].find(el=>el.dataset.id===id)?.focus({preventScroll:true});
     return;
   }
-  if(action==='toggle-overview'){overviewExpanded=!overviewExpanded;renderWorkshop();return;}
+  if(action==='toggle-overview'){
+    if(drawer||tracking)focusedOverview=!focusedOverview;
+    else overviewExpanded=!overviewExpanded;
+    renderWorkshop();return;
+  }
   if(action==='scene-settings'||action==='close-settings'){showSettings(settingsPanel.hidden);return;}
   if(action==='scene-retry'){
     if(scene||scenePromise)return;
@@ -1347,12 +1293,13 @@ document.addEventListener('click',async e=>{
   }
   if(['angle','top','reset-view'].includes(action)){
     camera=action==='top'?'top':'angle';
-    scene?.view(camera,action==='reset-view'?[]:selectedMachine?[selectedMachine]:linked(byOrder(selectedOrder)));
+    scene?.view(camera,action==='reset-view'?[]:workshopIds());
     render();
   }
 });
 document.addEventListener('keydown',e=>{
   if(surfaces.modalOpen||e.isComposing)return;
+  if(showcase.active){showcase.key(e);return;}
   if(draftLayout&&(e.ctrlKey||e.metaKey)){
     const key=e.key.toLowerCase();
     if(key==='s'){e.preventDefault();endLayout(true);return;}
@@ -1369,15 +1316,11 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();
     if(!results.hidden){query.focus();results.hidden=true;}
     else if(!settingsPanel.hidden)showSettings(false);
-    else if(page==='monitor'){
-      if(monitorOptions.expanded)document.querySelector('[data-action="monitor-expand"]')?.click();
-      else if(!document.querySelector('#monitor-part-info').hidden)document.querySelector('[data-action="monitor-part-close"]')?.click();
-      else if(monitorOptions.selectedTick!=null){monitorOptions.replayPlaying=false;delete monitorOptions.selectedTick;refreshMonitor();}
-      else navigate('workshop');
-    }
+    else if(page==='monitor'){if(!monitorPage?.escape())returnFromMonitor();}
     else if(draftLayout)exitLayout();
     else if(previewFile)closePreview();
     else if(drawer)detail.querySelector('.panel-close')?.click();
+    else if(tracking)closeDrawer();
     else if(!productPane.hidden)closeProductPane();
     else if(page==='operator'&&siteSelected)operator.querySelector('[data-action=site-back]')?.click();
   }
@@ -1455,9 +1398,7 @@ app.addEventListener('input',e=>{
     select.innerHTML=itemVersionOptions(e.target.value.trim(),select.value,versions);
     return;
   }
-  if(e.target.id!=='monitor-replay-slider')return;
-  monitorOptions.selectedTick=Number(e.target.value);monitorOptions.replayPlaying=false;
-  updateMonitor(document.querySelector('#monitor'),byMachine(monitorId),monitorStatus(byMachine(monitorId),current),Math.max(0,monitorTick-1),monitorPaused,monitorOptions);
+  if(e.target.id==='monitor-replay-slider')monitorPage?.change(e.target);
 });
 app.addEventListener('change',e=>{
   if(e.target.matches('#order-delivery [name=itemId]')){
@@ -1490,16 +1431,26 @@ app.addEventListener('change',e=>{
   if(e.target.id==='product-status'){productStatus=e.target.value;selectedProducts.clear();renderProcess();return;}
   if(e.target.id==='product-material'){productMaterial=e.target.value;selectedProducts.clear();renderProcess();return;}
   if(e.target.id==='product-sort'){productSort=e.target.value;renderProcess();return;}
+  if(e.target.id==='route-batch'&&tracking){
+    const route=trackedRoutes()[+e.target.value];
+    if(!route)return;
+    tracking.key=route.key;
+    if(selectedMachine)returnToRoute();
+    else {renderWorkshop();scene?.view(camera,route.ids);}
+    document.querySelector('#route-batch')?.focus({preventScroll:true});return;
+  }
+  if(e.target.id==='mobile-status'){workshopFilter=e.target.value;renderWorkshop();return;}
   if(e.target.id==='workshop-quality'){workshopQuality=e.target.value;scene?.setQuality(workshopQuality);return;}
   if(e.target.id==='workshop-density'){tagDensity=e.target.value;scene?.setDensity(tagDensity);return;}
+  if(e.target.dataset.layer){
+    scene?.setLayer(e.target.dataset.layer,e.target.checked);return;
+  }
+  if(e.target.id==='workshop-motion'){workshopMotion=e.target.checked;scene?.setAnimation(workshopMotion);return;}
   if(e.target.id==='workshop-walls'){showWalls=e.target.checked;scene?.setWalls(showWalls);return;}
   if(e.target.closest('#monitor')){
-    if(e.target.id==='monitor-replay-speed')monitorOptions.replaySpeed=Number(e.target.value);
-    if(e.target.id==='monitor-follow-code'){monitorOptions.followCode=e.target.checked;delete monitorOptions.lastHighlighted;}
-    if(e.target.matches('[data-monitor-metric]'))monitorOptions.metrics=[...document.querySelectorAll('[data-monitor-metric]:checked')].map(el=>Number(el.dataset.monitorMetric));
-    if(e.target.id==='monitor-efficiency-range')monitorOptions.efficiencyRange=e.target.value;
-    if(e.target.id==='monitor-range')monitorOptions.range=Number(e.target.value);
-    refreshMonitor();return;
+    if(e.target.id==='monitor-machine')showMonitor(e.target.value);
+    else monitorPage?.change(e.target);
+    return;
   }
   if(e.target.id==='layout-selection'){selectElement(e.target.value);}
   if(!orderPage.contains(e.target)) return;
@@ -1879,18 +1830,36 @@ fallback.addEventListener('pointercancel',()=>{planDrag=null;if(draftLayout)rend
 function ensureScene(){
   if(scene||sceneFailed)return;
   if(!scenePromise)scenePromise=import('./scene.js').then(({mountScene})=>{
-    scene=mountScene(document.querySelector('#world'),machines,selectElement,(id,x,z)=>{
+    const mounted=mountScene(document.querySelector('#world'),machines,selectElement,(id,x,z)=>{
       if(!draftLayout)return;layoutSelected=id;updateLayoutItem(x,z);
     });
-    scene.setLayout(draftLayout??layout);scene.setEditing(Boolean(draftLayout),layoutSelected);
-    scene.setDensity(tagDensity);scene.setQuality(workshopQuality);scene.setWalls(showWalls);scene.setPan(pan);scene.setTheme(theme==='light');
-    scene.setActive(page==='workshop');
-    if(selectedMachine||selectedOrder)scene.view(camera,selectedMachine?[selectedMachine]:linked(byOrder(selectedOrder)));
+    mounted.onContextChange(interrupted=>{
+      sceneInterrupted=interrupted;
+      document.body.dataset.scene=sceneStatus();
+      if(interrupted){
+        showSettings(false,false);
+        if(showcase.active)showcase.exit();
+      }
+      if(page==='workshop')renderWorkshop();
+    });
+    mounted.onCameraInput(showcase.pause,showcase.turn);
+    mounted.setLayout(draftLayout??layout);
+    mounted.setEditing(Boolean(draftLayout),layoutSelected);
+    for(const input of settingsPanel.querySelectorAll('[data-layer]'))mounted.setLayer(input.dataset.layer,input.checked);
+    mounted.setAnimation(workshopMotion);
+    mounted.setDensity(tagDensity);
+    mounted.setQuality(workshopQuality);
+    mounted.setWalls(showWalls);
+    mounted.setPan(pan);
+    mounted.setTheme(theme==='light');
+    mounted.setActive(page==='workshop');
+    if(selectedMachine||selectedOrder)mounted.view(camera,workshopIds());
+    scene=mounted;
   }).catch(error=>{sceneFailed=true;console.warn(error);}).finally(()=>{
     scenePromise=null;
     // Keep any open drawer or inline editor mounted while the scene becomes ready.
     if(page==='workshop'){
-      document.body.dataset.scene=scene?'ready':'failed';
+      document.body.dataset.scene=sceneStatus();
       renderWorkshop();
       if(!drawer&&!draftLayout)renderLayoutEditor();
     }else scene?.setActive(false);

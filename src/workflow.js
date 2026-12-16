@@ -27,7 +27,7 @@ export function filesFor(order){
   return [
     {kind:'drawing',name:sample.code+'-图纸说明.txt',version:'A.1',text:'演示图纸说明\n零件：'+order.name+'\n图号：'+sample.code+'\n版本：A.1\n供文件关联演示。'},
     {kind:'process',name:sample.code+'-工艺卡.txt',version:'A.1',text:'演示工艺卡\n'+order.operations.map((op,i)=>(i+1)+'. '+op.name+' / '+(op.machine??'待分配')).join('\n')}
-    ,...order.operations.flatMap((op,i)=>op.machine?.startsWith('CNC')?[{kind:'program',...demoProgram(order.id,i),text:demoProgramText(machines.find(m=>m.id===op.machine)?.kind)}]:[])
+    ,...order.operations.flatMap((op,i)=>op.machine?.startsWith('CNC')?[{kind:'program',...demoProgram(order.id,i),text:demoProgramText(machines.find(m=>m.id===op.machine)?.kind,order.id)}]:[])
   ];
 }
 export function downloadFile(file){

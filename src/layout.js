@@ -6,13 +6,13 @@ export const types={mill:'立式加工中心',lathe:'数控车床',qc:'检验工
 const deviceTypes=['mill','lathe','qc'];
 const originalMachines=machines.map(m=>({...m}));
 const props=[
-  ['RACK-01','rack',-10,-8],['RACK-02','rack',-10,6],['RACK-03','rack',10,-8.8],['RACK-04','rack',10,6],
-  ['BENCH-01','bench',-3.55,7.75],['BENCH-02','bench',3.5,7.75],['BENCH-03','bench',-3.55,-4],['BENCH-04','bench',3.5,-4],
-  ['CART-01','cart',-9,4.5],['CART-02','cart',9,-1]
+  ['RACK-01','rack',-10.5,-3.5,90],['RACK-02','rack',-10.5,2.9,90],['RACK-03','rack',10.5,-3.5,-90],['RACK-04','rack',10.5,2.9,-90],
+  ['BENCH-01','bench',-10.5,7.8,90],['BENCH-02','bench',10.5,7.8,-90],['BENCH-03','bench',-2.5,-9.3],['BENCH-04','bench',2.5,-9.3],
+  ['CART-01','cart',-6.9,9.1],['CART-02','cart',6.9,9.1]
 ];
 export function defaultLayout(){
-  return [...originalMachines.map(m=>({id:m.id,type:m.kind,name:m.name,x:m.x,z:m.z,angle:m.kind==='qc'?0:m.x<0?36:-36,device:true,model:''})),
-    ...props.map(([id,type,x,z])=>({id,type,name:types[type],x,z,angle:0,device:false,model:''}))];
+  return [...originalMachines.map(m=>({id:m.id,type:m.kind,name:m.name,x:m.x,z:m.z,angle:m.kind==='qc'?0:m.x<0?33:-13,device:true,model:''})),
+    ...props.map(([id,type,x,z,angle=0])=>({id,type,name:types[type],x,z,angle,device:false,model:''}))];
 }
 export const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export function place(item,x,z,angle=item.angle,snap=false){

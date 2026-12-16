@@ -62,7 +62,9 @@ const paths = {
   download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   close:'M6 6l12 12M18 6 6 18',
   check:'m4 12 5 5L20 6',
-  warning:'M12 3 2 21h20L12 3Zm0 6v5m0 3v.3'
+  warning:'M12 3 2 21h20L12 3Zm0 6v5m0 3v.3',
+  shield:'M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3ZM7.5 12h2.3l1.5-3.5L13 15l1.4-3H17',
+  wrench:'M14 5a6 6 0 0 0-1 6l-9 8a2 2 0 1 0 3 3l8-9a6 6 0 0 0 7-7l-4 4-4-4 4-4a6 6 0 0 0-4 3Z'
 };
 
 export function icon(name) {
