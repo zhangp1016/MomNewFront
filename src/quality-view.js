@@ -15,8 +15,9 @@ export function releaseSummary(order,lines=deliveryStatus(order)){
 
 function evidenceRows(sources){
   return sources.flatMap(source=>source.entries.flatMap(entry=>entry.rows.map(row=>
-    `<li><b>${esc(row.result)}</b> 终检记录 ${source.index+1} · ${esc(row.serial||'未标单件')} · ${esc(row.item)}
-      <span>要求 ${esc(row.requirement)}，实测 ${esc(row.actual)} · ${esc(entry.inspector)} · ${esc(entry.date)}</span></li>`))).join('');
+    `<li><b>${esc(row.gauge?.reason?'量具待复核 · '+row.result:row.result)}</b> 终检记录 ${source.index+1} · ${esc(row.serial||'未标单件')} · ${esc(row.item)}
+      <span>要求 ${esc(row.requirement)}，实测 ${esc(row.actual)} · ${esc(entry.inspector)} · ${esc(entry.date)}
+        ${row.gauge?esc(' · '+[row.gauge.code,row.gauge.certificate,row.gauge.reason].filter(Boolean).join(' · ')):''}</span></li>`))).join('');
 }
 
 export function reviewForms(order,lines){

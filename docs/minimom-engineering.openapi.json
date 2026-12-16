@@ -1,0 +1,583 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"MiniMOM 生产资料与制造资源只读扩展","version":"0.70.0","description":"与 V0.62 约定并用。每个读取权限独立开放。文件名、ID 和摘要还需 documents.read 及单文件授权。示例中的摘要仅供字段校验。"},
+  "servers": [{"url":"/api/v1"}],
+  "paths": {
+    "/workshops/{workshopId}/resources": {
+      "get": {
+        "operationId": "readResources",
+        "summary": "资源规格、实物及模型索引",
+        "description": "需要 resources.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "resources",
+        "x-grant": "resources.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"query","name":"limit","required":false,"schema":{"type":"integer","minimum":1}},
+          {"in":"query","name":"cursor","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"query","name":"snapshotId","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"query","name":"type","required":false,"schema":{"type":"string","enum":["machine","fixture","toolAssembly","gauge","material"]}},
+          {"in":"query","name":"purpose","required":false,"schema":{"type":"string","enum":["cam","nc-simulation","display"]}},
+          {"in":"query","name":"target","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Resources"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","snapshotId":"snap-41","total":1,"items":[{"id":"spec-9","code":"VMC-7","name":"三轴立式加工中心","type":"machine","unit":"台","assets":[{"id":"asset-3","code":"VMC-007","stationId":"station-9","state":"available","available":1,"source":"设备台账"}],"models":[{"id":"model-9","version":"M2","purpose":"cam","validation":"unverified","target":"cam-v1"}]}],"nextCursor":null}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/resources/{resourceId}/model-versions/{modelVersionId}": {
+      "get": {
+        "operationId": "readModel",
+        "summary": "指定用途的模型修订",
+        "description": "需要 models.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "resources/spec-9/model-versions/model-9",
+        "x-grant": "models.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"resourceId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"modelVersionId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/ModelVersionResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"model-9","version":"M2","purpose":"cam","validation":"unverified","target":"cam-v1","resourceId":"spec-9","unit":"mm","source":"设施工程部 · 样例","license":"仅限内部评审","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/products/{productId}/engineering": {
+      "get": {
+        "operationId": "readProductFiles",
+        "summary": "客户要求、受控资料及正式包索引",
+        "description": "需要 engineering.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "products/product-6/engineering",
+        "x-grant": "engineering.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"productId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/ProductEngineeringResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"product-6","relations":[{"id":"ref-9","customer":"北辰传动","drawingNo":"KH-260","partNo":"BC-37"}],"packages":[{"id":"pack-5","code":"P005","drawing":"D","route":"B.3","state":"published"}],"revisions":[{"id":"rev-3","kind":"drawing","version":"D","fileId":"file-7","name":"端盖客户图.pdf","size":5600,"sha256":"3333333333333333333333333333333333333333333333333333333333333333","permitted":true},{"id":"rev-4","kind":"fixture","version":"J2","permitted":false,"operationId":"step-8"},{"id":"rev-6","kind":"program","version":"V2","operationId":"step-8","fileId":"file-8","name":"端盖铣削.NC","size":850,"sha256":"6666666666666666666666666666666666666666666666666666666666666666","permitted":true}]}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/packages/{packageId}": {
+      "get": {
+        "operationId": "readPackage",
+        "summary": "正式包、资料修订及使用批次",
+        "description": "需要 packages.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "packages/pack-5",
+        "x-grant": "packages.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"packageId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/PackageResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"pack-5","code":"P005","drawing":"D","route":"B.3","state":"published","productId":"product-6","publishedAt":"2026-12-11T13:25:00+08:00","scope":"北辰传动 · KH-260 · D 图","revisions":[{"id":"rev-3","kind":"drawing","version":"D","fileId":"file-7","name":"端盖客户图.pdf","size":5600,"sha256":"3333333333333333333333333333333333333333333333333333333333333333","permitted":true},{"id":"rev-4","kind":"fixture","version":"J2","permitted":false,"operationId":"step-8"},{"id":"rev-6","kind":"program","version":"V2","operationId":"step-8","fileId":"file-8","name":"端盖铣削.NC","size":850,"sha256":"6666666666666666666666666666666666666666666666666666666666666666","permitted":true}],"batches":[{"id":"batch-2","orderId":"ord-26","batchNo":"B02","quantity":12}]}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/process-versions/{versionId}/operations/{operationId}/setups": {
+      "get": {
+        "operationId": "readSetups",
+        "summary": "工序的装夹修订",
+        "description": "需要 setups.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "process-versions/version-5/operations/step-8/setups",
+        "x-grant": "setups.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"versionId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"operationId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/SetupsResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"step-8","processVersionId":"version-5","stationId":"station-9","setups":[{"id":"setup-4","name":"端面定位","version":"S2","camTarget":"cam-v1","simulationTarget":"nc-v1","validation":"stale","reason":"机床配置已更新"}]}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/setup-revisions/{setupRevisionId}/manifest": {
+      "get": {
+        "operationId": "readSetupInput",
+        "summary": "按用途和目标读取指定装夹输入摘要",
+        "description": "需要 manifests.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "setup-revisions/setup-4/manifest",
+        "x-grant": "manifests.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"setupRevisionId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"query","name":"purpose","required":true,"schema":{"type":"string","enum":["cam","nc-simulation"]}},
+          {"in":"query","name":"target","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/ManifestResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"mf-5","setupRevisionId":"setup-4","operationId":"step-8","processVersionId":"version-5","purpose":"cam","target":"cam-v1","digest":"5555555555555555555555555555555555555555555555555555555555555555","machine":{"stationId":"station-9","assetId":"asset-3","configRevisionId":"config-3","modelVersionId":"model-9"},"stockVersionId":"stock-2","partVersionId":"part-1","revisions":[{"id":"rev-3","kind":"drawing","version":"D","fileId":"file-7","name":"端盖客户图.pdf","size":5600,"sha256":"3333333333333333333333333333333333333333333333333333333333333333","permitted":true},{"id":"rev-4","kind":"fixture","version":"J2","permitted":false,"operationId":"step-8"}],"tools":[{"id":"tool-1","assemblyVersionId":"assembly-4"}],"fixtures":[{"id":"fixture-2","modelVersionId":"model-4"}],"validation":"unverified","reason":"待外部软件核验"}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/manifests/{manifestId}": {
+      "get": {
+        "operationId": "readArchive",
+        "summary": "不可变的历史输入摘要，示例同时用于加工仿真",
+        "description": "需要 manifests.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "manifests/mf-6",
+        "x-grant": "manifests.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"manifestId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/ManifestResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"mf-6","setupRevisionId":"setup-4","operationId":"step-8","processVersionId":"version-5","purpose":"nc-simulation","target":"nc-v1","digest":"7777777777777777777777777777777777777777777777777777777777777777","machine":{"stationId":"station-9","assetId":"asset-3","configRevisionId":"config-3","modelVersionId":"model-11"},"stockVersionId":"stock-2","partVersionId":"part-1","revisions":[{"id":"rev-3","kind":"drawing","version":"D","fileId":"file-7","name":"端盖客户图.pdf","size":5600,"sha256":"3333333333333333333333333333333333333333333333333333333333333333","permitted":true},{"id":"rev-4","kind":"fixture","version":"J2","permitted":false,"operationId":"step-8"},{"id":"rev-6","kind":"program","version":"V2","operationId":"step-8","fileId":"file-8","name":"端盖铣削.NC","size":850,"sha256":"6666666666666666666666666666666666666666666666666666666666666666","permitted":true}],"tools":[{"id":"tool-1","assemblyVersionId":"assembly-4","slot":"T03"}],"fixtures":[{"id":"fixture-2","modelVersionId":"model-4"}],"validation":"stale","reason":"机床配置已更新，保留原输入","programRevisionId":"rev-6","controllerProfileVersionId":"ctrl-2"}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/tasks/{taskId}/resource-snapshots": {
+      "get": {
+        "operationId": "readUsage",
+        "summary": "任务资源要求、实用记录和执行依据",
+        "description": "需要 snapshots.read。按同源会话核对车间、工位及记录范围。",
+        "x-example-route": "tasks/task-17/resource-snapshots",
+        "x-grant": "snapshots.read",
+        "parameters": [
+          {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
+          {"in":"path","name":"taskId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的读取结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/SnapshotResponse"},
+                "example": {"workshopId":"ws-7","asOf":"2026-12-16T10:18:20+08:00","item":{"id":"task-17","stationId":"station-9","batchId":"batch-2","operationId":"step-8","packageId":"pack-5","manifestId":"mf-6","requirements":[{"id":"req-1","resourceId":"spec-9","code":"VMC-7"}],"uses":[{"id":"use-1","resourceId":"spec-9","assetCode":"VMC-007","startedAt":"2026-12-14T09:00:00+08:00","endedAt":"2026-12-14T12:35:00+08:00","quantity":1,"unit":"台","source":"现场领用登记","reason":"按工艺要求使用"}]}}
+              }
+            }
+          },
+          "401": {"description":"登录已失效"},
+          "403": {"description":"未获授权"},
+          "404": {"description":"记录或指定版本不可用"},
+          "409": {"description":"快照冲突，请重新获取"}
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Resource": {
+        "type": "object",
+        "required": ["id","code","name","type","unit","assets"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "code": {"type":"string","minLength":1},
+          "name": {"type":"string","minLength":1},
+          "type": {"type":"string","enum":["machine","fixture","toolAssembly","gauge","material"]},
+          "unit": {"type":"string","minLength":1},
+          "assets": {"type":"array","items":{"$ref":"#/components/schemas/Asset"}},
+          "models": {"type":"array","items":{"$ref":"#/components/schemas/ModelRef"}}
+        }
+      },
+      "Asset": {
+        "type": "object",
+        "required": ["id","code","source","state"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "code": {"type":"string","minLength":1},
+          "stationId": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+          "available": {"anyOf":[{"type":"number","minimum":0},{"type":"null"}]},
+          "source": {"type":"string","minLength":1},
+          "state": {"type":"string","enum":["available","unconfirmed","disabled","inUse"]}
+        }
+      },
+      "ModelRef": {
+        "type": "object",
+        "required": ["id","version","purpose","validation"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "version": {"type":"string","minLength":1},
+          "purpose": {"type":"string","enum":["cam","nc-simulation","display"]},
+          "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
+          "target": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+        }
+      },
+      "ModelVersion": {
+        "type": "object",
+        "required": ["id","version","purpose","validation","resourceId","unit","source","license","sha256"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "version": {"type":"string","minLength":1},
+          "purpose": {"type":"string","enum":["cam","nc-simulation","display"]},
+          "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
+          "target": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+          "resourceId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "unit": {"type":"string","enum":["mm","m"]},
+          "source": {"type":"string","minLength":1},
+          "license": {"type":"string","minLength":1},
+          "sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"}
+        }
+      },
+      "Revision": {
+        "type": "object",
+        "required": ["id","kind","version","permitted"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "kind": {"type":"string","enum":["drawing","route","program","inspection","fixture","part","process"]},
+          "version": {"type":"string","minLength":1},
+          "operationId": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+          "permitted": {"type":"boolean"},
+          "name": {"type":"string","minLength":1},
+          "fileId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "sha256": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+          "size": {"type":"integer","minimum":0}
+        },
+        "if": {"properties":{"permitted":{"const":true}}},
+        "then": {"required":["name","fileId","sha256","size"]},
+        "else": {"not":{"anyOf":[{"required":["name"]},{"required":["fileId"]},{"required":["sha256"]},{"required":["size"]}]}}
+      },
+      "ProductEngineering": {
+        "type": "object",
+        "required": ["id","relations","revisions"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "relations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","customer","drawingNo"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "customer": {"type":"string","minLength":1},
+                "drawingNo": {"type":"string","minLength":1},
+                "partNo": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+              }
+            }
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","code","drawing","route","state"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "code": {"type":"string","minLength":1},
+                "drawing": {"type":"string","minLength":1},
+                "route": {"type":"string","minLength":1},
+                "state": {"type":"string","enum":["published","disabled","superseded","draft","pending"]}
+              }
+            }
+          },
+          "revisions": {"type":"array","items":{"$ref":"#/components/schemas/Revision"}}
+        }
+      },
+      "Package": {
+        "type": "object",
+        "required": ["id","code","drawing","route","state","productId","publishedAt","scope","revisions"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "code": {"type":"string","minLength":1},
+          "drawing": {"type":"string","minLength":1},
+          "route": {"type":"string","minLength":1},
+          "state": {"type":"string","enum":["published","disabled","superseded","draft","pending"]},
+          "productId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "publishedAt": {"type":"string","minLength":1,"format":"date-time"},
+          "scope": {"type":"string","minLength":1},
+          "revisions": {"type":"array","items":{"$ref":"#/components/schemas/Revision"}},
+          "batches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","orderId","batchNo","quantity"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "orderId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "batchNo": {"type":"string","minLength":1},
+                "quantity": {"type":"integer","minimum":0}
+              }
+            }
+          }
+        }
+      },
+      "Setups": {
+        "type": "object",
+        "required": ["id","processVersionId","stationId","setups"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "processVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "stationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "setups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","name","version","validation"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "name": {"type":"string","minLength":1},
+                "version": {"type":"string","minLength":1},
+                "camTarget": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+                "simulationTarget": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+                "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
+                "reason": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+              }
+            }
+          }
+        }
+      },
+      "Manifest": {
+        "type": "object",
+        "required": [
+          "id",
+          "setupRevisionId",
+          "operationId",
+          "processVersionId",
+          "purpose",
+          "target",
+          "digest",
+          "machine",
+          "stockVersionId",
+          "partVersionId",
+          "revisions",
+          "tools",
+          "fixtures",
+          "validation"
+        ],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "setupRevisionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "operationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "processVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "purpose": {"type":"string","enum":["cam","nc-simulation"]},
+          "target": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "digest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+          "machine": {
+            "type": "object",
+            "required": ["stationId","assetId","configRevisionId","modelVersionId"],
+            "properties": {
+              "stationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+              "assetId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+              "configRevisionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+              "modelVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}
+            }
+          },
+          "stockVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "partVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "programRevisionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "controllerProfileVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "revisions": {"type":"array","items":{"$ref":"#/components/schemas/Revision"}},
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","assemblyVersionId"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "assemblyVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "slot": {"type":"string","minLength":1}
+              }
+            }
+          },
+          "fixtures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","modelVersionId"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "modelVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}
+              }
+            }
+          },
+          "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
+          "reason": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+        },
+        "if": {"properties":{"purpose":{"const":"nc-simulation"}}},
+        "then": {
+          "required": ["programRevisionId","controllerProfileVersionId"],
+          "properties": {"revisions":{"contains":{"properties":{"kind":{"const":"program"}}}},"tools":{"minItems":1,"items":{"required":["slot"]}}}
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": ["id","stationId","batchId","operationId","requirements","uses"],
+        "properties": {
+          "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "stationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "batchId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "operationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "packageId": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+          "manifestId": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","resourceId","code"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "resourceId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "code": {"type":"string","minLength":1}
+              }
+            }
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id","resourceId","assetCode","startedAt","quantity","unit","reason","source"],
+              "properties": {
+                "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "resourceId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+                "assetCode": {"type":"string","minLength":1},
+                "startedAt": {"type":"string","minLength":1,"format":"date-time"},
+                "endedAt": {"anyOf":[{"type":"string","minLength":1,"format":"date-time"},{"type":"null"}]},
+                "quantity": {"type":"number","minimum":0},
+                "unit": {"type":"string","minLength":1},
+                "reason": {"type":"string","minLength":1},
+                "source": {"type":"string","minLength":1}
+              }
+            }
+          }
+        }
+      },
+      "Resources": {
+        "type": "object",
+        "required": ["workshopId","asOf","snapshotId","total","items","nextCursor"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "snapshotId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "total": {"type":"integer","minimum":0},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Resource"}},
+          "nextCursor": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]}
+        }
+      },
+      "ModelVersionResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/ModelVersion"}
+        }
+      },
+      "ProductEngineeringResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/ProductEngineering"}
+        }
+      },
+      "PackageResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/Package"}
+        }
+      },
+      "SetupsResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/Setups"}
+        }
+      },
+      "ManifestResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/Manifest"}
+        }
+      },
+      "SnapshotResponse": {
+        "type": "object",
+        "required": ["workshopId","asOf","item"],
+        "properties": {
+          "workshopId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "asOf": {"type":"string","minLength":1,"format":"date-time"},
+          "item": {"$ref":"#/components/schemas/Snapshot"}
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,6 @@
-import {localStore,serializedWrite} from './local-store.js';
+import {emptyEngineering,withResources,validEngineering,editEngineering} from '../engineering/store.js';
+import {identify,identifyOrder} from '../product-identity.js';
+import {localStore,serializedWrite,pilot} from './local-store.js';
 import {commandRights,requireGrant} from './access.js';
 import {snapshot,readReport,persistReport} from '../data.js';
 import {loadOrders,persistOrders,loadVersions,persistVersions,processTransition} from '../workflow.js';
@@ -6,7 +8,7 @@ import {loadCatalog,persistCatalog,productReference} from '../catalog.js';
 import {loadCategories,migrateCatalog,persistCategories} from '../categories.js';
 import {readLayout,saveLayout} from '../layout.js';
 
-const orderRights=new Set(['orders.plan','quality.decide','deliveries.create','tasks.report','demo.reset']);
+const orderRights=new Set(['changes.manage','orders.plan','quality.decide','deliveries.create','tasks.report','demo.reset']);
 function stamp(entity,person,details={}){
   if(!entity.history?.length)return entity;
   const history=entity.history.slice();
@@ -17,7 +19,7 @@ function stamp(entity,person,details={}){
 
 function saveVersion(versions,version,person,catalog){
   const files=version.files.map(file=>({...file,id:file.id??crypto.randomUUID()}));
-  const productId=productReference(version.name,catalog);
+  const productId=productReference(version.name,catalog,version.productId);
   const record=stamp({...version,productId,files},person,{
     versionId:version.id,version:version.version,fileIds:files.map(file=>file.id)
   });
@@ -41,17 +43,31 @@ export function createDemoRepository(identity){
   }
   return {
     load(){
-      const report=readReport(),custom=loadOrders(),versions=loadVersions(),categories=loadCategories();
+      const engineering=withResources(localStore.read('engineering',emptyEngineering,value=>validEngineering(withResources(value))));
+      const report=readReport(),custom=loadOrders(pilot==='valve-ready'?engineering.pilotOrder:null),versions=loadVersions(),categories=loadCategories();
       const current=snapshot(report,custom),catalog=migrateCatalog(loadCatalog(versions,current),categories);
-      return {report,custom,current,versions,categories,catalog,layout:readLayout()};
+      return {engineering,report,custom,current:current.map(o=>identifyOrder(o,catalog)),
+        versions:versions.map(v=>identify(v,catalog)),categories,catalog,layout:readLayout()};
+    },
+    engineering:{
+      change(state,right,command){
+        if(!['drawings.receive','products.edit','versions.review','versions.publish','quality.decide','resources.edit'].includes(right))
+          throw new Error('技术资料操作权限未定义。');
+        return commit(right,person=>{
+          localStore.check('engineering','catalog','versions','orders','report','layout');
+          const change=editEngineering(state,person,command);
+          localStore.write('engineering',change.next);
+          return change;
+        });
+      }
     },
     orders:{
       change(right,previous,update){
         if(!orderRights.has(right))throw new Error('订单操作权限未定义。');
         return commit(right,person=>{
-          localStore.check('orders','report','versions','layout','catalog');
+          localStore.check('orders','report','versions','layout','catalog','engineering');
           const result=update();
-          let {report,custom}=previous();
+          let {report,custom,catalog}=previous();
           if(result.report){
             if(!['tasks.report','demo.reset'].includes(right))throw new Error('当前操作无法修改终检演示。');
             report=result.report;
@@ -61,7 +77,7 @@ export function createDemoRepository(identity){
             custom=[...custom.filter(item=>item.id!==order.id),order].sort((a,b)=>a.id.localeCompare(b.id));
             persistOrders(custom);
           }
-          return {custom,report,current:snapshot(report,custom)};
+          return {custom,report,current:snapshot(report,custom).map(o=>catalog?identifyOrder(o,catalog):o)};
         });
       }
     },

@@ -1,0 +1,76 @@
+import {confirmImpact} from '../src/engineering/changes.js';
+import {planner} from './fixtures/engineering.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {machines,snapshot,demoOrder} from '../src/data.js';
+import {released,releaseC,planOrder,see,sendBatch,finish} from './fixtures/engineering.js';
+import {candidates,requestedDrawing,proposal,projectOrders,basisFor} from '../src/engineering/batches.js';
+import {shopTasks,workFiles,matchingTask} from '../src/shop-tasks.js';
+import {monitorStatus} from '../src/monitor/signals.js';
+import {deliveryStatus} from '../src/order-fulfillment.js';
+import {validOrders} from '../src/services/records.js';
+
+const tasks=o=>shopTasks([o],new Set([o.id]),demoOrder,{phase:'ready'});
+test('客户、图号、产品、工位均匹配才推荐，多套适用时不自动指定',async()=>{
+  const {state,p1}=await released(),order=planOrder(state,p1);
+  const item=order.items[0],req=item.requirement;
+  assert.equal(candidates(state,p1.productId,req,machines)[0].id,p1.id);
+  assert.deepEqual(candidates(state,'PR-001',req,machines),[]);
+  assert.deepEqual(candidates(state,p1.productId,req,[]),[]);
+  assert.throws(()=>requestedDrawing(state,item.productId,'其他客户',p1.drawingId),/客户/);
+  state.packages.push({...p1,id:'PKG-other',title:'第二方案'});
+  assert.match(proposal(state,{...item,proposedPackageId:null},null,machines).reason,/多套/);
+  assert.throws(()=>sendBatch(state,order,0,{id:'stale'}),/变化/);
+});
+test('只从已下达批次生成任务，原单占用时排队，工序完成不替代终检',async()=>{
+  const {state,p1}=await released(),order=planOrder(state,p1);
+  assert.equal(tasks(see(state,order)).length,0);
+  const locked=sendBatch(state,order,0,p1,snapshot({phase:'ready'}));
+  assert.equal(locked.operations[0].state,'待安排');
+  assert.equal(tasks(see(state,order)).length,2);
+  assert.ok(locked.operations.every(o=>o.taskId&&o.operationId));
+  assert.ok(!JSON.stringify(order).includes('content'));
+  assert.throws(()=>sendBatch(state,order,0,p1),/已下达/);
+  finish(order,0,0);
+  const view=see(state,order);
+  assert.equal(view.good,0);
+  assert.equal(deliveryStatus(view)[0].available,0);
+  assert.equal(view.items[0].batches[0].reports[0].packageId,p1.id);
+  assert.ok(validOrders([order]));
+});
+test('工位、现场资料、全景按本批操作读取，禁止以明细默认值补文件',async()=>{
+  const {state,p1}=await released(),order=planOrder(state,p1);
+  const locked=sendBatch(state,order,0,p1);
+  const item=order.items[0];
+  item.files=[{name:'不应显示',kind:'drawing',version:'D'}];item.processVersion='A.9';
+  const view=see(state,order),[mill,inspect]=tasks(view);
+  assert.deepEqual(workFiles(mill).map(f=>f.version),['B','A.1','V3','J1']);
+  assert.deepEqual(workFiles(inspect).map(f=>f.version),['B','A.1','Q1']);
+  const monitor=monitorStatus(machines.find(m=>m.id==='CNC-02'),[view]);
+  assert.equal(monitor.processVersion,'A.1');
+  assert.equal(monitor.attachment.revisionId,mill.op.references.program);
+  assert.equal(matchingTask([mill],'CNC-02',{...monitor,packageId:'bad'}),null);
+  assert.equal(basisFor(item,locked).files.length,0);
+  assert.equal(workFiles(tasks(see(state,order,{read:false}))[0]).length,0);
+  assert.equal(workFiles(tasks(see(state,order,{read:true,download:false}))[0])[0].download,false);
+  state.packages=[];
+  const blocked=tasks(see(state,order))[0];
+  assert.match(blocked.reason,/资料包缺失/);
+  assert.deepEqual(workFiles(blocked),[]);
+});
+test('同单两批可按独立清单展示，程序与规范不跨批，数据投影不写回原件',async()=>{
+  const {state,p1}=await released(),order=planOrder(state,p1);
+  sendBatch(state,order,0,p1);
+  finish(order,0,0);
+  const p2=await releaseC(state,p1),item=order.items[0];
+  order.items[0]=confirmImpact(state,item,{drawingId:p2.drawingId,
+    choices:{[item.batches[0].id]:'keep',[item.batches[1].id]:'change'},evidence:'确认单',note:'首批沿用'},planner);
+  sendBatch(state,order,1,p2);
+  const view=see(state,order),all=tasks(view);
+  assert.equal(view.items[0].processVersion,'分批用版');
+  assert.equal(workFiles(all[2])[2].version,'V4');
+  assert.equal(workFiles(all[3])[2].version,'Q2');
+  assert.notEqual(all[0].op.taskId,all[2].op.taskId);
+  assert.equal(monitorStatus(machines[1],[view]).processVersion,'A.2');
+  assert.ok(!JSON.stringify(order).includes('sha256'));
+});

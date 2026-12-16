@@ -1,3 +1,4 @@
+import {basisFor} from './engineering/batches.js';
 import { availableAt, occupiesStation } from './order-fulfillment.js';
 import { dutyOwner, taskOwner } from './shop-duty.js';
 import { filesFor, demoProgram } from './workflow.js';
@@ -32,6 +33,7 @@ export function shopTasks(current,editableIds,demoOrder,report){
     const blocker=occupied.get(op.machine);
     const busy=blocker&&blocker!==task;
     const state=demo?{ready:'待领',claimed:'执行中',reported:report.hold?'待判定':'已完成'}[report.phase]:op.state;
+    if(task.batch.technicalHold&&state!=='已完成')return {...task,state,group:'waiting',reason:task.batch.technicalHold,statusLabel:'技术暂停'};
     if(state==='执行中') return {...task,state,group:'active'};
     if(state==='已完成') return {...task,state,group:'done'};
     if((editable||demo)&&['待领','待安排'].includes(state)&&available>0&&!busy) return {...task,state,group:'ready'};
@@ -48,7 +50,8 @@ export function shopTasks(current,editableIds,demoOrder,report){
 export function matchingTask(tasks,deviceId,record){
   const {order,operation,batchId,routeIndex}=record??{};
   if(!order?.id||!operation||operation.machine!==deviceId)return null;
-  if(operation.taskId)return tasks.find(t=>t.op.taskId===operation.taskId&&t.order.id===order.id&&t.op.machine===deviceId)??null;
+  if(operation.taskId)return tasks.find(t=>t.op.taskId===operation.taskId&&t.order.id===order.id&&t.op.machine===deviceId&&
+    (!record.packageId||t.batch.packageId===record.packageId)&&(!batchId||batchId===t.batch.id))??null;
   const matches=tasks.filter(t=>t.order.id===order.id&&t.op.machine===deviceId&&t.op.name===operation.name&&
     (!t.modern||t.item.id===operation.itemId&&t.batch.id===batchId)&&
     (routeIndex==null||t.index===routeIndex));
@@ -57,6 +60,8 @@ export function matchingTask(tasks,deviceId,record){
 
 export function workFiles(task){
   const {op,item,order,index,modern}=task;
+  const basis=basisFor(item,task.batch,op);
+  if(!basis.legacy)return basis.files;
   const source=modern?item:order;
   const program=op.program??(!modern&&['MO-0248','MO-0249','MO-0250'].includes(order.id)?demoProgram(order.id,index):null);
   return filesFor(source).filter(file=>file.kind!=='program'||(program&&program.name===file.name&&program.version===file.version));
@@ -69,7 +74,7 @@ export function filterTasks(tasks,machines,actor,station,query){
   const terms=query.trim().toLowerCase().split(/\s+/);
   const visible=assigned.filter(({op,order,item,modern,batch})=>{
     if(station&&op.machine!==station)return false;
-    const text=[order.id,item.name,op.name,modern?'批次'+batch.number:'',op.machine].join(' ').toLowerCase();
+    const text=[order.id,order.customerNumber,item.name,batch.lock?.code,batch.lock?.drawing,op.name,modern?'批次'+batch.number:'',op.machine].join(' ').toLowerCase();
     return terms.every(term=>text.includes(term));
   });
   return {stations,visible};

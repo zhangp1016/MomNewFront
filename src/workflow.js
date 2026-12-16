@@ -1,3 +1,4 @@
+import {readProduct,productLabel,resolveProduct,sameProduct} from './product-identity.js';
 import { dutyOwner } from './shop-duty.js';
 import { orderItems } from './order-items.js';
 import { editorActions, icon } from './surfaces.js';
@@ -10,8 +11,8 @@ import { validOrders, validVersions } from './services/records.js';
 const fileKinds=[['drawing','图纸'],['process','工艺文件'],['program','加工程序附件'],['other','其他附件']];
 import {escapeHtml} from './components/html.js';
 export {escapeHtml};
-export function loadOrders(){
-  return localStore.read('orders',sampleOrders,rows=>validOrders(rows)&&!rows.some(r=>seedOrders.some(s=>s.id===r.id)));
+export function loadOrders(pilotOrder){
+  return localStore.read('orders',()=>pilotOrder?[...sampleOrders(),structuredClone(pilotOrder)]:sampleOrders(),rows=>validOrders(rows)&&!rows.some(r=>seedOrders.some(s=>s.id===r.id)));
 }
 export function persistOrders(orders){
   localStore.write('orders',orders,'report','layout','versions');
@@ -99,7 +100,8 @@ export async function processFromForm(form,existing,versions,template=null){
   const names=fields.getAll('operation'), stations=fields.getAll('machine');
   const name=fields.get('product').trim(),version=fields.get('version').trim();
   if(!name||!version) throw new Error('请填写产品及工艺版本。');
-  if(versions.some(v=>v.id!==existing?.id&&v.name===name&&v.version===version)) throw new Error('此产品已存在同版本工艺，请使用新版本号。');
+  const productId=existing?.productId??template?.productId;
+  if(versions.some(v=>v.id!==existing?.id&&sameProduct(v,{name,productId})&&v.version===version)) throw new Error('此产品已存在同版本工艺，请使用新版本号。');
   if(!names.length||names.some((name,i)=>!name.trim()||!machines.some(m=>m.id===stations[i]))) throw new Error('每道工序均须填写名称并指定工位。');
   const programNames=fields.getAll('programName'),programVersions=fields.getAll('programVersion');
   if(names.some((_,i)=>!!programNames[i]?.trim()!==!!programVersions[i]?.trim()))throw new Error('加工程序文件名与版本需同时填写。');
@@ -120,7 +122,7 @@ export async function processFromForm(form,existing,versions,template=null){
     ...g.kept.map(file=>({...file})),
     ...await Promise.all(g.uploads.map(async file=>({id:crypto.randomUUID(),kind:g.kind,name:file.name,version:g.version,size:file.size,content:await readFile(file)})))
   ]))).flat();
-  return {...existing,sourceVersionId:existing?.sourceVersionId??template?.sourceVersionId,sourceVersion:existing?.sourceVersion??template?.sourceVersion,sourceProduct:existing?.sourceProduct??template?.sourceProduct,id:existing?.id??'PV-'+crypto.randomUUID(),name,version,
+  return {...existing,productId,sourceVersionId:existing?.sourceVersionId??template?.sourceVersionId,sourceVersion:existing?.sourceVersion??template?.sourceVersion,sourceProduct:existing?.sourceProduct??template?.sourceProduct,id:existing?.id??'PV-'+crypto.randomUUID(),name,version,
     operations,files,lifecycle:'草稿',history:appendHistory(existing,existing?'更新工艺草稿':'新建工艺版本')};
 }
 export function appendHistory(order,action,note=''){
@@ -145,33 +147,34 @@ export function transition(order,action,note,current){
   return {...order,lifecycle:to,operations,history:appendHistory(order,label,note)};
 }
 
-export function itemVersionOptions(name,selected,versions){
-  return '<option value="">暂不关联</option>'+versions.filter(v=>v.name===name&&v.lifecycle==='已发布')
+export function itemVersionOptions(name,selected,versions,productId){
+  return '<option value="">暂不关联</option>'+versions.filter(v=>sameProduct(v,{name,productId})&&v.lifecycle==='已发布')
     .map(v=>`<option value="${escapeHtml(v.id)}" ${v.id===selected?'selected':''}>${escapeHtml(v.version)} · 已发布</option>`).join('');
 }
 
-export function orderItemRow(item={},versions=[]){
+export function orderItemRow(item={},versions=[],catalog=[]){
+  const product=resolveProduct(item,catalog);
   return `<div class="order-item-fields" data-item-id="${escapeHtml(item.id)}">
-    <label>产品 / 零件<input name="product" required maxlength="80" list="known-products" value="${escapeHtml(item.name)}"></label>
+    <label>产品 / 零件<input name="product" required maxlength="144" list="known-products" value="${escapeHtml(product?productLabel(product,catalog):item.name)}"></label>
     <label>订单数量<input name="quantity" type="number" min="1" max="999999" step="1" required value="${item.quantity??''}"></label>
-    <label>工艺版本<select name="itemVersion">${itemVersionOptions(item.name,item.processVersionId,versions)}</select></label>
+    <label>工艺版本<select name="itemVersion">${itemVersionOptions(item.name,item.processVersionId,versions,item.productId??product?.id)}</select></label>
     <button type="button" data-action="remove-order-item" aria-label="移除产品明细">${icon('trash')}</button></div>`;
 }
 
-export function editor(order,productName='',versions=[]){
-  const items=order?orderItems(order):[{name:productName}];
+export function editor(order,productName='',versions=[],catalog=[]){
+  const items=order?orderItems(order):[typeof productName==='string'?{name:productName}:productName];
   return `<form id="order-editor" data-id="${escapeHtml(order?.id)}"><div class="dialog-body"><div class="editor-fields">
     <label>客户<input name="customer" required maxlength="80" value="${escapeHtml(order?.customer)}"></label>
     <label>客户订单号<input name="customerNumber" maxlength="80" value="${escapeHtml(order?.customerNumber)}"></label>
     <label>要求交期<input name="due" type="date" required value="${escapeHtml(order?.due)}"></label>
     <label>备注<input name="remarks" maxlength="240" value="${escapeHtml(order?.remarks)}"></label></div>
     <div class="order-items-heading"><h3>${icon('product')}产品明细</h3><button type="button" class="workflow-button" data-action="add-order-item">${icon('plus')}添加产品</button></div>
-    <div id="order-item-rows">${items.map(item=>orderItemRow(item,versions)).join('')}</div>
+    <div id="order-item-rows">${items.map(item=>orderItemRow(item,versions,catalog)).join('')}</div>
     <p class="muted">可先登记，后续按产品补齐工艺并安排加工批次。</p></div>
     ${editorActions('登记订单',true)}</form>`;
 }
 
-export function orderFromForm(form,existing,orders,versions,draft=false){
+export function orderFromForm(form,existing,orders,versions,draft=false,catalog,controlled){
   const fields=new FormData(form);
   const customer=fields.get('customer').trim(),due=fields.get('due');
   if(!customer||dateIndex(due)===null) throw new Error('请填写客户与有效交期。');
@@ -182,15 +185,18 @@ export function orderFromForm(form,existing,orders,versions,draft=false){
   const rows=[...form.querySelectorAll('.order-item-fields')];
   if(!rows.length) throw new Error('至少填写一项产品。');
   const items=rows.map(row=>{
-    const name=row.querySelector('[name=product]').value.trim();
+    const input=row.querySelector('[name=product]').value.trim();
+    const {name,productId}=catalog?readProduct(input,catalog):{name:input};
     const quantity=Number(row.querySelector('[name=quantity]').value);
     const versionId=row.querySelector('[name=itemVersion]').value;
     if(!name||!Number.isInteger(quantity)||quantity<1||quantity>999999) throw new Error('请为每项产品填写名称及有效数量。');
     const old=previous.find(item=>item.id===row.dataset.itemId);
-    let item={id:old?.id===existing?.id||!old?.id?crypto.randomUUID():old.id,name,quantity,batches:[]};
+    let item={id:old?.id===existing?.id||!old?.id?crypto.randomUUID():old.id,name,quantity,batches:[],...(productId?{productId}:{})};
+    const managed=controlled?.(item,row,customer,old);
+    if(managed)return managed;
     if(versionId){
       const version=versions.find(v=>v.id===versionId);
-      if(old?.name===name&&old.processVersionId===versionId){
+      if(sameProduct(old,item)&&old.processVersionId===versionId){
         item={...item,processVersionId:old.processVersionId,processVersion:old.processVersion,operations:old.operations,files:old.files,
           batches:old.quantity===quantity?old.batches??[]:[]};
       }else{
@@ -200,7 +206,7 @@ export function orderFromForm(form,existing,orders,versions,draft=false){
     }
     return item;
   });
-  if(new Set(items.map(item=>item.name)).size!==items.length) throw new Error('同一产品请合并为一项，再在明细中分批。');
+  if(new Set(items.map(item=>JSON.stringify([item.productId??item.name,item.requirement?.drawingId??null]))).size!==items.length) throw new Error('同一产品请合并为一项，再在明细中分批。');
   const number=Math.max(251,...orders.map(o=>Number(o.id.slice(3))))+1;
   return {id:existing?.id??'MO-'+String(number).padStart(4,'0'),customer,due,items,
     customerNumber:fields.get('customerNumber').trim(),remarks:fields.get('remarks').trim(),
@@ -216,8 +222,11 @@ export function changeOrderItem(order,itemId,update){
 
 export function bindItemVersion(item,version){
   if(item.batches.some(batch=>batch.released)) throw new Error('已有批次下达，工艺版本已锁定。');
-  const {processVersionId,processVersion,operations,files}=bindVersion(item,version);
-  return {...item,processVersionId,processVersion,operations,files};
+  // A legacy caller may explicitly select a version for a name-only item.
+  // Ambiguous records are marked unresolved during hydration and still fail closed.
+  const productId=item.productId??(version?.name===item.name?version.productId:undefined);
+  const {processVersionId,processVersion,operations,files}=bindVersion({...item,productId},version);
+  return {...item,...(productId?{productId}:{}),processVersionId,processVersion,operations,files};
 }
 
 export function batchSummary(input,required){
@@ -230,7 +239,7 @@ export function batchSummary(input,required){
 }
 
 export function planItemBatches(item,input){
-  if(!item.processVersionId) throw new Error('请先关联已发布工艺。');
+  if(!item.processVersionId&&!item.requirement) throw new Error('请先关联已发布工艺。');
   if(item.batches.some(batch=>batch.released)) throw new Error('已有批次下达，批次数量已锁定。');
   const {portions,ok}=batchSummary(input,item.quantity);
   if(!ok){
@@ -259,7 +268,7 @@ export function releaseItemBatch(item,batchId,current){
   return {...item,batches:item.batches.map(entry=>entry===batch?{...batch,released:true,operations}:entry)};
 }
 const seedVersions=seedOrders.filter(o=>o.id!=='MO-0251').map(o=>({
-  id:'PV-'+o.id,name:o.name,version:'A.1',lifecycle:'已发布',files:filesFor(o),
+  id:'PV-'+o.id,name:o.name,productId:o.productId,version:'A.1',lifecycle:'已发布',files:filesFor(o),
   operations:o.operations.map((op,i)=>({name:op.name,machine:op.machine??'QC-01',done:0,state:'待发布',...(op.machine?.startsWith('CNC')?{program:demoProgram(o.id,i)}:{})})),
   history:[{action:'预置审核发布',time:sampleDay('2026-11-26')}]
 }));
@@ -280,11 +289,12 @@ export function processReadiness(version){
     {label:'已登记程序附件匹配',ok:operations.every(op=>!op.program||files.some(f=>f.kind==='program'&&f.name===op.program.name&&f.version===op.program.version))}
   ];
 }
-export function nextProcessVersion(targetName,versions){let i=1;while(versions.some(v=>v.name===targetName&&v.version==='A.'+i))i++;return 'A.'+i;}
-export function processTemplate(source,targetName,versions,{copyFiles=false}={}){
+export function nextProcessVersion(targetName,versions,productId){let i=1;while(versions.some(v=>sameProduct(v,{name:targetName,productId})&&v.version==='A.'+i))i++;return 'A.'+i;}
+export function processTemplate(source,targetName,versions,{copyFiles=false,productId}={}){
   if(!source||source.lifecycle!=='已发布')throw new Error('请选择已发布的工艺模板。');
-  const same=source.name===targetName;
-  return {name:targetName,version:nextProcessVersion(targetName,versions),sourceVersionId:source.id,sourceVersion:source.version,sourceProduct:source.name,
+  if(!productId&&source.name===targetName&&!versions.some(v=>v.name===targetName&&v.productId!==source.productId))productId=source.productId;
+  const same=sameProduct(source,{name:targetName,productId});
+  return {name:targetName,productId,version:nextProcessVersion(targetName,versions,productId),sourceVersionId:source.id,sourceVersion:source.version,sourceProduct:source.name,
     operations:source.operations.map(op=>({...op,program:same&&copyFiles&&op.program?{...op.program}:undefined,done:0,state:'待发布'})),
     files:same&&copyFiles?source.files.map(f=>({...f})):[]};
 }
@@ -307,16 +317,16 @@ export function processTransition(version,action,note,versions=[]){
   return {...version,lifecycle:to,history:appendHistory(version,label,note)};
 }
 export function bindVersion(order,version){
-  if(!order||!version||version.lifecycle!=='已发布'||version.name!==order.name||order.lifecycle==='已发布') throw new Error('请选择同产品已发布的工艺版本。');
+  if(!order||!version||version.lifecycle!=='已发布'||!sameProduct(order,version)||order.lifecycle==='已发布') throw new Error('请选择同产品已发布的工艺版本。');
   return {...order,processVersionId:version.id,processVersion:version.version,operations:version.operations.map(op=>({...op,program:op.program?{...op.program}:undefined,done:0,state:'待发布'})),
     files:version.files.map(file=>({...file})),lifecycle:'已登记',history:appendHistory(order,'关联工艺版本',version.version)};
 }
 
 function sampleOrders(){
   const history=[{action:'预置订单登记',time:sampleDay('2026-11-25')}];
-  const draft={id:'MO-0252',name:'定位轴套',customer:'启航精密',quantity:24,good:0,due:sampleDay('2026-12-05'),operations:[],files:[],lifecycle:'已登记',history};
-  const ready=bindVersion({...draft,id:'MO-0253',name:'精密轴承座',customer:'恒越传动',quantity:16,due:sampleDay('2026-12-07')},seedVersions[0]);
-  const finished=bindVersion({...draft,id:'MO-0254',name:'安装连接板',quantity:20,due:sampleDay('2026-11-25')},seedVersions[2]);
+  const draft={id:'MO-0252',productId:'PR-004',name:'定位轴套',customer:'启航精密',quantity:24,good:0,due:sampleDay('2026-12-05'),operations:[],files:[],lifecycle:'已登记',history};
+  const ready=bindVersion({...draft,id:'MO-0253',productId:'PR-001',name:'精密轴承座',customer:'恒越传动',quantity:16,due:sampleDay('2026-12-07')},seedVersions[0]);
+  const finished=bindVersion({...draft,id:'MO-0254',productId:'PR-003',name:'安装连接板',quantity:20,due:sampleDay('2026-11-25')},seedVersions[2]);
   return [draft,ready,{...finished,lifecycle:'已发布',good:20,operations:finished.operations.map(op=>({...op,state:'已完成',done:20})),history:[...finished.history,{action:'预置完工',time:sampleDay('2026-11-25')}]}];
 }
 

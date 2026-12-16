@@ -1,7 +1,7 @@
 // Inspection details supplement the physical count. Never rewrite a report or a shipment
 // when a later measurement calls the original result into question.
 function evidence(details){
-  const rows=(details?.measurements??[]).filter(row=>row.result==='不合格'||row.result==='待判定');
+  const rows=(details?.measurements??[]).filter(row=>row.result==='不合格'||row.result==='待判定'||row.gauge?.reason);
   if(!rows.length)return [];
   return [{revision:details.revision??0,inspector:details.inspector,date:details.date,rows}];
 }
@@ -17,7 +17,7 @@ export function retainFindings(report,details){
   if(!added)return pending;
   // Editing the document number or other fields must not reopen reviewed measurements.
   // Keep earlier evidence while adding only changed or newly reported failures.
-  const key=row=>JSON.stringify([row.serial?.trim(),row.item,row.requirement,row.actual,row.result]);
+  const key=row=>JSON.stringify([row.serial?.trim(),row.item,row.requirement,row.actual,row.result,row.gauge?.reason,row.gauge?.calibrationId,row.gauge?.assetId]);
   const previous=evidence(report.details).flatMap(entry=>entry.rows);
   const known=new Set([...previous,...pending.flatMap(entry=>entry.rows)].map(key));
   const rows=added.rows.filter(row=>!known.has(key(row)));
@@ -55,18 +55,22 @@ export function releaseLine(order,item){
     batch,...batchRelease(batch),shipped:allocated.get(batch.id)??0
   }));
   const unassigned=Math.max(0,shipped-batches.reduce((n,b)=>n+b.shipped,0));
-  let frozen=0,available=0;
+  let frozen=0,available=0,technical=0;
   for(const b of batches){
     frozen+=b.frozen;
     // Shipping the unaffected pieces after a freeze does not make the original
     // finding retroactive. Only earlier or unallocated shipments need tracing.
     b.trace=!!b.sources.length&&(unassigned>0||entries.some(d=>d.allocations?.some(a=>
       a.batchId===b.batch.id&&a.reviewScope!==b.scope)));
-    b.available=Math.max(0,b.released-b.shipped);
+    const balance=Math.max(0,b.released-b.shipped);
+    b.technicalHold=b.batch.technicalHold||((b.batch.lock||b.batch.packageId)&&!b.batch.basis?'待核对锁定资料':'');
+    if(b.technicalHold)technical+=balance;
+    b.available=b.technicalHold?0:balance;
     available+=b.available;
   }
-  if(!batches.length)available=item.good;
-  return {item,shipped,unassigned,batches,frozen,released:item.good-frozen,
+  const good=batches.length?batches.reduce((n,b)=>n+b.batch.good,0):item.good;
+  if(!batches.length)available=good;
+  return {item,shipped,unassigned,batches,frozen,technical,good,released:good-frozen,
     available:Math.max(0,available-unassigned)};
 }
 
@@ -93,7 +97,7 @@ export function reviewQuality(order,itemId,batchId,command){
   if(trace&&!followUp)throw new Error('已有相关交付，请先记录追溯结果。');
   const quantity=decision==='recheck'?command.quantity:0;
   if(decision==='recheck'&&(!Number.isSafeInteger(quantity)||quantity<1||quantity>frozen||
-    quantity>batch.good-shipped||quantity>item.good-line.shipped)){
+    quantity>batch.good-shipped||quantity>line.good-line.shipped)){
     throw new Error('返工复检数量不能超过冻结且未交付的件数。');
   }
   const id=crypto.randomUUID();

@@ -8,6 +8,7 @@ import './styles/readonly.css';
 import {createReader,apiError,ApiError} from './services/http.js';
 import {canRead,createApiRepository} from './services/api-repository.js';
 import {updateSteps} from './components/controls.js';
+import {recordTitles} from './pages/engineering-readonly.js';
 import {modules,header,scopeBar,loading,errorState,renderList,renderRecord} from './pages/readonly.js';
 
 export function mountApi({source,locked}){
@@ -46,10 +47,10 @@ export function mountApi({source,locked}){
     const current=modules.find(([id])=>id===view);
     const list=!busy&&!failed&&!active();
     const content=busy?loading(loadingText):failed?errorState(failed,{
-      back:page&&person?(active()?'返回订单详情':'返回列表'):'',
+      back:page&&person?(active()?'返回'+recordTitles[active().kind]:'返回列表'):'',
       clearFilters:person&&view==='orders'&&!page&&Object.entries(filters()).some(([key,value])=>options[key]!==value),
       offerSample:import.meta.env.DEV&&!locked&&source==='api'&&!person
-    }):active()?renderRecord(active(),stack.length>1?'订单详情':current[2],person):renderList({view,person,page,options});
+    }):active()?renderRecord(active(),stack.length>1?recordTitles[stack.at(-2).kind]:current[2],person):renderList({view,person,page,options});
     const warning=stale&&!busy&&!failed?'<div class="api-stale" role="status">刷新未完成，正在显示上次成功读取的快照。请核对数据时间并重试。</div>':'';
     app.innerHTML=root+`<main class="api-shell">${context}${warning}<section ${list&&view==='orders'?'id="orders"':''}
       tabindex="-1" class="api-content glass" aria-busy="${busy}">${content}</section></main>`;
@@ -92,7 +93,7 @@ export function mountApi({source,locked}){
   }
   function clearScope(){
     stale=false;person=page=null;stack=[];
-    options={...options,...filters(),offset:0};
+    options={...options,...filters(),type:'',offset:0};
   }
   function start(){
     const prior=person,priorPage=page,priorStack=stack,filtersBefore=options;
@@ -115,8 +116,8 @@ export function mountApi({source,locked}){
         const result=await api.list(user,next,criteria,signal);
         const records=[];
         if(same)for(const entry of priorStack){
-          const data=await api.get(user,entry.kind,entry.item.id,signal);
-          records.push({...data,kind:entry.kind,position:entry.position});
+          const data=await api.get(user,entry.kind,entry.selector??entry.item.id,signal);
+          records.push({...data,kind:entry.kind,selector:entry.selector,position:entry.position});
         }
         return {user,next,result,criteria,records};
       }catch(error){
@@ -140,8 +141,8 @@ export function mountApi({source,locked}){
   }
   function open(kind,id,position=place()){
     if(!canRead(person,kind))return;
-    return request(kind==='order'?'订单详情':'工艺版本',signal=>api.get(person,kind,id,signal),
-      data=>stack.push({kind,...data,position}),()=>open(kind,id,position));
+    return request(recordTitles[kind],signal=>api.get(person,kind,id,signal),
+      data=>stack.push({kind,...data,selector:id,position}),()=>open(kind,id,position));
   }
 
   function back(){
@@ -158,6 +159,9 @@ export function mountApi({source,locked}){
   }
   const controls={'cockpit-stage':'stageFilter','cockpit-state':'filter','cockpit-customer':'customer','order-sort':'orderSort'};
   app.addEventListener('change',event=>{
+    if(event.target.id==='api-resource-type'&&view==='resources'&&person&&!loadingText){
+      options.type=event.target.value;loadList();return;
+    }
     const key=controls[event.target.id];
     if(!key||view!=='orders'||!person||loadingText)return;
     options[key]=event.target.value;
@@ -177,7 +181,7 @@ export function mountApi({source,locked}){
     if(action==='back'){back();return;}
     if(action==='clear-order-filters'&&view==='orders'){Object.assign(options,filters());loadList();return;}
     if(failed)return;
-    if(action==='order'||action==='version'){open(action,id);return;}
+    if(Object.hasOwn(recordTitles,action)){open(action,id);return;}
     if(action==='api-more'){loadList(true);return;}
     if(action==='order-metric'){options.metric=options.metric===id?'all':id;loadList();return;}
     if(action==='step-scroll'){board()?.scrollBy({left:(id==='next'?1:-1)*Math.max(190,board().clientWidth*.72)});return;}

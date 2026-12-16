@@ -1,3 +1,4 @@
+import {engineeringRecord,resourceCard,typeFilter} from './engineering-readonly.js';
 import {icon} from '../components/icons.js';
 import {escapeHtml as esc} from '../components/html.js';
 import {emptyState} from '../components/controls.js';
@@ -7,7 +8,7 @@ import {stages} from '../order-timeline.js';
 
 export const modules=[
   ['workshop','shop','车间','工位概况'],['orders','clipboard','订单','订单履约驾驶舱'],
-  ['process','product','产品库','产品与工艺版本'],['operator','tasks','现场任务','现场任务']
+  ['process','product','产品库','产品与工艺版本'],['resources','layers','资源库','制造资源库'],['operator','tasks','现场任务','现场任务']
 ];
 const badge=label=>`<span class="pill" data-state="${esc(label)}">${esc(label)}</span>`;
 const progress=order=>`<progress aria-label="合格进度" value="${order.good}" max="${order.quantity}"></progress>`;
@@ -72,6 +73,7 @@ function stationCard(station,person){
 function productCard(product,person){
   return `<article class="api-card"><header><h2>${icon('product')}${esc(product.name)}</h2>
     <small>${esc(product.code)}</small></header><dl>${pair('材料',product.material)}</dl>
+    ${canRead(person,'productFiles')?link('productFiles',product.id,'来图与生产资料'):'<small>未开放受控资料读取</small>'}
     <section class="api-rows">${product.versions.map(item=>`<div>
       ${canRead(person,'version')?link('version',item.id,'工艺版本 '+item.version):esc(item.version)}
       ${badge(item.state)}</div>`).join('')||'<small>暂无可见工艺版本</small>'}</section>
@@ -83,6 +85,7 @@ function taskCard(task,person){
     <dl>${pair('批次',task.batchNo)}${pair('操作人员',task.operator)}
     ${pair('工序进度',task.done+' / '+task.quantity+' 件')}</dl>
     <progress aria-label="工序进度" max="${task.quantity}" value="${task.done}"></progress>
+    ${canRead(person,'usage')?link('usage',task.id,'资源使用与批次用版'):''}
     ${canRead(person,'order')?link('order',task.orderId,task.orderNo):`<span>${esc(task.orderNo)}</span>`}</article>`;
 }
 
@@ -90,10 +93,10 @@ export function renderList({view,person,page,options}){
   if(view==='orders')return renderCockpit(null,{...options,readOnly:true,model:page.model},
     {selected:null,badge,progress,orderLabel,linked,button});
   const module=modules.find(([name])=>name===view);
-  const card={workshop:stationCard,process:productCard,operator:taskCard}[view];
-  const label={workshop:'工位',process:'产品',operator:'任务'}[view];
+  const card={resources:resourceCard,workshop:stationCard,process:productCard,operator:taskCard}[view];
+  const label={resources:'资源',workshop:'工位',process:'产品',operator:'任务'}[view];
   return `<header class="page-title"><div><h1>${module[3]}</h1>
-    <p>已载入 ${page.items.length} / ${page.total} 条</p></div></header>
+    <p>已载入 ${page.items.length} / ${page.total} 条</p></div>${view==='resources'?typeFilter(options.type):''}</header>
     ${page.items.length?`<div class="api-grid">${page.items.map(item=>card(item,person)).join('')}</div>`:
       emptyState('暂无'+label,'当前车间没有可显示的'+label+'记录',module[1])}
     ${page.nextCursor?'<button class="ui-secondary more-orders" data-action="api-more">加载更多</button>':''}`;
@@ -119,23 +122,26 @@ function orderPage(item,person){
       ${line.versionId&&canRead(person,'version')?link('version',line.versionId,'工艺版本 '+(line.version??'')):esc(line.version??'暂未关联工艺')}</header>
       ${amountGrid(line)}
       ${line.batches.map(batch=>`<details open><summary>批次 ${esc(batch.number)} · ${batch.quantity} 件 · ${batch.tasks.length} 道工序</summary>
+        ${batch.packageId?link('package',batch.packageId,[batch.packageCode||'锁定资料包',batch.drawing&&batch.drawing+' 图'].filter(Boolean).join(' · ')):
+          '<small>未提供批次用版或暂无读取权限</small>'}
         ${line.batches.length>1||['quantity','good','released','hold','frozen','shipped','available'].some(key=>batch[key]!==line[key])?amountGrid(batch):''}
         <div class="api-rows">${batch.tasks.map(entry=>`<div>
           <b>${esc(entry.name)} · ${esc(entry.stationCode)}</b><span>${entry.done} / ${batch.quantity} 件</span>${badge(entry.state)}</div>`).join('')||
           '<small>暂无任务记录</small>'}</div></details>`).join('')||'<small>暂未分批</small>'}
     </article>`).join('')}`;
 }
-function versionPage(version){
+function versionPage(version,person){
   return `<header class="page-title"><div><h1>${esc(version.productName)} · ${esc(version.version)}</h1>
     <p>工艺版本详情</p></div>${badge(version.state)}</header>
     <div class="api-grid">
       <article class="api-card"><header><h2>${icon('process')}工艺路线</h2><small>${version.operations.length} 道工序</small></header>
-      <div class="api-rows">${version.operations.map((op,i)=>`<div><b>${i+1}. ${esc(op.name)}</b><span>${esc(op.stationCode)}</span></div>`).join('')||'<small>暂无工序</small>'}</div></article>
+      <div class="api-rows">${version.operations.map((op,i)=>`<div><b>${i+1}. ${esc(op.name)}</b><span>${esc(op.stationCode)}</span>
+        ${canRead(person,'setups')?link('setups',JSON.stringify([op.id,version.id]),'装夹与清单'):''}</div>`).join('')||'<small>暂无工序</small>'}</div></article>
       <article class="api-card"><header><h2>${icon('file')}资料清单</h2><small>仅文件信息</small></header>
       <div class="api-rows">${version.files.map(file=>`<div><b>${esc(file.name)}</b><span>${esc(file.version)}</span></div>`).join('')||'<small>暂无资料</small>'}</div></article>
     </div>`;
 }
 export function renderRecord({kind,item},back,person){
   return `<button class="ui-link api-back" data-action="back">${icon('arrow')}返回${back}</button>`+
-    (kind==='order'?orderPage(item,person):versionPage(item));
+    (kind==='order'?orderPage(item,person):kind==='version'?versionPage(item,person):engineeringRecord(kind,item,person));
 }

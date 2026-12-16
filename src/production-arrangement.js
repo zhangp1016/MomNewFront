@@ -1,3 +1,4 @@
+import {managedLine} from './engineering/batch-view.js';
 import { sectionTitle } from './workbench.js';
 import { batchEditor, dutyNotice } from './order-items-view.js';
 import { icon } from './components/icons.js';
@@ -10,6 +11,7 @@ export function renderArrangement(order,current,{button,badge}){
     </div><progress class="send-progress" aria-label="已下达件数" value="${releasedTotal}" max="${order.quantity}"></progress>
     <p id="workflow-error" role="alert"></p><div class="order-item-panels">
     ${order.items.map(item=>{
+      if(item.requirement||item.proposal)return managedLine(order,item,'plan',batchEditor(item,button));
       const released=item.batches.filter(batch=>batch.released);
       const sent=released.reduce((total,batch)=>total+batch.quantity,0);
       const remaining=item.quantity-sent;

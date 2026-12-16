@@ -1,3 +1,5 @@
+import {usagePanel} from './resources/usage-view.js';
+import {basisFor} from './engineering/batches.js';
 import { filterTasks, workFiles, reportBalance } from './shop-tasks.js';
 import { dutyOwner, shopWorkers, taskOwner } from './shop-duty.js';
 import { escapeHtml as esc } from './workflow.js';
@@ -23,7 +25,7 @@ const command=(task,label)=>task.demo?actionButton(label,'claim',task.key,'site-
 const canOperate=(task,actor)=>taskOwner(task.op)===actor&&(task.editable||task.demo);
 const taskState=task=>({active:'进行中',ready:'待开工'}[task.group]??task.statusLabel??task.state);
 const statusBadge=task=>`<span class="site-task-state" data-group="${task.group}">${esc(taskState(task))}</span>`;
-const taskTitle=task=>esc(task.item.name+' · '+task.op.name);
+const taskTitle=task=>esc(task.item.name+' · '+task.op.name+(task.batch.lock?' · '+task.batch.lock.drawing+' 图':''));
 const taskMeta=(task,leading=task.order.id)=>`${esc(leading)}${task.modern?' · 批次 '+esc(task.batch.number):''} · ${esc(task.op.machine)}`;
 
 const buckets=[
@@ -95,7 +97,7 @@ function taskDetail(task,actor,report,preview,messages,monitorVisit,canReport,ca
   const executor=task.op.operator;
   const meta=[taskMeta(task),owner&&owner!==executor?'当班负责人 '+esc(owner):'',
     executor?'执行人 '+esc(executor):owner?'':'当班负责人未指定',task.op.startedAt?'开工 '+esc(task.op.startedAt):''].filter(Boolean);
-  const files=workFiles(task);
+  const files=workFiles(task),basis=basisFor(task.item,task.batch,task.op);
   const reportTitle=task.group==='done'?'报工结果':task.group==='ready'?'开工确认':task.group==='waiting'?'等待原因':
     task.final?'终检报工':task.modern?'部分报工':'工序报工';
   const action=monitorVisit?`<p class="site-empty">${esc(task.reason??taskState(task))}</p>
@@ -115,14 +117,15 @@ function taskDetail(task,actor,report,preview,messages,monitorVisit,canReport,ca
         <section class="site-panel">${sectionTitle('process','工序流转',`第 ${task.index+1} / ${task.batch.operations.length} 道`)}
           ${stageTracker(task.batch.operations.map((op,i)=>[i,op.name]),task.index)}
         </section>
+        ${usagePanel(task,canWrite)}
         <section class="site-panel" id="site-documents" tabindex="-1">
-          ${sectionTitle('category','作业资料','工艺版本 '+(task.item.processVersion??(task.demo?'A.1（预置）':'未登记')))}
+          ${sectionTitle('category','作业资料',basis.legacy?'历史快照 · '+(basis.route??(task.demo?'A.1（预置）':'未登记')):basis.description)}
           ${files.length?`<div class="site-docs">${files.map((file,index)=>`<div class="site-doc">
             ${icon(file.kind==='program'?'program':file.kind==='drawing'?'drawing':'file')}
             <div class="site-file-name"><b>${esc(file.name)}</b>
             <small>${esc(documentKinds[file.kind]??'附件')} · ${esc(file.version)} · ${fileSize(file)}</small></div>
-            ${actionButton('预览','site-preview',index,'site-link')}${actionButton('下载','site-download',index,'site-link')}</div>`).join('')}</div>`:
-            '<p class="site-empty">暂无关联作业资料</p>'}
+            ${actionButton('预览','site-preview',file.revisionId??index,'site-link')}${file.download===false?'':actionButton('下载','site-download',file.revisionId??index,'site-link')}</div>`).join('')}</div>`:
+            `<p class="site-empty">${esc(basis.reason||'暂无关联作业资料')}</p>`}
           ${preview}
         </section>
       </div>

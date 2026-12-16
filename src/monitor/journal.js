@@ -1,7 +1,8 @@
+import {namespaced} from '../services/local-store.js';
 // A case belongs to an equipment ID, not a row in the rolling chart. Keep only
 // local demo evidence in this tab. Nothing here writes to production orders.
 const journals=new Map();
-const keyFor=id=>'minimom-monitor-demo-v1:'+id;
+const keyFor=id=>namespaced('minimom-monitor-demo-v1:'+id);
 export function newJournal(deviceId){
   return {deviceId,entries:[],seeded:false,revision:0};
 }

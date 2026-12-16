@@ -1,6 +1,6 @@
 import {icon} from './components/icons.js';
 import {escapeHtml} from './workflow.js';
-export const documentKinds={drawing:'图纸',process:'工艺文件',program:'NC 加工程序',other:'其他附件'};
+export const documentKinds={route:'工艺卡',fixture:'装夹示意',inspection:'检验规范',drawing:'图纸',process:'工艺文件',program:'NC 加工程序',other:'其他附件'};
 export function documentRows(versions){
   return versions.flatMap(version=>(version.files??[]).map((file,index)=>({version,file,index})));
 }

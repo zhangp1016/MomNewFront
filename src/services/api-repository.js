@@ -1,10 +1,11 @@
+import {scopeGrants,resource,readEngineering,engineeringReads,resourceTypes} from './engineering-api.js';
 import {ApiError,createReader} from './http.js';
 import {dateIndex,stages} from '../order-timeline.js';
 import {metrics,orderStates} from './order-query.js';
 import {identity,collection,detail,station,product,task,version,orderRow,orderDetail,summary,ensure} from './contracts.js';
 
-const resources={workshop:['stations',station],process:['products',product],operator:['tasks',task]};
-const readGrants={workshop:'stations.read',orders:'orders.read',process:'products.read',
+const resources={resources:['resources',resource],workshop:['stations',station],process:['products',product],operator:['tasks',task]};
+const readGrants={...scopeGrants,workshop:'stations.read',orders:'orders.read',process:'products.read',
   operator:'tasks.read',order:'orders.detail',version:'versions.read'};
 export function canRead(person,view){
   return Boolean(Object.hasOwn(readGrants,view)&&person?.grants.includes(readGrants[view]));
@@ -51,7 +52,13 @@ export function createApiRepository(read=createReader()){
       if(view!=='orders'){
         if(!Object.hasOwn(resources,view))throw new ApiError('forbidden');
         const [endpoint,parser]=resources[view];
-        return pageOf(person,view,endpoint,{},parser,signal,previous);
+        const query={};
+        if(view==='resources'){
+          if(options?.type){ensure(Object.hasOwn(resourceTypes,options.type));query.type=options.type;}
+          if(options?.purpose){ensure(['cam','nc-simulation','display'].includes(options.purpose));query.purpose=options.purpose;}
+          if(options?.target){ensure(typeof options.target==='string');query.target=options.target;}
+        }
+        return pageOf(person,view,endpoint,query,parser,signal,previous);
       }
       const {scope,query}=orderCriteria(options);
       const page=await pageOf(person,view,'orders',query,orderRow,signal,previous);
@@ -71,6 +78,7 @@ export function createApiRepository(read=createReader()){
         today:dateIndex(person.workshop.businessDate)}};
     },
     async get(person,view,id,signal){
+      if(Object.hasOwn(engineeringReads,view))return readEngineering(read,path(person,view),view,id,person,signal);
       if(view!=='order'&&view!=='version')throw new ApiError('forbidden');
       const parts=[...path(person,view),view==='order'?'orders':'versions',id];
       return detail(await read(parts,{signal}),person,id,view==='order'?orderDetail:version);

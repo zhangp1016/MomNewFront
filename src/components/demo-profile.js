@@ -1,14 +1,20 @@
+import {pilot} from '../services/local-store.js';
 import {allowed,demoProfiles,commandRights,formRights} from '../services/access.js';
 import {icon,editorActions} from '../surfaces.js';
 
 export function roleEditor(profile,canPreview){
   return `<form id="demo-role">
     <div class="dialog-body">
-      <p class="role-intro">本机演示数据 · 角色仅在本页生效，刷新恢复协同演示。</p>
+      <p class="role-intro">${pilot?'液压阀块 · 独立演示空间':'本机演示数据'} · 角色仅在本页生效，刷新恢复协同演示。</p>
       <div class="role-choices">${demoProfiles.map(person=>`<label>
         <input type="radio" name="profile" value="${person.id}" ${profile.id===person.id?'checked':''}>
         <span><b>${person.label}</b><small>${person.description}</small></span>
       </label>`).join('')}</div>
+      <div class="source-links">
+        ${pilot?`<a class="source-link" href="?source=demo">${icon('undo')}返回普通演示</a>`:''}
+        ${pilot==='valve-ready'?`<a class="source-link" href="?source=demo&case=valve">从收图开始演练</a>`:
+          `<a class="source-link" href="?source=demo&case=valve-ready">${icon('layers')}液压阀块 · 换版与资源追溯示例</a>`}
+      </div>
       ${canPreview?`<div class="source-links">
         ${import.meta.env.DEV?`<a class="source-link" href="?source=sample">${icon('clipboard')}查看只读接口样例</a>`:''}
         <a class="source-link" href="?source=api">${icon('forward')}连接只读接口</a></div>`:

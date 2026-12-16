@@ -1,3 +1,5 @@
+import {option,tag} from './engineering/ui.js';
+import {basisFor} from './engineering/batches.js';
 import { icon } from './components/icons.js';
 import {releaseSummary,reviewForms,reviewHistory} from './quality-view.js';
 import {deliveryStatus} from './order-fulfillment.js';
@@ -7,14 +9,25 @@ import { escapeHtml as esc } from './workflow.js';
 import { inspectionPending, inspectionReports } from './inspection-records.js';
 import { isoDay, localDay } from './order-timeline.js';
 
-export const measurementRow=(row={})=>`<div class="inspection-measurement">
+function gaugeSelect(gauges,value,defaultField=false){
+  if(!gauges?.length&&!value)return '';
+  return `<label>${defaultField?'默认量具':'本行量具'}
+    <select name="${defaultField?'defaultGauge':'gauge'}">
+    ${option('',defaultField?'未指定':'沿用默认量具')}
+    ${value&&!gauges.some(g=>g.id===value)?option(value,'历史记录 · 实物已缺失',value):''}
+    ${gauges.map(g=>option(g.id,g.code+' · '+g.name+(g.disabled?'（已停用）':''),value)).join('')}</select></label>`;
+}
+export const measurementRow=(row={},gauges=[])=>`<div class="inspection-measurement">
   <label>单件编号<input name="serial" maxlength="80" value="${esc(row.serial)}"></label>
   <label>检验项目<input name="measureItem" maxlength="80" value="${esc(row.item)}" required></label>
   <label>要求 / 公差<input name="requirement" maxlength="100" value="${esc(row.requirement)}" required></label>
   <label>实测值<input name="actual" maxlength="100" value="${esc(row.actual)}" required></label>
   <label>判定<select name="result">${['合格','不合格','待判定'].map(result=>
     `<option ${result===row.result?'selected':''}>${result}</option>`).join('')}</select></label>
-  <button type="button" data-action="remove-inspection-row" aria-label="移除实测明细">${icon('trash')}</button></div>`;
+  ${gaugeSelect(gauges,row.gaugeId)}
+  <button type="button" data-action="remove-inspection-row" aria-label="移除实测明细">${icon('trash')}</button>
+  ${row.gauge?`<small class="rs-calibration">上次保存　${esc(row.gauge.code)} · ${esc(row.gauge.certificate||'无证书')} · ${esc(row.gauge.measuredAt)}
+    ${row.gauge.reason?tag(row.gauge.reason+' · 需复核','warn'):tag('校准有效','ok')}</small>`:''}</div>`;
 
 const recordName=index=>index<0?'历史待判定':'终检记录 '+(index+1);
 
@@ -28,7 +41,7 @@ function decisionForm(attrs,title,quantity){
   </form>`;
 }
 
-export function renderInspection(order,exceptions,button,legacyHistory){
+export function renderInspection(order,exceptions,button,legacyHistory,gauges=[]){
   const lines=deliveryStatus(order);
   const reviews=reviewForms(order,lines);
   const batches=order.items?.flatMap(item=>item.batches.filter(batch=>batch.released).map(batch=>({item,batch})))??[];
@@ -62,23 +75,29 @@ export function renderInspection(order,exceptions,button,legacyHistory){
     <article class="work-card">${sectionTitle('clipboard','检验记录',reports.length+previousReports.length+' 条')}
     ${reports.map(({item,batch,report,index,pending})=>{
       const attrs=batchAttrs(item,batch,index), details=report.details;
-      const drawings=(item.files??[]).filter(file=>file.kind==='drawing').map(file=>file.name+' '+file.version).join('、');
+      const basis=basisFor(item,batch,batch.operations.find(op=>op.taskId===report.taskId)??batch.operations.at(-1));
+      const spec=basis.files?.find(f=>f.kind==='inspection');
+      const drawings=(basis.files??[]).filter(file=>file.kind==='drawing').map(file=>file.name+' '+file.version).join('、');
       const inspectionDate=Number.isFinite(report.recordedAt)?isoDay(localDay(new Date(report.recordedAt))):today;
       const hasOriginalCounts=report.hold!==undefined;
       return `<details class="inspection-record"><summary>${icon('chevron')}<b>${esc(item.name)} · 批次 ${batch.number} · ${recordName(index)}</b>
         <span>${details?.sent?`送检 ${details.sent} 件 · `:''}实检 ${report.quantity} 件${hasOriginalCounts?` · 报工合格 ${report.quantity-report.hold} 件 · ${report.inspection?'待判定 '+pending:'报工待判定 '+report.hold} 件`:''}</span>
         <span class="inspection-state" data-done="${!!details&&!openFindings(report).length}">${openFindings(report).length?'待复核':details?'已补录':'待补录'} · ${esc(details?.date??report.time??'时间未记录')}</span></summary>
-        <p class="muted">${esc(report.operation)} · ${esc(report.machine??'工位未记录')} · 批次计划 ${batch.quantity} 件 · 工艺 ${esc(item.processVersion??'未记录')} · 图纸 ${esc(drawings||'未关联')}</p>
+        <p class="muted">${esc(report.operation)} · ${esc(report.machine??'工位未记录')} · 批次计划 ${batch.quantity} 件 · 工艺 ${esc(basis.route??'未记录')} · 图纸 ${esc(drawings||basis.reason||'未关联')}</p>
+        ${basis.legacy?'':`<div class="eng-hint">${esc(basis.description)} · 检验规范 ${spec?`<button class="ui-link" data-action="eng-preview" data-id="${esc(spec.revisionId)}">${esc(spec.version)} · ${esc(spec.name)}</button>`:esc(basis.reason||'未关联')}</div>`}
         ${report.reinspection?.length?`<p>含复检 ${report.reinspection.map(entry=>recordName(entry.report)+' '+entry.quantity+' 件').join('、')}</p>`:''}
         <form class="inspection-record-form fulfillment-form" ${attrs} data-revision="${details?.revision??0}">
           <label>检验员<input name="inspector" maxlength="80" value="${esc(details?.inspector)}" required></label>
           <label>检验日期<input name="date" type="date" value="${esc(details?.date??inspectionDate)}" max="${today}" required></label>
           <label>本次送检数<input name="sent" type="number" min="${report.quantity}" max="${report.available??batch.quantity}" step="1" value="${details?.sent??report.quantity}" required></label>
           <label>检验报告编号<input name="document" maxlength="80" value="${esc(details?.document)}"></label>
+          ${gaugeSelect(gauges,details?.gaugeId,true)}
+          ${batch.operations.at(-1).requirements?.some(r=>r.type==='gauge')?
+            '<small class="rs-calibration">本工序要求量具追溯。按检验日期核对证书，过期、缺证或规格不符时保留实测并转复核。</small>':''}
           <label class="inspection-file">检验报告附件（最大 1 MB）<input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.csv"></label>
           ${details?.attachment?`<button type="button" data-action="download-inspection" ${attrs}>下载 ${esc(details.attachment.name)}</button>`:''}
           <div class="inspection-measurements">
-            <div>${(details?.measurements??[]).map(measurementRow).join('')}</div>
+            <div>${(details?.measurements??[]).map(row=>measurementRow(row,gauges)).join('')}</div>
             <button type="button" data-action="add-inspection-row">${icon('plus')}添加实测明细</button>
           </div>
           <p class="inspection-warning" role="status" hidden>不合格或待判定项目将暂缓相关单件放行。未填单件编号时，暂缓整个批次。</p>

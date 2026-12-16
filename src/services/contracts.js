@@ -12,15 +12,15 @@ const dueCodes=['overdue','late','dueSoon'];
 export function ensure(value){
   if(!value)throw new ApiError('format');
 }
-function object(value){
+export function object(value){
   ensure(value&&typeof value==='object'&&!Array.isArray(value));
   return value;
 }
-function string(value){
+export function string(value){
   ensure(typeof value==='string'&&value.trim()&&!/[\u0000-\u001f]/u.test(value));
   return value;
 }
-function id(value){
+export function id(value){
   ensure(string(value)===value.trim()&&value!=='.'&&value!=='..');
   return value;
 }
@@ -32,16 +32,16 @@ function unique(values){
   ensure(new Set(values).size===values.length);
   return values;
 }
-function records(values,parse){
+export function records(values,parse){
   const rows=list(values,parse);
   unique(rows.map(item=>item.id));
   return rows;
 }
-function count(value,max=Number.MAX_SAFE_INTEGER){
+export function count(value,max=Number.MAX_SAFE_INTEGER){
   ensure(Number.isSafeInteger(value)&&value>=0&&value<=max);
   return value;
 }
-function enumeration(dictionary,key){
+export function enumeration(dictionary,key){
   ensure(Object.hasOwn(dictionary,string(key)));
   return dictionary[key];
 }
@@ -49,13 +49,13 @@ function date(value){
   ensure(/^\d{4}-\d{2}-\d{2}$/.test(string(value))&&dateIndex(value)!==null);
   return value;
 }
-function instant(value){
+export function instant(value){
   ensure(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(string(value))&&Number.isFinite(Date.parse(value)));
   date(value.slice(0,10));
   return value;
 }
-const optional=(value,read=string)=>value==null?null:read(value);
-function stationId(value,person){
+export const optional=(value,read=string)=>value==null?null:read(value);
+export function stationId(value,person){
   const key=id(value);
   if(person.stationIds!==null&&!person.stationIds.includes(key))throw new ApiError('forbidden');
   return key;
@@ -162,6 +162,8 @@ export function orderDetail(row,person){
   const items=records(row.items,item=>{
     const batches=records(item.batches,batch=>({
       id:id(batch.id),number:string(batch.batchNo),...amounts(batch),
+      packageId:person.grants.includes('packages.read')?optional(batch.packageId,id):null,
+      drawing:optional(batch.drawing),packageCode:optional(batch.packageCode),
       tasks:records(batch.tasks,entry=>({id:id(entry.id),name:string(entry.name),
         state:enumeration(taskStates,entry.state),stationId:stationId(entry.stationId,person),
         stationCode:string(entry.stationCode),done:count(entry.done,batch.quantity)}))

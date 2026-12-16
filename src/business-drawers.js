@@ -40,18 +40,19 @@ function linkedRow(action,id,title,subtitle,state,quantity=''){
   </button>`;
 }
 
-export function productDrawer(product,{photo,state,category,latest,related,orders,parent,children,family,button,badge,orderLabel,productItem}){
+export function productDrawer(product,{info,photo,state,category,latest,related,orders,parent,children,family,button,badge,orderLabel,productItem}){
   const overview=card('overview','product',product.name,badge(state),`
     <div class="detail-thumbnail">${photo(product)}
       <dl><dt>分类</dt><dd>${esc(category)}</dd>
         <dt>材料</dt><dd>${esc(product.material||'待维护')}</dd>
-        <dt>工艺</dt><dd>${esc(latest?.version??'待准备')}</dd></dl>
+        <dt>工艺</dt><dd>${esc(info?.current?.route??latest?.version??'待准备')}</dd></dl>
     </div>
+    <div class="eng-drawer">${info?.markup??''}${button('接收来图','eng-receive',product.id)}</div>
     ${product.description?`<p class="detail-remarks">${esc(product.description)}</p>`:''}`,true);
   const versions=related.map(v=>linkedRow('view-process',v.id,v.version,
     v.operations.length+' 道工序 · '+v.files.length+' 份资料',badge(v.lifecycle))).join('');
   const process=card('production','process','工艺与资料',summary(related.length+' 个版本'),`
-    ${latest?`<div class="detail-caption">已发布路线 · ${esc(latest.version)}</div>${route(latest.operations)}`:empty('暂无已发布工艺')}
+    ${info?.drawings.length?info.current?`<div class="detail-caption">受控工艺 · ${esc(info.current.route)}</div>${route(info.current.operations)}`:empty("当前无适用资料包"):latest?`<div class="detail-caption">已发布路线 · ${esc(latest.version)}</div>${route(latest.operations)}`:empty('暂无已发布工艺')}
     <div class="detail-caption">工艺版本${button(icon('plus')+'新建工艺版本','new-process',product.id)}</div>
     ${versions||empty('暂无工艺版本')}`,true);
   const relations=card('family','family','衍生关系',summary(children.length+' 个直接衍生'),`
@@ -61,7 +62,7 @@ export function productDrawer(product,{photo,state,category,latest,related,order
     ${children.map(child=>linkedRow('select-product',child.id,child.name,child.code||'待补编号','')).join('')}
     <div class="detail-actions">${button('新增衍生','derive-product',product.id)}${button('查看衍生关系','view-family',product.id)}</div>`);
   const list=orders.map(o=>linkedRow('operator-order',o.id,o.id,o.customer+' · '+o.due,
-    badge(o.state),orderLabel(productItem(o,product.name)))).join('');
+    badge(o.state),orderLabel(productItem(o,product)))).join('');
   return overview+process+relations+card('orders','order','关联订单',summary(orders.length+' 单'),list||empty('暂无关联订单'));
 }
 

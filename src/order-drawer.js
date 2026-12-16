@@ -1,3 +1,4 @@
+import {sameProduct,resolveProduct} from './product-identity.js';
 import { cockpitContext } from './order-cockpit.js';
 import { renderOrderItems } from './order-items-view.js';
 import { escapeHtml as esc, filesFor, fileRows } from './workflow.js';
@@ -53,7 +54,7 @@ function production(order, context, options){
 }
 
 function preparation(order, {versions,button}){
-  const available=versions.filter(v=>v.name===order.name&&v.lifecycle==='已发布');
+  const available=versions.filter(v=>sameProduct(v,order)&&v.lifecycle==='已发布');
   return `<div class="order-preparation">
     <label class="review-note">选择已发布版本<select id="version-choice"><option value="">请选择</option>
       ${available.map(v=>`<option value="${esc(v.id)}" ${order.processVersionId===v.id?'selected':''}>${esc(v.version)} · ${v.operations.length} 道工序 · ${v.files.length} 份资料</option>`).join('')}
@@ -69,10 +70,12 @@ function documents(order, options){
   const {catalog,button}=options;
   const editable=!order.items&&order.lifecycle&&order.lifecycle!=='已发布';
   const groups=(order.items??[order]).map(item=>({item,files:filesFor(item)}));
-  const count=groups.reduce((n,g)=>n+g.files.length,0);
+  const count=groups.reduce((n,g)=>n+g.files.length+(g.item.batches??[]).reduce((a,b)=>a+(b.basis?.files.length??0),0),0);
   const version=order.processVersion?esc(order.processVersion)+' · ':editable?'待关联 · ':'';
   const rows=groups.map(({item,files})=>{
-    const product=catalog.find(p=>p.name===item.name);
+    const product=resolveProduct(item,catalog);
+    if(item.requirement)return `<div class="detail-doc-group"><strong>${esc(item.name)} · ${esc(item.processVersion||'待准备')}</strong>
+      <small>批次资料见生产进度</small>${product?button('查看产品档案'+icon('external'),'order-product',product.id):''}</div>`;
     return `<div class="detail-doc-group" ${order.items?`data-item="${esc(item.id)}"`:''}>
       ${order.items?`<strong>${esc(item.name)}${item.processVersion?' · '+esc(item.processVersion):''}</strong>`:''}
       ${fileRows(files)}

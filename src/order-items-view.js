@@ -1,3 +1,4 @@
+import {managedLine} from './engineering/batch-view.js';
 import { escapeHtml as esc, itemVersionOptions, renderFiles, batchSummary } from './workflow.js';
 import { itemPhase } from './order-items.js';
 import { dutyOwner } from './shop-duty.js';
@@ -27,6 +28,7 @@ export function renderOrderItems(order,versions,{button,badge,progress,orderLabe
     ${canEdit?button(draft?'编辑并登记':'编辑订单','edit-order',order.id):''}</div>
     <p id="workflow-error" role="alert"></p>
     <div class="order-item-panels">${order.items.map(item=>{
+      if(item.requirement||item.proposal)return managedLine(order,item,view,batchEditor(item,button));
       const released=item.batches.some(batch=>batch.released);
       const phase={prepare:'待技术准备',arrange:'生产安排',production:'生产执行',complete:'已完工'}[itemPhase(item)];
       return `<section class="order-item-panel" data-item="${esc(item.id)}">
@@ -34,7 +36,7 @@ export function renderOrderItems(order,versions,{button,badge,progress,orderLabe
         <p class="muted">${orderLabel(item)}合格 · ${item.processVersion?esc(item.processVersion):'工艺待关联'}</p>
         ${progress(item)}${dutyNotice(item)}
         ${released||draft?'':`<div class="order-line-controls"><label>已发布工艺<select data-item-version>
-          ${itemVersionOptions(item.name,item.processVersionId,versions)}</select></label>${button('关联工艺','bind-item',item.id)}
+          ${itemVersionOptions(item.name,item.processVersionId,versions,item.productId)}</select></label>${button('关联工艺','bind-item',item.id)}
           ${button('新建工艺版本','item-process',item.id)}</div>`}
         ${planning&&item.processVersionId&&!released&&!draft?batchEditor(item,button,true):''}
         ${planning&&item.batches.length?`<div class="order-batches">${item.batches.map(batch=>{

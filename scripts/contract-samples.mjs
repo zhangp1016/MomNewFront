@@ -1,4 +1,4 @@
-import {readSamples} from '../tests/fixtures/readonly.js';
+import {readEngineeringSamples} from '../tests/fixtures/engineering-api.js';
 
 // Dev only, on its own prefix. Never intercept a real /api request.
 export function contractSamples(){
@@ -7,7 +7,7 @@ export function contractSamples(){
     configureServer(server){
       server.middlewares.use('/__minimom_samples/v1',(req,res)=>{
         const {pathname,searchParams:params}=new URL(req.url,'http://localhost');
-        const values=readSamples();
+        const values=readEngineeringSamples(params);
         const root='/workshops/'+values.me.workshop.id+'/';
         const key=pathname==='/me'?'me':pathname.startsWith(root)?pathname.slice(root.length):'';
         res.setHeader('Content-Type','application/json; charset=utf-8');

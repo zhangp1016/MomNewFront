@@ -117,7 +117,8 @@ export function renderProgram(machine,status,options){
     ${status.historical?`<p class="monitor-note">${status.trial?'样件试切 · 该时刻未关联任务程序':'历史程序快照 · '+shortTime(live.time)} · 缺失的历史附件不使用当前文件补齐</p>`:''}
     <div class="monitor-section-head"><h3>${icon('program')}${escapeHtml(program?.name??'无关联程序')}</h3>
       <span class="monitor-mark" data-tone="${badge}">${e.result}</span>
-      <span>工艺 ${escapeHtml(processVersion??'—')} · 只读演示</span>
+      <span>${escapeHtml(status.basisLabel||'工艺 '+(processVersion??'—'))} · 只读演示</span>
+      ${status.basisReason?`<span>${escapeHtml(status.basisReason)}</span>`:''}
       ${e.canCompare&&!status.historical?`<label>回读样例 <select id="monitor-version-scenario">
         ${[['match','文件一致'],['mismatch','版本不同'],['content','同版内容不同'],['missing','缺少回读']].map(([v,t])=>`<option value="${v}" ${v===scenario?'selected':''}>${t}</option>`).join('')}
       </select></label>`:''}

@@ -1,10 +1,13 @@
+import {reviewWorkspace,techQueue} from './engineering/review-view.js';
+import {routeView} from './engineering/route-view.js';
+import {productArchive} from './engineering/product.js';
 import { icon } from './surfaces.js';
 import { escapeHtml as esc, processReadiness } from './workflow.js';
 import { fileActions, documentRows, documentTable, documentKinds } from './product-docs.js';
 import { stageTracker, sectionTitle, workspaceHeader, workspaceTabs, activityList } from './workbench.js';
 
 const tabs=[['overview','产品概览'],['documents','图纸与技术资料'],['route','工艺与工序'],
-  ['programs','加工程序'],['approvals','审核与发布'],['orders','关联订单']];
+  ['programs','加工程序'],['changes','版本与变更'],['approvals','审核与发布'],['orders','关联订单']];
 
 const card=(symbol,title,content,summary)=>`<section class="work-card">${sectionTitle(symbol,title,summary)}${content}</section>`;
 const action=(label,name,id,primary=false)=>`<button class="${primary?'ui-primary':'ui-secondary'}" data-action="${name}" data-id="${esc(id)}">${label}</button>`;
@@ -88,29 +91,38 @@ function linkedOrders(orders,{badge,orderLabel}){
 }
 
 export function renderProductWorkspace(product,tab,options){
-  const {active,latest,category,photo,related,state,badge,current,productItem}=options;
+  const {active,latest,category,photo,related,state,badge,current,productItem,engineering,info,access}=options;
   const header=workspaceHeader({
     back:'返回产品库',action:'close-product-workspace',caption:'产品档案',
-    title:product.name,visual:photo(product),status:badge(state),
+    title:product.name,visual:photo(product),status:info?.drawings.length?info.markup:badge(state),
     meta:`<p>${esc(product.code||'待补编号')} · ${esc(category)} · ${esc(product.material||'材料待维护')}</p>
-      <p>当前发布工艺 <b>${esc(latest?.version??'待准备')}</b></p>`,
+      ${info?.drawings.length?'':`<p>当前发布工艺 <b>${esc(latest?.version??'待准备')}</b></p>`}`,
     tools:`<div class="work-actions">${action('编辑档案','edit-product',product.id)}
-      ${action('新增衍生','derive-product',product.id)}${action('新建工艺版本','new-process',product.id)}
+      ${action('接收来图','eng-receive',product.id)}${action('新增衍生','derive-product',product.id)}${info?.drawings.length?action('编制工艺','workspace-tab','route'):action('新建工艺版本','new-process',product.id)}
       ${action('创建订单','product-order',product.id,true)}</div>`
   });
   let body;
-  if(tab==='overview'||tab==='orders'){
-    const orders=current.map(order=>({order,item:productItem(order,product.name)})).filter(row=>row.item);
+  const archive=()=>info?productArchive(engineering,product,info,access,tab):'';
+  if(info?.drawings.length&&['route','programs'].includes(tab))body=routeView(product,options,tab);
+  else if(tab==='changes'||tab==='overview'&&info?.drawings.length)body=archive();
+  else if(info?.drawings.length&&tab==='approvals'){
+    const list=engineering.plans.filter(p=>p.productId===product.id&&p.submissionId).toReversed();
+    body=card('shield','技术审批',list.map(p=>`<div class="work-version-row"><b>${esc(p.drawing)} 图 · ${esc(p.route)}</b>
+      <span>${esc(p.title)}　${badge(p.status)}</span>${action('查看审批','eng-review',p.id)}</div>`).join('')||'<p>尚无已提交的受控方案。</p>')+
+      (active?card('history','历史工艺审批',approvals(options)):'');
+  }
+  else if(tab==='overview'||tab==='orders'){
+    const orders=current.map(order=>({order,item:productItem(order,product)})).filter(row=>row.item);
     body=tab==='overview'?overview(product,options,orders):linkedOrders(orders,options);
   }else{
     const picker=`<div class="work-version">
-      <label>工艺版本<select id="workspace-version" ${related.length?'':'disabled'}>
+      <label>${info?.drawings.length?'历史工艺版本':'工艺版本'}<select id="workspace-version" ${related.length?'':'disabled'}>
         ${related.map(v=>`<option value="${esc(v.id)}" ${v.id===active?.id?'selected':''}>${esc(v.version)} · ${esc(v.lifecycle)}</option>`).join('')||'<option>暂无版本</option>'}
       </select></label>
       ${active?action(active.lifecycle==='待审核'?'查看并审核':'查看版本详情','view-process',active.id):''}
       ${active?.lifecycle==='已发布'?action('新建修订','fork-process',active.id):''}
       ${action('从已有工艺复用','choose-template',product.id)}</div>`;
-    body=picker+({documents,route,programs,approvals})[tab](options);
+    body=(tab==='documents'?archive():'')+picker+({documents,route,programs,approvals})[tab](options);
   }
   return `<div class="workbench product-workspace">${header}${workspaceTabs('产品详情视图','workspace-tab',tabs,tab)}${body}</div>`;
 }
@@ -123,17 +135,23 @@ const isPending=v=>['待审核','已审核','已退回'].includes(v.lifecycle);
 export function matchesApproval(v,filter){
   return filter==='all'||(filter==='pending'?isPending(v):v.lifecycle===filter);
 }
-export function renderApprovalQueue(versions,filter,badge,inspected){
+export function renderApprovalQueue(versions,filter,badge,inspected,ctx){
+  const candidates=ctx?.state.plans.filter(p=>p.submissionId).toReversed()??[];
+  const filtered=id=>candidates.filter(p=>matchesApproval({lifecycle:p.status},id));
+  if(ctx?.view.reviewId){
+    const detail=reviewWorkspace(ctx,filtered(filter),ctx.view.reviewId);
+    if(detail)return detail;
+  }
   const header=workspaceHeader({
     back:'返回产品库',action:'close-approval-queue',caption:'工艺审核与发布',
-    title:'工艺审批工作台',visual:`<span class="work-emblem">${icon('process')}</span>`,
+    title:'技术审批工作台',visual:`<span class="work-emblem">${icon('process')}</span>`,
     meta:'<p>待处理包含待审核、待发布和已退回的工艺版本</p>'
   });
   const groups=approvalFilters.map(([id,label,symbol])=>({id,label,symbol,
     versions:versions.filter(v=>matchesApproval(v,id))}));
   const current=groups.find(g=>g.id===filter);
   const tiles=groups.map(g=>`<button data-action="approval-filter" data-id="${g.id}" aria-pressed="${filter===g.id}">
-    ${icon(g.symbol)}<span>${g.label}</span><strong>${g.versions.length}</strong></button>`).join('');
+    ${icon(g.symbol)}<span>${g.label}</span><strong>${g.versions.length+filtered(g.id).length}</strong></button>`).join('');
   const rows=current.versions.map(v=>{
     const checks=processReadiness(v);
     const count=checks.filter(c=>c.ok).length;
@@ -148,5 +166,6 @@ export function renderApprovalQueue(versions,filter,badge,inspected){
     ${filter!=='all'&&versions.length?action('查看全部版本','approval-filter','all'):''}</div>`;
   return `<div class="workbench product-workspace">${header}
     <div class="work-counts" role="group" aria-label="按工艺状态筛选">${tiles}</div>
-    ${card('clipboard',current.label,table,current.versions.length+' 个版本')}</div>`;
+    ${filtered(filter).length?card('layers','受控生产资料',techQueue(filtered(filter),ctx),filtered(filter).length+' 个清单'):''}
+    ${!filtered(filter).length||current.versions.length?card('clipboard',current.label+(candidates.length?' · 历史工艺':''),table,current.versions.length+' 个版本'):''}</div>`;
 }

@@ -1,3 +1,4 @@
+import {basisFor} from '../engineering/batches.js';
 import {readPreference,savePreference} from '../services/local-store.js';
 import {demoProgram,filesFor} from '../workflow.js';
 import {assignment} from '../data.js';
@@ -15,20 +16,22 @@ export function monitorStatus(machine,orders){
   const route=operation?.batchId?order.operations.filter(op=>op.batchId===operation.batchId):order?.operations;
   const batchQuantity=operation?.batchQuantity??order?.quantity;
   const seed=['MO-0248','MO-0249','MO-0250'].includes(order?.id);
+  const batch=item?.batches?.find(b=>b.id===operation.batchId);
+  const basis=basisFor(item,batch,operation);
   const program=operation?.program??(seed&&machine.kind!=='qc'?demoProgram(order.id,order.operations.indexOf(operation)):null);
-  const attachment=program&&order?filesFor(item??order).find(f=>f.kind==='program'&&f.name===program.name&&f.version===program.version):null;
+  const attachment=!basis.legacy?basis.files.find(f=>f.kind==='program'&&f.revisionId===program?.revisionId):program&&order?filesFor(item??order).find(f=>f.kind==='program'&&f.name===program.name&&f.version===program.version):null;
   const manual=machine.kind==='qc';
   const connected=!manual&&['运行','待机','告警'].includes(machine.runtime);
   const running=connected&&machine.runtime==='运行';
   const remainingCount=operation&&Number.isFinite(batchQuantity)?Math.max(0,batchQuantity-operation.done):null;
   const remaining=running&&executing&&seed?remainingCount*2:null;
-  const batch=item?.batches?.find(b=>b.id===operation.batchId);
   const reports=(batch?.reports??order?.reports??[]).filter(r=>r.machine===machine.id);
   const tool=machine.id==='CNC-02'&&running&&seed?'T06 · 立铣刀':machine.id==='CNC-04'&&fault&&seed?'T03 · 钻头':null;
   return {order,operation,route,routeIndex:route?.indexOf(operation),batchQuantity,remainingCount,program,attachment,remaining,executing,fault,manual,connected,running,
     operator:active?taskOwner(operation)??'待确认':operation?.operator??'—',reports,tool,seed,batchId:operation?.batchId,
     programNumber:seed?attachment?.text?.match(/^O\d+$/m)?.[0]:null,
-    processVersion:item?.processVersion??order?.processVersion??(seed?'A.1':null),
+    packageId:batch?.packageId,basisLabel:basis.legacy?null:basis.description,basisReason:basis.reason,
+    processVersion:basis.legacy?item?.processVersion??order?.processVersion??(seed?'A.1':null):basis.route,
     source:'本地模拟 · 实际设备未连接'};
 }
 
@@ -65,11 +68,12 @@ function captureTask(status){
   const {order,operation,route,batchQuantity,remainingCount,remaining,operator,fault,programNumber,tool,seed,batchId,
     program,processVersion,attachment}=status;
   if(!order)return {operator,tool,seed};
-  const current={itemId:operation.itemId,machine:operation.machine,name:operation.name,state:operation.state,done:operation.done,note:operation.note,productName:operation.productName};
+  const current={taskId:operation.taskId,operationId:operation.operationId,itemId:operation.itemId,machine:operation.machine,name:operation.name,state:operation.state,done:operation.done,note:operation.note,productName:operation.productName};
   return {order:{id:order.id,name:order.name,quantity:order.quantity,good:order.good,hold:order.hold},operation:current,
     route:route.map(op=>op===operation?current:{name:op.name,state:op.state,done:op.done}),
     routeIndex:status.routeIndex,batchQuantity,remainingCount,remaining,operator,fault,programNumber,tool,seed,batchId,processVersion,
-    program:program?{name:program.name,version:program.version}:null,
+    packageId:status.packageId,basisLabel:status.basisLabel,basisReason:status.basisReason,
+    program:program?{name:program.name,version:program.version,revisionId:program.revisionId}:null,
     // Custom attachments never enter the sample stream. Only retain built-in demo evidence.
     demoText:seed?attachment?.text:undefined};
 }

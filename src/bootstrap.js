@@ -17,6 +17,14 @@ async function start(){
     samples:import.meta.env.DEV,search:location.search});
   document.body.dataset.source=source;
   if(!__MOM_API_ONLY__&&source==='demo'){
+    if(new URLSearchParams(location.search).get('case')==='valve-ready'){
+      const {initializeExample}=await import('./engineering/pilot.js');
+      try{await initializeExample();}
+      catch(error){
+        startupError('无法准备独立演示数据。请检查浏览器存储和可用空间。'+error.message);
+        return;
+      }
+    }
     await import('./main.js');
   }else if(!__MOM_OFFLINE__&&(source==='api'||source==='sample')){
     const {mountApi}=await import('./api-app.js');
