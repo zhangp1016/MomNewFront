@@ -1,0 +1,114 @@
+import {icon} from '../components/icons.js';
+import {escapeHtml as esc} from '../workflow.js';
+import {machines} from '../data.js';
+import {metrics,metricOrder} from './telemetry.js';
+
+export function heading(machine,status,paused){
+  const choices=machines.some(m=>m.id===machine.id)?machines:[machine,...machines];
+  return `<header class="monitor-heading monitor-card">
+    <div class="monitor-identity">
+      <h1 tabindex="-1"><label>
+        <select id="monitor-machine" aria-label="切换设备或工位">${choices.map(m=>`<option value="${esc(m.id)}" ${m.id===machine.id?'selected':''}>${esc(m.id)} · ${esc(m.name)} · ${esc(m.runtime)}</option>`).join('')}</select>
+        <strong>${esc(machine.id)}</strong>${icon('chevron')}</label><span>${esc(machine.name)}</span>
+      </h1>
+      <span class="monitor-state-group"><span id="monitor-state" class="pill" data-state="${esc(machine.runtime)}">${esc(machine.runtime)}</span><small id="monitor-since"></small></span>
+    </div>
+    ${status.manual?'':`<div class="monitor-modes" role="group" aria-label="监控模式">
+      <button data-action="monitor-view" data-id="inspection" aria-pressed="true">${icon('machine')}日常巡检</button>
+      <button data-action="monitor-view" data-id="analysis" aria-pressed="false">${icon('chart')}深入分析</button>
+    </div>`}
+    <div class="monitor-head-actions">
+      <button id="monitor-history" data-action="monitor-live" hidden>${icon('history')}<span id="monitor-review-time"></span>返回实时</button>
+      <span class="monitor-source" title="${esc(status.source)}">${status.manual?'人工记录':'模拟数据'}<span> · 未连接实机</span></span>
+      ${status.manual?'':`<time id="monitor-time"></time><button data-action="monitor-stop" ${!status.running?'disabled':''} title="暂停模拟数据" aria-label="暂停模拟数据">${icon(paused?'play':'pause')}</button>`}
+      <button data-action="monitor-back">${icon('arrow')}返回车间</button>
+    </div>
+  </header>`;
+}
+
+export function taskPanel({order,operation,operator,batchQuantity,route,remainingCount,remaining,fault,trial,seed,batchId},history=false){
+  if(trial)return `<aside class="monitor-card monitor-left" aria-label="历史任务">
+    <h2>${icon('history')}历史任务 <small>演示样例</small></h2>
+    <div class="monitor-idle">${icon('machine')}<b>样件试切</b>此时段未关联生产订单<br>无历史程序位置和工序进度</div>
+  </aside>`;
+  const progress=(name,done,count)=>`<div class="monitor-progress">
+    <span>${name}</span><b>${done} / ${count} 件</b><strong>${Math.round(done/Math.max(1,count)*100)}%</strong>
+    <progress aria-label="${name}" value="${done}" max="${count}"></progress></div>`;
+  return `<aside class="monitor-card monitor-left" aria-label="${history?'历史任务':'当前生产任务'}">
+    <h2>${icon(history?'history':'tasks')}${history?'历史任务':operation?.state==='已完成'?'上次任务':'生产任务'}${operation?`<span class="pill" data-state="${esc(operation.state)}">${esc(operation.state)}</span>`:''}</h2>
+    ${order?`<div class="monitor-order">
+      <button data-action="operator-order" data-id="${esc(order.id)}" aria-label="查看关联订单 ${esc(order.id)}">${esc(order.id)}${icon('external')}</button>
+      <h3>${esc(operation.productName??order.name)}</h3>
+    </div>
+    <dl><dt>当前工序</dt><dd>${esc(operation.name)}</dd><dt>操作人员</dt><dd>${esc(operator)}</dd>
+    ${batchId?`<dt>生产批次</dt><dd>${esc(batchId)}</dd>`:''}
+    </dl>
+    ${progress('工序完成',operation.done,batchQuantity)}
+    ${progress('订单合格',order.good,order.quantity)}
+    ${remainingCount>0&&!fault?`<div class="monitor-estimate">
+      <div><small>工序剩余</small><strong>${remainingCount}<small> 件</small></strong></div>
+      ${remaining!=null&&seed?`<div data-estimate><small>预计用时</small><strong>${remaining}<small> 分钟</small></strong></div>`:''}
+    </div>${remaining!=null&&seed?`<small data-estimate class="monitor-rate">${icon('clock')}按演示节拍 2 分钟 / 件估算</small>`:''}`:''}
+    ${fault?`<button class="monitor-alarm" data-action="monitor-link" data-id="events">${icon('alert')}${esc(operation.note||'工序异常待确认')}${icon('arrow')}</button>`:''}
+    <details><summary>${icon('process')}工序路线 <small>${route.length<=2?route.map(op=>esc(op.name)).join(' → '):route.length+' 道'}</small>${icon('chevron')}</summary>
+      <ol class="monitor-route">${route.map(op=>`<li ${op===operation?'aria-current="step"':''}>
+        <span>${esc(op.name)}</span><small>${Number.isFinite(op.done)?op.done+' 件 · ':''}${esc(op.state)}</small></li>`).join('')}</ol>
+    </details>`:`<div class="monitor-idle">${icon('clipboard')}<b>暂无生产任务</b><span>任务下达后显示工序与订单进度</span></div>`}
+  </aside>`;
+}
+
+export function modelPanel(machine,options){
+  const manual=machine.kind==='qc';
+  const modes=manual?[['outside','全貌'],['detail','测量区'],['panel','显示屏']]:
+    [['outside','外观'],['inside','加工区'],['detail','特写'],['panel','控制台'],['透视','透视']];
+  const parts=[['spindle',machine.kind==='lathe'?'卡盘':'主轴'],['table',machine.kind==='lathe'?'刀塔':'工作台'],['tool','刀具'],['panel','面板']];
+  const motionPaused=options.animationPaused;
+  return `<section class="monitor-center" aria-label="设备三维示意">
+    <div class="monitor-stage-slot">
+      <div id="monitor-model" aria-label="设备三维示意"></div>
+    </div>
+    <button id="monitor-callout" hidden data-action="monitor-part" data-id="tool"><span></span></button>
+    <div class="monitor-scene-title"><div class="monitor-phase-wrap"><span id="monitor-stage" hidden></span><span id="monitor-phase">结构示意</span></div>
+      <div class="monitor-parts" role="group" aria-label="镜头">
+        <button data-action="monitor-angle" title="恢复斜视" aria-label="恢复斜视">${icon('product')}</button>
+        <button data-action="monitor-front" title="正视" aria-label="正视">${icon('top')}</button>
+      </div>
+    </div>
+    <div id="monitor-part-info" hidden></div>
+    <div id="monitor-path-legend" hidden><span>已走过</span><span>后续路径</span><span>当前点</span></div>
+    ${manual?'':`<div class="monitor-parts monitor-side" role="group" aria-label="部件与演示">
+      ${parts.map(([id,name])=>`<button data-action="monitor-part" data-id="${id}" aria-pressed="false">${name}</button>`).join('')}
+      <button data-action="monitor-trajectory" aria-pressed="${!!options.trajectory}">轨迹</button>
+      <button data-action="monitor-motion" title="${motionPaused?'恢复模型动画':'冻结模型动画'}" aria-label="${motionPaused?'播放动画':'暂停动画'}">${icon(motionPaused?'play':'pause')}</button>
+    </div>`}
+    <div class="monitor-camera" role="group" aria-label="模型显示模式">
+      ${modes.map(([id,name])=>`<button data-action="monitor-mode" data-id="${id}" aria-pressed="${id===(options.mode??'outside')}">${name}</button>`).join('')}
+    </div>
+  </section>`;
+}
+
+export function telemetryPanel(status){
+  if(status.manual)return `<aside class="monitor-card monitor-right monitor-manual">
+    <h2>${icon('clipboard')}检验工位<small>人工记录</small></h2>
+    <dl><dt>关联工序</dt><dd>${esc(status.operation?.name??'暂无任务')}</dd>
+    <dt>任务状态</dt><dd>${esc(status.operation?.state??'—')}</dd>
+    <dt>本单合格</dt><dd>${status.order?status.order.good+' 件':'—'}</dd>
+    <dt>本单待判定</dt><dd>${status.order?status.order.hold+' 件':'—'}</dd>
+    <dt>本工位报工</dt><dd>${status.reports.length} 条</dd></dl>
+    <button data-action="${status.order?'monitor-task':'operator'}">${icon('tasks')}查看现场任务${icon('external')}</button></aside>`;
+  return `<aside class="monitor-card monitor-right" aria-label="设备遥测">
+    <h2>${icon('sliders')}机床参数 <small id="monitor-updated">模拟采样</small></h2>
+    <div id="monitor-readings">${metricOrder.map(i=>{
+      const m=metrics[i];
+      return `<button type="button" data-action="monitor-metric" data-id="${i}" title="查看${m.label}趋势">
+        <span>${m.label}<small hidden></small></span><svg class="metric-spark" viewBox="0 0 110 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <span><strong>—</strong> <em>${m.unit}</em></span></button>`;
+    }).join('')}</div>
+    <div class="monitor-quick-links">
+      <button data-action="monitor-link" data-id="tools">当前刀具 <b id="monitor-tool">—</b>${icon('arrow')}</button>
+      <button data-action="monitor-link" data-id="program">执行程序 <b id="monitor-program-state">—</b><small id="monitor-version-badge" hidden></small>${icon('arrow')}</button>
+      <button class="monitor-guard-link" data-action="monitor-link" data-id="guard">加工监护
+        <b>${icon('shield')}<strong id="monitor-guard-mode">—</strong></b>${icon('arrow')}</button>
+    </div>
+  </aside>`;
+}

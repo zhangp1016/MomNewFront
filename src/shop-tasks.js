@@ -43,6 +43,17 @@ export function shopTasks(current,editableIds,demoOrder,report){
   });
 }
 
+// Resolve a historical assignment unambiguously, including repeated operations
+// on the same station. An old snapshot must never fall through to the next job.
+export function matchingTask(tasks,deviceId,record){
+  const {order,operation,batchId,routeIndex}=record??{};
+  if(!order?.id||!operation||operation.machine!==deviceId)return null;
+  const matches=tasks.filter(t=>t.order.id===order.id&&t.op.machine===deviceId&&t.op.name===operation.name&&
+    (!t.modern||t.item.id===operation.itemId&&t.batch.id===batchId)&&
+    (routeIndex==null||t.index===routeIndex));
+  return matches.length===1?matches[0]:null;
+}
+
 export function workFiles(task){
   const {op,item,order,index,modern}=task;
   const source=modern?item:order;

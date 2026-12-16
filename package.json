@@ -1,6 +1,6 @@
 {
   "name": "minimom-workshop-demo",
-  "version": "0.55.0",
+  "version": "0.60.0",
   "description": "MiniMOM 精密机加工车间前端演示",
   "scripts": {
     "dev": "vite",

@@ -18,26 +18,24 @@ function highlightNc(code){
 }
 
 export function listing(status,kind){
+  if(status.trial)return '<div class="monitor-empty monitor-previous-task">该时刻未关联任务程序，无法还原程序段。</div>';
   if(!status.seed||!status.attachment)return '<div class="monitor-empty">未采集程序段位置。已关联的附件可在“程序与版本”中查看。</div>';
   return `<div class="monitor-program-view"><div class="monitor-program-meta">
     <strong>${escapeHtml(status.attachment.name)}</strong><label><input type="checkbox" id="monitor-follow-code" checked> 自动跟随</label></div>
     <div id="monitor-code" tabindex="0" aria-label="演示程序段，只读">${blocksFor(kind).map(s=>`<div data-block="${s.block}"><code>${s.block}</code><code class="nc-command">${highlightNc(s.code)}</code><small>${s.name}</small></div>`).join('')}</div></div>`;
 }
 
-export function highlightBlock({panel,options,selected}){
-  const box=panel.querySelector('#monitor-code');
-  if(!box)return;
-  const missing=!!selected.task.trial||!selected.task.programNumber;
-  const pane=box.parentElement;
-  pane.hidden=missing;
-  let note=pane.parentElement.querySelector('.monitor-previous-task');
-  if(missing&&!note){
-    note=document.createElement('div');note.className='monitor-empty monitor-previous-task';
-    note.textContent='该时刻未关联任务程序，无法还原程序段。';
-    pane.after(note);
+export function highlightBlock({panel,options,selected,machine}){
+  const slot=panel.querySelector('#monitor-code-slot');
+  if(!slot)return;
+  const task=selected.task;
+  const key=JSON.stringify([task.order?.id,task.trial,task.batchId,task.program?.name,task.program?.version,task.programNumber]);
+  if(slot.dataset.key!==key){
+    slot.dataset.key=key;
+    slot.innerHTML=listing({...task,attachment:task.demoText?task.program:null},machine.kind);
   }
-  if(note)note.hidden=!missing;
-  if(missing)return;
+  const box=slot.querySelector('#monitor-code');
+  if(!box)return;
   const follow=panel.querySelector('#monitor-follow-code');
   follow.checked=options.followCode!==false;
   const block=selected.hasProgramPosition?selected.stage.block:null;
@@ -58,12 +56,12 @@ export function highlightBlock({panel,options,selected}){
 export function programEvidence(status,live,scenario='match'){
   const registered=status.program?.version;
   const issued=!!(status.seed&&status.connected&&status.attachment?.text);
-  const canCompare=!!(issued&&status.running&&status.programNumber&&live?.quality!=='disconnected');
+  const canCompare=!!(issued&&status.running&&status.programNumber&&live?.available!==false&&live?.quality!=='disconnected');
   const expected=issued?status.attachment.text:null;
   const readback=canCompare&&scenario!=='missing'?(scenario==='mismatch'?'V0.9':registered):null;
   // The demo read-back uses a separate text fixture. Compare the complete string,
   // including comments and whitespace. Uploaded attachments never enter this path.
-  const received=readback==null?null:scenario==='content'?expected.replace('GENERIC SAMPLE','ALTERED SAMPLE'):
+  const received=readback==null?null:scenario==='content'?expected.replace('GENERIC SAMPLE','ALTERED SAMPLE').replace(/^(N0040 [^\n]+)\)$/m,'$1 · DEMO B)'):
     scenario==='mismatch'?expected.replace('GENERIC SAMPLE','PREVIOUS SAMPLE'):expected;
   const contentMatch=received==null?null:expected===received;
   const result=!registered?'未关联程序':!status.connected?'无采集能力':!readback?'未核验':
@@ -74,42 +72,65 @@ export function programEvidence(status,live,scenario='match'){
 
 const shortTime=time=>new Date(time).toTimeString().slice(0,8);
 
-function transferLog(e,options){
+// These demo fixtures have stable line positions. Keep punctuation, spacing and
+// line endings in the evidence, including additions or removed final lines.
+export function lineDifferences(expected,received){
+  if(typeof expected!=='string'||typeof received!=='string')return [];
+  const a=expected.split('\n'),b=received.split('\n'),changes=[];
+  for(let i=0;i<Math.max(a.length,b.length);i++){
+    if(a[i]!==b[i])changes.push({line:i+1,before:a[i],after:b[i]});
+  }
+  return changes;
+}
+const literal=line=>line==null?'（无此行）':line===''?'（空行）':escapeHtml(line.replaceAll('\r','␍'));
+function diffTable(changes){
+  return `<div class="monitor-comparison" role="region" aria-label="程序差异">
+    <div><span>行号</span><span>指定文件</span><span>模拟回读</span></div>
+    ${changes.map(({line,before,after})=>`<div tabindex="-1" data-diff-line="${line}">
+      <b>${line}</b><code>${literal(before)}</code><code>${literal(after)}</code></div>`).join('')}
+  </div>`;
+}
+
+function transferLog(e,options,changes){
   if(!e.issued)return '';
-  const start=options.started??Date.now(),review=options.versionTime??start-60000;
+  const start=options.displaySample?.issuedAt??(options.started??Date.now())-210000;
+  const review=options.displaySample?.readbackAt??options.versionTime??start+15000;
   const diff=e.contentMatch===false;
-  return `<details class="monitor-attachment"><summary>${icon('history')}核验记录${diff?'与差异':''}
+  return `<details class="monitor-attachment monitor-comparison-log" ${diff?'open':''}><summary>${icon('history')}核验记录${diff?'与差异':''}
     <small>样例回执 · 只读</small>${icon('chevron')}</summary>
-    <div class="monitor-audit"><p>${shortTime(start-90000)}　传输回执 · 工序指定 ${escapeHtml(e.issued)} · 模拟接收成功</p>
+    <div class="monitor-audit"><p>${shortTime(start)}　传输回执 · 工序指定 ${escapeHtml(e.issued)} · 模拟接收成功</p>
     <p>${e.readback?shortTime(review)+'　机内回读 · '+escapeHtml(e.readback)+' · '+(diff?'文本有差异':'逐字比对一致'):'暂无有效的机内回读文件'}</p>
-    ${diff?`<pre class="monitor-file-preview"><span>指定　${escapeHtml(e.expected.split('\n')[0])}</span>\n<span>回读　${escapeHtml(e.received.split('\n')[0])}</span></pre>`:''}
+    ${diff?diffTable(changes):''}
     <p>文件核验只覆盖本次演示回读。正在执行的版本仍需独立证据。</p></div>
     </details>`;
 }
 
 export function renderProgram(machine,status,options){
   const {program,processVersion}=status;
-  const scenario=options.versionScenario??'match',live=options.samples?.at(-1);
+  const scenario=options.versionScenario??'match',live=options.displaySample??options.samples?.at(-1);
   const e=programEvidence(status,live,scenario);
+  const changes=lineDifferences(e.expected,e.received);
   const badge=e.readback?(e.contentMatch&&e.readback===e.registered?'good':'bad'):'muted';
   const cell=(title,value,note,id='')=>`<article><small>${title}</small><b ${id?'id="'+id+'"':''}>${escapeHtml(value??'—')}</b><span>${escapeHtml(note)}</span></article>`;
-  const start=options.started??Date.now();
+  const start=live?.issuedAt??(options.started??Date.now())-210000;
   return `<div class="monitor-section">
+    ${status.historical?`<p class="monitor-note">${status.trial?'样件试切 · 该时刻未关联任务程序':'历史程序快照 · '+shortTime(live.time)} · 缺失的历史附件不使用当前文件补齐</p>`:''}
     <div class="monitor-section-head"><h3>${icon('program')}${escapeHtml(program?.name??'无关联程序')}</h3>
       <span class="monitor-mark" data-tone="${badge}">${e.result}</span>
       <span>工艺 ${escapeHtml(processVersion??'—')} · 只读演示</span>
-      ${e.canCompare?`<label>回读样例 <select id="monitor-version-scenario">
+      ${e.canCompare&&!status.historical?`<label>回读样例 <select id="monitor-version-scenario">
         ${[['match','文件一致'],['mismatch','版本不同'],['content','同版内容不同'],['missing','缺少回读']].map(([v,t])=>`<option value="${v}" ${v===scenario?'selected':''}>${t}</option>`).join('')}
       </select></label>`:''}
+      ${changes.length?`<button data-action="monitor-diff">定位差异 · ${changes.length} 处${icon('forward')}</button>`:''}
       ${status.seed&&status.attachment?'<button data-action="monitor-joint">'+icon('layers')+'程序与趋势</button>':''}
     </div>
     <div class="monitor-facts">
       ${cell('工序指定',e.registered,status.attachment?'已关联发布版附件':program?'缺少匹配附件':'工序未指定程序')}
-      ${cell('最近下发',e.issued,e.issued?shortTime(start-90000)+' · 模拟传输成功':'无传输记录')}
-      ${cell('机床回读',e.readback,e.readback?shortTime(options.versionTime??start-60000)+(e.contentMatch?' · 文本一致':' · 文本有差异'):'无回读证据')}
+      ${cell('最近下发',e.issued,e.issued?shortTime(start)+' · 模拟传输成功':'无传输记录')}
+      ${cell('机床回读',e.readback,e.readback?shortTime(live?.readbackAt??options.versionTime??start+15000)+(e.contentMatch?' · 文本一致':' · 文本有差异'):'无回读证据')}
       ${cell('正在执行',e.executing,!status.connected?'未采集':e.executing?'仅有程序号 · 版本未核验':'无执行反馈','monitor-current-program')}
     </div>
-    <div class="monitor-files">${transferLog(e,options)}
+    <div class="monitor-files">${transferLog(e,options,changes)}
     ${status.attachment?`<details class="monitor-attachment"><summary>${icon('file')}程序附件 <small>${escapeHtml(status.attachment.version)} · 只读预览</small>${icon('chevron')}</summary>${attachmentPreview(status)}</details>`:''}</div>
   </div>`;
 }
@@ -117,7 +138,7 @@ export function renderProgram(machine,status,options){
 export function updateProgram({panel,status,live,options}){
   const current=panel.querySelector('#monitor-current-program');
   if(!current)return;
-  const executing=programEvidence(status,live,options.versionScenario).executing;
+  const executing=programEvidence(status,live,live.versionScenario).executing;
   current.textContent=executing??'—';
   current.nextElementSibling.textContent=executing?shortTime(live.time)+' · 仅程序号，版本未核验':
     !status.connected?'未采集':live.quality==='disconnected'?'采集中断':'无执行反馈';

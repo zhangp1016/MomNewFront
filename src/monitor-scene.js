@@ -63,7 +63,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   const {id,kind}=machine,manual=kind==='qc';
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
-  renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.98;
+  renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.03;
   renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
   renderer.shadowMap.type=T.PCFShadowMap;
   const canvas=renderer.domElement;
@@ -91,6 +91,33 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   let active=true,inView=true,playing=false,dirty=true,front=false,frame=0;
   let mode='outside',focused=null,highlight=null,trajectory=false;
   let sample,history=false,spin=0,lastFrame=0,since=0,lastState;
+  const callout=root.closest('#monitor')?.querySelector('#monitor-callout');
+  const zoomLabel=root.closest('#monitor')?.querySelector('#monitor-zoom-label');
+  const guide=root.closest('#monitor')?.querySelector('#monitor-zoom-guide');
+  const projectTool=()=>{
+    const deep=root.parentElement?.id==='monitor-zoom';
+    if(!asset||!callout||(deep?zoomLabel?.hidden:callout.hidden))return;
+    const projected=asset.anchor('tool').project(camera);
+    const w=root.clientWidth,h=root.clientHeight;
+    const x=Math.round((projected.x+1)*w/2),y=Math.round((1-projected.y)*h/2);
+    if(deep){
+      const end=zoomLabel.offsetLeft,base=zoomLabel.offsetTop+zoomLabel.offsetHeight/2;
+      const fits=x>16&&x<end-20&&y>16&&y<h-16&&Math.abs(projected.z)<1;
+      guide.style.visibility=fits?'visible':'hidden';
+      if(fits){
+        const ring=guide.querySelector('circle');
+        ring.setAttribute('cx',x);ring.setAttribute('cy',y);
+        guide.querySelector('path').setAttribute('d','M'+(x+13)+' '+(y+9)+' L'+(x+Math.min(end-x,Math.abs(base-y)+5))+' '+base+' H'+end);
+      }
+      return;
+    }
+    const fits=x>Math.max(180,Math.min(innerWidth*.175,326))+28&&x<w-72&&y>40&&y<h-62&&Math.abs(projected.z)<1;
+    callout.style.visibility=fits?'visible':'hidden';
+    if(fits){
+      callout.style.left=Math.round(x)+'px';
+      callout.style.top=Math.round(y)+'px';
+    }
+  };
   const anchor=part=>asset?.anchor(part)??new T.Vector3(...(part==='panel'?[.98,1.8,-.14]:[-.48,1.53,.16]));
   const invalidate=()=>{dirty=true;};
   controls.addEventListener('change',invalidate);
@@ -107,7 +134,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
     focused=null;front=straight;
     const {width,depth,height}=asset?.dimensions??{width:3.26,depth:1.42,height:2.41};
     const target=new T.Vector3(0,(height+(manual?0:.39))/2,.06);
-    const direction=new T.Vector3(front?0:kind==='lathe'?.38:-.47,front?.04:.135,1).normalize();
+    const direction=new T.Vector3(front?0:kind==='lathe'?.38:-.315,front?.04:.126,1).normalize();
     const right=new T.Vector3().crossVectors(camera.up,direction).normalize();
     const up=new T.Vector3().crossVectors(direction,right);
     const tangent=Math.tan(T.MathUtils.degToRad(camera.fov/2));
@@ -139,7 +166,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   let down;
   canvas.onpointerdown=e=>{down=[e.clientX,e.clientY];};
   canvas.onclick=e=>{
-    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||manual)return;
+    if(root.parentElement?.id==='monitor-zoom'||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||manual)return;
     const r=canvas.getBoundingClientRect();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)*2/r.width-1,1-(e.clientY-r.top)*2/r.height),camera);
     const names={panel:'panel',rotor:'spindle',spindle:'spindle',chuck:'spindle',table:'table',turret:'table'};
@@ -175,6 +202,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
       if(highlight)marker.position.copy(anchor(highlight));
     }
     renderer.render(scene,camera);
+    projectTool();
   }
   renderer.setAnimationLoop(loop);
   return {

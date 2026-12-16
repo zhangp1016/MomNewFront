@@ -3,15 +3,16 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
-import {preview} from 'vite';
+import {pathToFileURL} from 'node:url';
 
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
 const offline=process.argv.includes('--offline');
 const source=process.env.PANORAMA_DEV_URL;
-const previewServer=offline||source?null:await preview({preview:{host:'127.0.0.1',port:0,open:false}});
-const url=offline?new URL('../MiniMOM-Workshop-Demo.html',import.meta.url).href:
+const previewServer=offline||source?null:await (await import('vite')).preview({preview:{host:'127.0.0.1',port:0,open:false}});
+const fileUrl=process.env.PANORAMA_OFFLINE_FILE?pathToFileURL(process.env.PANORAMA_OFFLINE_FILE):new URL('../MiniMOM-Workshop-Demo.html',import.meta.url);
+const url=offline?fileUrl.href:
   source||previewServer.resolvedUrls.local[0];
 const failures=[];
 let browser;
@@ -67,6 +68,26 @@ async function panorama(page){
   await check('.monitor-left',/32 \/ 80 件/);
   await check('#monitor-program-state',/O0249/);
   console.log('OK · 车间组件、布局、漫游和任务');
+  await check('#monitor-pending',/疑似崩刃/);
+  await click('monitor-view','analysis');
+  await check('#monitor-incident-head',/疑似崩刃/);
+  await check('#monitor-incident-body',/86%/);
+  await check('#monitor-incident-body',/42%/);
+  await check('#monitor-history-info',/N0040/);
+  assert.equal(await page.locator('#monitor-zoom canvas').count(),1);
+  await click('monitor-replay-step','-1');
+  const locked=await text('#monitor-review-time');
+  for(const id of ['program','tools','trend']){
+    await tab(id);assert.equal(await text('#monitor-review-time'),locked);
+  }
+  await click('monitor-task');
+  await check('#site-task-title',/液压阀块/);
+  assert.equal(await page.locator('#operator form').count(),0);
+  await click('site-back');
+  assert.equal(await text('#monitor-review-time'),locked);
+  await click('monitor-view','inspection');
+  assert.equal(await page.locator('.monitor-stage-slot canvas').count(),1);
+  console.log('OK · 双模式、事件证据、跨页签锁定与现场任务往返');
   await click('monitor-mode','inside');await click('monitor-trajectory');
   assert.equal(await page.isVisible('#monitor-path-legend'),true);
   await click('monitor-mode','panel');await click('monitor-mode','透视');
@@ -105,6 +126,10 @@ async function panorama(page){
   await tab('program');
   for(const [value,expected] of [['content',/内容不一致/],['mismatch',/版本不一致/],['missing',/未核验/],['match',/机内文件已核验/]]){
     await page.selectOption('#monitor-version-scenario',value);await check('.monitor-mark',expected);
+    if(value==='content'){
+      await click('monitor-diff');await click('monitor-diff');
+      await check('[data-diff-line][aria-current]',/N0040/);
+    }
   }
   await page.locator('.monitor-attachment summary').last().click();
   await check('.monitor-file-preview',/O0249/);
@@ -120,6 +145,7 @@ async function panorama(page){
   }
   await check('#monitor-state',/已停机/);
   await tab('events');
+  await click('monitor-filter','runtime');
   await page.locator('.monitor-event').filter({hasText:'等待机床反馈'}).locator('button').click();
   await check('#monitor-history-info',/已请求停机/);
   await check('#monitor-state',/已停机/);
@@ -131,15 +157,36 @@ async function panorama(page){
   await tab('tools');assert.doesNotMatch(await text('#monitor-bottom-content'),/T06/);
   await tab('guard');assert.equal(await button('monitor-scenario','normal').count(),0);
   await tab('events');await click('monitor-signal');await check('#monitor-state',/运行/);
-  await click('monitor-event');await check('#monitor-history',/返回实时/);
+  await click('monitor-filter','runtime');await click('monitor-event');await check('#monitor-history',/返回实时/);
   await page.keyboard.press('Escape');
   console.log('OK · 程序内容证据、监护、断线和事件定位');
+  await tab('archive');
+  await page.selectOption('#monitor-profile','partial');
+  await check('#monitor-channels',/缺少采样/);
+  await page.selectOption('#monitor-profile','stale');
+  await check('#monitor-channels',/数据过期/);
+  assert.equal(await text('[data-action=monitor-metric][data-id="3"] strong'),'—');
+  await page.selectOption('#monitor-profile','full');
+  await tab('trend');
+  await click('monitor-analysis','efficiency');await check('#monitor-efficiency',/四通道完整/);
+  await click('monitor-analysis','trend');
+  await tab('events');
+  await page.locator('.monitor-case-row').filter({hasText:'疑似断刀'}).first().locator('[data-action=monitor-case-detail]').click();
+  await check('.monitor-review',/收到独立停止反馈/);
+  await page.fill('#monitor-person','演示复核人');
+  await page.selectOption('#monitor-outcome',{label:'检查完成'});
+  await page.fill('#monitor-note','已复核模拟事件');
+  await click('monitor-resolve');await check('.monitor-review',/已复核模拟事件/);
+  await click('monitor-view','inspection');
   await select('CNC-03');
   await check('#monitor-state',/未采集/);
   assert.equal(await button('monitor-replay-play').isDisabled(),true);
   await tab('guard');await check('#monitor-bottom-content',/未接入/);
   await select('CNC-04');await check('.monitor-left',/首件待确认/);
   await tab('events');await check('#monitor-bottom-content',/未收到控制器报警码/);
+  await click('monitor-task');await check('#operator',/换刀后首件待确认/);
+  await check('#operator',/MO-0250/);
+  await page.keyboard.press('Escape');assert.equal(await page.inputValue('#monitor-machine'),'CNC-04');
   await tab('tools');await check('#monitor-bottom-content',/钻头/);
   await tab('archive');await check('#monitor-bottom-content',/待登记/);
   await select('QC-01');await check('.monitor-right',/人工记录/);
@@ -223,7 +270,7 @@ async function fallback(page){
 }
 
 try{
-  browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
+  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
   const page=await openPage();
   await panorama(page);
   await page.close();
