@@ -1,4 +1,4 @@
-import { escapeHtml as esc, processReadiness, compareVersions } from './workflow.js';
+import { escapeHtml as esc, processReadiness, processImpact, compareVersions } from './workflow.js';
 import { documentRows, documentKinds, fileSize } from './product-docs.js';
 import { icon } from './surfaces.js';
 import { card, field, summary, activityLog } from './detail-cards.js';
@@ -83,9 +83,10 @@ function versionDocuments(version){
 function differences(source,version){
   if(!source)return '';
   const diff=compareVersions(source,version);
+  const step=op=>op?[op.name,op.machine,op.program?.name,op.program?.version].filter(Boolean).join(' · '):'—';
   const changes=[
-    ...diff.operations.map(r=>({name:'工序 '+r.index+' '+(r.after?.name??r.before?.name),change:r.change})),
-    ...diff.files.map(r=>({name:r.after?.name??r.before?.name,change:r.change}))
+    ...diff.operations.map(r=>({name:'工序 '+r.index+'　'+step(r.before)+' → '+step(r.after),change:r.change})),
+    ...diff.files.map(r=>({name:(r.after?.name??r.before?.name)+' · '+(r.before?.version??'—')+' → '+(r.after?.version??'—'),change:r.change}))
   ].filter(r=>r.change!=='未变化');
   return card('difference','family','版本差异',summary(changes.length+' 项'),`
     <div class="detail-caption">对比 ${esc(source.name)} · ${esc(source.version)}</div>
@@ -95,15 +96,20 @@ function differences(source,version){
 export function versionDrawer(version,{source,preview,badge}){
   const reviewing=version.lifecycle==='待审核';
   const checks=processReadiness(version);
+  const impact=processImpact(version,source);
+  const changed=Boolean(impact.route||impact.files||impact.unknown);
+  const warning=impact.unknown?'来源版本不可用':impact.route+' 项工序变更 · '+impact.files+' 项资料变更';
   const overview=card('overview','product',version.name,badge(version.lifecycle),`
     ${version.sourceVersionId?value('family','工艺来源',version.sourceProduct+' / '+version.sourceVersion):''}
-    <div class="detail-caption">就绪检查<span>${checks.filter(c=>c.ok).length} / ${checks.length} 项通过</span></div>
-    <div class="detail-checks">${checks.map(c=>`<span data-ready="${c.ok}">${icon(c.ok?'done':'alert')}${esc(c.label)}</span>`).join('')}</div>`,true);
+    <div class="detail-caption">资料完整性<span>${checks.filter(c=>c.ok).length} / ${checks.length} 项齐备</span></div>
+    <div class="detail-checks">${checks.map(c=>`<span data-ready="${c.ok}">${icon(c.ok?'done':'alert')}${esc(c.label)}</span>`).join('')}</div>
+    ${changed?`<div class="work-impact"><b>${icon('alert')}${warning}</b>需核对工位、程序及附件的适用范围。资料匹配仅检查名称和版本，实机适用性未验证。</div>`:
+    '<p class="work-scope">仅检查资料与登记信息。实机适用性未验证。</p>'}`,true);
   const steps=card('production','process','工艺路线',summary(version.operations.length+' 道工序'),route(version.operations,true),!reviewing);
   const documents=card('documents','category','技术资料',summary(version.files.length+' 份文件'),
     `<div class="detail-doc-group">${versionDocuments(version)}</div>${preview}`,Boolean(preview));
   const history=card('history','history','审核与发布',summary(version.history.length+' 条记录'),`
-    ${reviewing?'<label class="review-note">审核意见<input id="review-note" maxlength="160" placeholder="退回修改时请填写原因"></label>':''}
+    ${reviewing?`<label class="review-note">审核意见${changed?' · 必填':''}<input id="review-note" maxlength="160" placeholder="${changed?'请说明变更的核对情况与适用范围':'退回修改时请填写原因'}"></label>`:''}
     ${activityLog(version.history)}`,reviewing||version.lifecycle==='已退回');
   return overview+steps+differences(source,version)+documents+history+'<p id="workflow-error" role="alert"></p>';
 }

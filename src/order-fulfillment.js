@@ -1,3 +1,4 @@
+import { releaseLine } from './quality-release.js';
 import { consumeRechecks, inspectionPending } from './inspection-records.js';
 import { dateIndex, localDay } from './order-timeline.js';
 
@@ -38,7 +39,7 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry,executi
     else if(!availableAt({...batch,operations},index)) target.state='待流转';
     const reinspection=final?consumeRechecks(rechecks,quantity):null;
     if(reinspection) rechecks=reinspection.pending;
-    reports=[...reports,{quantity,hold:final?held:undefined,time,recordedAt,operation:op.name,
+    reports=[...reports,{id:crypto.randomUUID(),taskId:op.taskId,quantity,hold:final?held:undefined,time,recordedAt,operation:op.name,
       machine:op.machine,operator:execution?.actor,inspection:final,available:final?available:undefined,reinspection:reinspection?.sources}];
   }else{
     if(state!=='待安排'&&state!=='待领') throw new Error('当前工序无法开工。');
@@ -54,7 +55,7 @@ export function updateBatchTask(batch,index,state,done,stationBusy,entry,executi
   return {...batch,operations,good,hold,reports,rechecks};
 }
 
-export function resolveInspection(batch,quantity,decision,{report=-1,reason='',time=''}={}){
+export function resolveInspection(batch,quantity,decision,{report=-1,reason='',time='',actor}={}){
   if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>inspectionPending(batch,report)){
     throw new Error('处理数量须为正整数，且不能超过当前待判定数。');
   }
@@ -70,27 +71,32 @@ export function resolveInspection(batch,quantity,decision,{report=-1,reason='',t
     final.done-=quantity;
     if(['待判定','待流转'].includes(final.state)) final.state='待安排';
   }
-  const dispositions=[...(batch.dispositions??[]),{report,quantity,decision,reason,time}];
+  const dispositions=[...(batch.dispositions??[]),{id:crypto.randomUUID(),report,reportId:batch.reports?.[report]?.id,quantity,decision,reason,time,...(actor?{actor}:{})}];
   const rechecks=decision==='recheck'?[...(batch.rechecks??[]),{report,quantity}]:batch.rechecks;
   return {...batch,operations,hold,good,dispositions,rechecks};
 }
 
 export function deliveryStatus(order){
-  return (order.items??[order]).map(item=>{
-    const delivered=(order.deliveries??[]).reduce((sum,entry)=>sum+(entry.itemId===item.id?entry.quantity:0),0);
-    const shipped=order.deliveredOn&&!order.deliveries?.length?item.quantity:delivered;
-    return {item,shipped,available:Math.max(0,item.good-shipped)};
-  });
+  return (order.items??[order]).map(item=>releaseLine(order,item));
 }
 
 export function deliveryRecord(order,{itemId,quantity,date,reference}){
   const line=deliveryStatus(order).find(row=>row.item.id===itemId);
   if(!line||!Number.isSafeInteger(quantity)||quantity<1||quantity>line.available){
-    throw new Error('交付数量须为正整数，且不能超过该产品尚未交付的合格数。');
+    throw new Error('交付数量须为正整数，且不能超过该产品已放行、尚未交付的数量。');
   }
   const day=dateIndex(date);
   if(day===null||day>localDay()) throw new Error('请输入有效的实际交付日期，日期不能晚于今天。');
-  const deliveries=[...(order.deliveries??[]),{itemId,product:line.item.name,quantity,date,reference}];
+  let remaining=quantity;
+  const allocations=[];
+  for(const {batch,available,scope} of line.batches){
+    if(!remaining)break;
+    const count=Math.min(remaining,available);
+    if(count)allocations.push({batchId:batch.id,number:batch.number,quantity:count,...(scope?{reviewScope:scope}:{})});
+    remaining-=count;
+  }
+  const deliveries=[...(order.deliveries??[]),{id:crypto.randomUUID(),itemId,product:line.item.name,
+    quantity,date,reference,allocations,recordedAt:Date.now()}];
   const complete=deliveryStatus({...order,deliveries}).every(row=>row.shipped===row.item.quantity);
   return {deliveries,deliveredOn:complete?deliveries.map(entry=>entry.date).sort().at(-1):null};
 }

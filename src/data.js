@@ -1,3 +1,4 @@
+import {sampleDay} from './order-timeline.js';
 import { localStore } from './services/local-store.js';
 import { summarizeItems } from './order-items.js';
 import { occupiesStation } from './order-fulfillment.js';
@@ -28,7 +29,8 @@ export const orders = [
     {name:'车削',state:'待安排',done:0},
     {name:'终检',state:'待安排',done:0}
   ]}
-];
+].map(order=>({...order,due:sampleDay(order.due),
+  schedule:Object.fromEntries(Object.entries(order.schedule).map(([key,day])=>[key,sampleDay(day)]))}));
 export const demoOrder = orders[0];
 export function readReport(){
   return localStore.read('report',()=>({phase:'ready'}),data=>

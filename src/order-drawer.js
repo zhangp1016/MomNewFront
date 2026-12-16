@@ -20,6 +20,8 @@ function overview(order, context){
       ${due?`<span class="due-hint" data-tone="${due.tone}">${esc(due.label)}</span>`:''}`)}
     <div class="detail-note" data-tone="${tone}">
       ${operation?.note?`<div>${icon('warning')}<strong>${operation.machine?esc(operation.machine)+' · ':''}${esc(operation.note)}</strong></div>`:''}
+      ${order.quality?.reviews?`<div>${icon('shield')}<strong>实测冻结 ${order.quality.frozen} 件 · 已放行 ${order.good-order.quality.frozen} 件</strong></div>`:''}
+      ${risks.filter(r=>r.type==='exception'&&r!==issue).map(r=>`<div>${icon('warning')}${esc(r.label)}</div>`).join('')}
       ${pending&&stage!=='prepare'?`<div>${icon('process')}${pending} 项产品待技术准备</div>`:''}
       <div>${icon('next')}<span>下一步</span>${esc(next)}</div>
     </div>

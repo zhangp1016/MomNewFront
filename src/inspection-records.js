@@ -1,3 +1,4 @@
+import {retainFindings} from './quality-release.js';
 import { dateIndex, localDay } from './order-timeline.js';
 
 export function inspectionReports(batch){
@@ -30,9 +31,9 @@ export function saveInspectionDetails(batch,index,details,attachment,revision){
       throw new Error('每条实测明细须填写检验项目、要求、实测值和判定。');
     }
   }
-  const reports=batch.reports.map((report,i)=>i===index?{...report,details:{
-    ...details,attachment:attachment??previous?.attachment,revision:revision+1
-  }}:report);
+  const saved={...details,id:previous?.id??crypto.randomUUID(),attachment:attachment??previous?.attachment,revision:revision+1};
+  const reports=batch.reports.map((entry,i)=>i===index?
+    {...entry,details:saved,openFindings:retainFindings(entry,saved)}:entry);
   return {...batch,reports};
 }
 

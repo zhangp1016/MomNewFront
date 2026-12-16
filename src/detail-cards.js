@@ -18,7 +18,7 @@ export const field=(symbol,label,value)=>`<div class="detail-field">${icon(symbo
 export const summary=value=>`<span class="detail-value">${esc(value)}</span>`;
 
 export function activityLog(logs=[]){
-  const entries=logs.map(log=>`<li><strong>${esc(log.action)}</strong><small>${esc(log.time)}</small>
+  const entries=logs.map(log=>`<li><strong>${esc(log.action)}</strong><small>${esc(log.actor?log.actor+' · ':'')}${esc(log.time)}</small>
     ${log.note?`<span>${esc(log.note)}</span>`:''}</li>`).join('');
   return entries?`<ol class="history">${entries}</ol>`:'<p class="muted">暂无审核与发布记录</p>';
 }

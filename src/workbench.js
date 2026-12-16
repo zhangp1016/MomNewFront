@@ -1,5 +1,5 @@
 import { icon } from './surfaces.js';
-import { escapeHtml as esc } from './workflow.js';
+import { escapeHtml as esc } from './components/html.js';
 
 export function workspaceHeader({back,action,caption,title,visual,status='',meta='',tools=''}){
   return `<div class="work-path">
@@ -27,7 +27,7 @@ export function sectionTitle(symbol,title,summary=''){
 
 export function activityList(entries,empty){
   return entries.length?`<ol class="work-events">${entries.map(event=>`<li>
-    <small>${esc(event.time||'时间未记录')}</small><div><b>${esc(event.action)}</b>
+    <small>${esc((event.actor?event.actor+' · ':'')+(event.time||'时间未记录'))}</small><div><b>${esc(event.action)}</b>
     ${event.note?`<span>${esc(event.note)}</span>`:''}</div></li>`).join('')}</ol>`:`<p class="muted">${empty}</p>`;
 }
 

@@ -17,10 +17,15 @@ export function loadCatalog(versions,orders){
   return catalogWithProducts(localStore.read('catalog',()=>[...seeds],validCatalog),versions,orders);
 }
 // Orders and process versions can introduce products. Do not persist the derived list on startup.
+export function productReference(name,catalog){
+  // Legacy orders may introduce an unsaved product. Its local ID must survive reloads.
+  return catalog.find(product=>product.name===name)?.id??
+    'PR-LOCAL-'+Array.from(new TextEncoder().encode(name),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
 export function catalogWithProducts(products,versions,orders){
   const catalog=[...products],names=new Set(products.map(p=>p.name));
   for(const name of new Set([...versions,...orders.flatMap(orderItems)].map(item=>item.name))){
-    if(!names.has(name))catalog.push({id:'PR-'+crypto.randomUUID(),code:'',name,parentId:null});
+    if(!names.has(name))catalog.push({id:productReference(name,products),code:'',name,parentId:null});
   }
   return catalog;
 }

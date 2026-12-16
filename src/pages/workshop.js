@@ -89,12 +89,14 @@ export function updateOverview({machines,current,filter,assignments,badge,expand
   const taskIssues=exceptions.length-alarms.length;
   heading.setAttribute('aria-label',`${expanded?'收起':'展开'}车间概况，一号机加车间，演示数据，${alarms.length} 台告警`+(taskIssues?'，'+taskIssues+' 个工位待处理':''));
   document.querySelector('#overview-alerts').innerHTML=!expanded&&exceptions.length ? icon('alert')+exceptions.length : '';
+  const frozen=current.reduce((n,o)=>n+(o.quality?.frozen??0),0);
   const counts=[
     ['设备与工位',machines.length,'machine'],
     ['执行中工序',current.reduce((n,o)=>n+o.operations.filter(op=>op.state==='执行中').length,0),'play'],
-    ['设备告警',alarms.length,'alert'],['待判定件',current.reduce((n,o)=>n+o.hold,0),'clipboard']
+    ['设备告警',alarms.length,'alert'],['待判定件',current.reduce((n,o)=>n+o.hold,0)+frozen,'clipboard']
   ];
-  document.querySelector('#kpis').innerHTML=counts.map(([label,value,symbol])=>`<div data-kind="${symbol}" data-empty="${!value}">
+  document.querySelector('#kpis').innerHTML=counts.map(([label,value,symbol])=>symbol==='clipboard'?
+    `<button data-action="quality-queue" data-kind="clipboard" data-empty="${!value}" title="报工待判定与实测冻结合计，点击查看质量与异常待办"><strong>${value}</strong><span>${label}${icon('forward')}</span></button>`:`<div data-kind="${symbol}" data-empty="${!value}">
     <strong>${value}</strong><span>${label}</span></div>`).join('');
   const filters=['全部',...runtimeStates].map(state=>[state,state==='全部'?machines.length:machines.filter(m=>m.runtime===state).length]);
   document.querySelector('#mobile-status').innerHTML=filters.map(([state,count])=>

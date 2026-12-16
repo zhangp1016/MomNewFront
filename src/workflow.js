@@ -1,14 +1,15 @@
 import { dutyOwner } from './shop-duty.js';
 import { orderItems } from './order-items.js';
 import { editorActions, icon } from './surfaces.js';
-import { dateIndex } from './order-timeline.js';
+import { dateIndex,sampleDay } from './order-timeline.js';
 import { demoProgramText } from './demo-motion.js';
 import { machines, orders as seedOrders, assignment } from './data.js';
 
 import { localStore } from './services/local-store.js';
 import { validOrders, validVersions } from './services/records.js';
 const fileKinds=[['drawing','图纸'],['process','工艺文件'],['program','加工程序附件'],['other','其他附件']];
-export const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+import {escapeHtml} from './components/html.js';
+export {escapeHtml};
 export function loadOrders(){
   return localStore.read('orders',sampleOrders,rows=>validOrders(rows)&&!rows.some(r=>seedOrders.some(s=>s.id===r.id)));
 }
@@ -28,7 +29,7 @@ export function filesFor(order){
     {kind:'drawing',name:sample.code+'-图纸说明.txt',version:'A.1',text:'演示图纸说明\n零件：'+order.name+'\n图号：'+sample.code+'\n版本：A.1\n供文件关联演示。'},
     {kind:'process',name:sample.code+'-工艺卡.txt',version:'A.1',text:'演示工艺卡\n'+order.operations.map((op,i)=>(i+1)+'. '+op.name+' / '+(op.machine??'待分配')).join('\n')}
     ,...order.operations.flatMap((op,i)=>op.machine?.startsWith('CNC')?[{kind:'program',...demoProgram(order.id,i),text:demoProgramText(machines.find(m=>m.id===op.machine)?.kind,order.id)}]:[])
-  ];
+  ].map((file,index)=>({...file,id:'sample-'+order.id+'-'+index}));
 }
 export function downloadFile(file){
   const bytes=file.text??Uint8Array.from(atob(file.content),char=>char.charCodeAt(0));
@@ -117,7 +118,7 @@ export async function processFromForm(form,existing,versions,template=null){
   if(groups.some(g=>g.uploads.length&&(!g.version||g.uploads.some(file=>!file.size)))) throw new Error('附件必须有版本号，且文件不能为空。');
   const files=(await Promise.all(groups.map(async g=>[
     ...g.kept.map(file=>({...file})),
-    ...await Promise.all(g.uploads.map(async file=>({kind:g.kind,name:file.name,version:g.version,size:file.size,content:await readFile(file)})))
+    ...await Promise.all(g.uploads.map(async file=>({id:crypto.randomUUID(),kind:g.kind,name:file.name,version:g.version,size:file.size,content:await readFile(file)})))
   ]))).flat();
   return {...existing,sourceVersionId:existing?.sourceVersionId??template?.sourceVersionId,sourceVersion:existing?.sourceVersion??template?.sourceVersion,sourceProduct:existing?.sourceProduct??template?.sourceProduct,id:existing?.id??'PV-'+crypto.randomUUID(),name,version,
     operations,files,lifecycle:'草稿',history:appendHistory(existing,existing?'更新工艺草稿':'新建工艺版本')};
@@ -254,13 +255,13 @@ export function releaseItemBatch(item,batchId,current){
   if(!batch||batch.released) throw new Error('批次已变化，请重新打开订单。');
   const readiness=releaseReadiness(item,current);
   if(readiness.reason) throw new Error(readiness.reason+'。');
-  const operations=item.operations.map((op,index)=>({...op,done:0,state:index===0?readiness.state:'待流转'}));
+  const operations=item.operations.map((op,index)=>({...op,taskId:crypto.randomUUID(),done:0,state:index===0?readiness.state:'待流转'}));
   return {...item,batches:item.batches.map(entry=>entry===batch?{...batch,released:true,operations}:entry)};
 }
 const seedVersions=seedOrders.filter(o=>o.id!=='MO-0251').map(o=>({
   id:'PV-'+o.id,name:o.name,version:'A.1',lifecycle:'已发布',files:filesFor(o),
   operations:o.operations.map((op,i)=>({name:op.name,machine:op.machine??'QC-01',done:0,state:'待发布',...(op.machine?.startsWith('CNC')?{program:demoProgram(o.id,i)}:{})})),
-  history:[{action:'预置审核发布',time:'2026-11-26'}]
+  history:[{action:'预置审核发布',time:sampleDay('2026-11-26')}]
 }));
 export function loadVersions(){
   const custom=localStore.read('versions',()=>[],rows=>validVersions(rows)&&!rows.some(r=>seedVersions.some(s=>s.id===r.id)));
@@ -287,13 +288,22 @@ export function processTemplate(source,targetName,versions,{copyFiles=false}={})
     operations:source.operations.map(op=>({...op,program:same&&copyFiles&&op.program?{...op.program}:undefined,done:0,state:'待发布'})),
     files:same&&copyFiles?source.files.map(f=>({...f})):[]};
 }
-export function processTransition(version,action,note){
+export function processImpact(version,source){
+  const diff=compareVersions(source,version);
+  const changed=rows=>rows.filter(row=>row.change!=='未变化').length;
+  return {route:changed(diff.operations),files:changed(diff.files),
+    unknown:Boolean(version.sourceVersionId&&!source)};
+}
+export function processTransition(version,action,note,versions=[]){
   const rules={submit:['草稿','待审核','提交工艺审核'],approve:['待审核','已审核','工艺审核通过'],reject:['待审核','已退回','工艺审核退回'],publish:['已审核','已发布','发布工艺版本']};
   if(!version||!rules[action])throw new Error('工艺版本或操作不存在。');
   const [from,to,label]=rules[action];
   if(version.lifecycle!==from) throw new Error('工艺状态已变化。');
   if(['submit','approve','publish'].includes(action)){const missing=processReadiness(version).filter(c=>!c.ok);if(missing.length)throw new Error('请补齐：'+missing.map(c=>c.label).join('、'));}
   if(action==='reject'&&!String(note??'').trim()) throw new Error('请填写退回原因。');
+  const impact=processImpact(version,versions.find(v=>v.id===version.sourceVersionId));
+  if(action==='approve'&&(impact.route||impact.files||impact.unknown)&&!String(note??'').trim())
+    throw new Error('此版本涉及变更，请填写复核意见并说明适用范围。');
   return {...version,lifecycle:to,history:appendHistory(version,label,note)};
 }
 export function bindVersion(order,version){
@@ -303,11 +313,11 @@ export function bindVersion(order,version){
 }
 
 function sampleOrders(){
-  const history=[{action:'预置订单登记',time:'2026-11-25'}];
-  const draft={id:'MO-0252',name:'定位轴套',customer:'启航精密',quantity:24,good:0,due:'2026-12-05',operations:[],files:[],lifecycle:'已登记',history};
-  const ready=bindVersion({...draft,id:'MO-0253',name:'精密轴承座',customer:'恒越传动',quantity:16,due:'2026-12-07'},seedVersions[0]);
-  const finished=bindVersion({...draft,id:'MO-0254',name:'安装连接板',quantity:20,due:'2026-11-25'},seedVersions[2]);
-  return [draft,ready,{...finished,lifecycle:'已发布',good:20,operations:finished.operations.map(op=>({...op,state:'已完成',done:20})),history:[...finished.history,{action:'预置完工',time:'2026-11-25'}]}];
+  const history=[{action:'预置订单登记',time:sampleDay('2026-11-25')}];
+  const draft={id:'MO-0252',name:'定位轴套',customer:'启航精密',quantity:24,good:0,due:sampleDay('2026-12-05'),operations:[],files:[],lifecycle:'已登记',history};
+  const ready=bindVersion({...draft,id:'MO-0253',name:'精密轴承座',customer:'恒越传动',quantity:16,due:sampleDay('2026-12-07')},seedVersions[0]);
+  const finished=bindVersion({...draft,id:'MO-0254',name:'安装连接板',quantity:20,due:sampleDay('2026-11-25')},seedVersions[2]);
+  return [draft,ready,{...finished,lifecycle:'已发布',good:20,operations:finished.operations.map(op=>({...op,state:'已完成',done:20})),history:[...finished.history,{action:'预置完工',time:sampleDay('2026-11-25')}]}];
 }
 
 export function advanceProductionTask(order,current,execution){

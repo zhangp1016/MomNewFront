@@ -1,5 +1,5 @@
 import {icon} from './icons.js';
-import {escapeHtml as esc} from '../workflow.js';
+import {escapeHtml as esc} from './html.js';
 
 export function viewSwitch(title,action,options,active){
   return `<div class="segmented" role="group" aria-label="${esc(title)}">${options.map(([id,label,symbol])=>

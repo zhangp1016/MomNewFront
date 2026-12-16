@@ -1,6 +1,7 @@
 import { icon } from './surfaces.js';
 import { stageTracker, sectionTitle, workspaceHeader, workspaceTabs, activityList } from './workbench.js';
 import { renderArrangement } from './production-arrangement.js';
+import { releaseSummary,qualityNotice } from './quality-view.js';
 import { renderInspection } from './inspection-view.js';
 import { deliveryStatus } from './order-fulfillment.js';
 import { escapeHtml as esc, renderFiles } from './workflow.js';
@@ -19,7 +20,7 @@ export function showArrangement(order,canPlan){
   return canPlan||[dates.planStart,dates.planEnd,dates.forecast].some(day=>day!==null);
 }
 
-export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabel,canPlan,canDeliver,itemControls,current}){
+export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabel,canPlan,canDeliver,canRegisterDelivery=true,itemControls,current,fromQueue=false}){
   const items=orderItems(order);
   const stage=orderStage(order);
   const dates=orderDates(order);
@@ -67,15 +68,15 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
       ${exceptions.length?`<ul>${exceptions.map(op=>`<li>${esc(op.machine??'')} ${esc(op.note??op.name+' · '+op.state)}</li>`).join('')}</ul>`:''}
       </article><article class="work-card">${sectionTitle('clipboard','待跟进')}
       ${stage==='register'?button('编辑并登记','edit-order',order.id):pending?`<p>${pending} 项产品待技术准备</p>${button('查看技术准备','order-work-tab','technical')}`:''}
-      ${order.hold?`<p>${order.hold} 件待判定</p>${button('前往判定','order-work-tab','quality')}`:''}
+      ${qualityNotice(order,button)}
       ${firstOp?`<p>${esc(firstOp.name)} · ${button(esc(firstOp.machine),'locate-machine',esc(firstOp.machine))}</p>`:''}
-      ${stage==='complete'?'<p>生产完工，待交付</p>'+button('查看交付记录','order-work-tab','delivery'):''}
+      ${stage==='complete'&&!order.quality?.reviews?'<p>生产完工，待交付</p>'+button('查看交付记录','order-work-tab','delivery'):''}
       ${canPlan&&waitingQuantity?`<p>${waitingQuantity} 件未下达</p>${button('查看生产安排','order-work-tab','plan')}`:''}
       ${waitingHint?`<p>${waitingHint}</p>`:''}
       ${demoWaiting?`<p class="muted">预置订单仅供查看。</p>
         ${readableArrangement?button('查看生产安排','order-work-tab','plan'):''}`:''}
       ${waitingOp?.machine&&!demoWaiting?button('查看生产执行','order-work-tab','execution'):''}
-      ${stage!=='register'&&!pending&&!order.hold&&!firstOp&&!waitingQuantity&&!waitingOp&&!demoWaiting&&stage!=='complete'?'<p class="muted">暂无当前待跟进事项</p>':''}
+      ${stage!=='register'&&!pending&&!order.hold&&!order.quality?.reviews&&!exceptions.length&&!firstOp&&!waitingQuantity&&!waitingOp&&!demoWaiting&&stage!=='complete'?'<p class="muted">暂无当前待跟进事项</p>':''}
       </article></aside></div>`;
 
   const dateRows=[
@@ -125,30 +126,31 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
   const status=tab==='delivery'?deliveryStatus(order):[];
   const shippable=status.filter(row=>row.available);
   const completed=status.reduce((total,row)=>total+row.shipped,0);
-  const delivery=()=>`<div class="order-work-stack"><article class="work-card">${sectionTitle('truck','交付进度',completed+' / '+order.quantity+' 件')}
-    <div class="table-wrap"><table><thead><tr><th>产品</th><th>要求数量</th><th>已合格</th><th>已交付</th><th>可交付</th></tr></thead>
-      <tbody>${status.map(({item,shipped,available})=>`<tr><td>${esc(item.name)}</td><td>${item.quantity}</td>
-      <td>${item.good}</td><td>${shipped}</td><td>${available}</td></tr>`).join('')}</tbody></table></div>
-    ${canDeliver&&shippable.length?`<form id="order-delivery" class="fulfillment-form" data-id="${esc(order.id)}">
+  const delivery=()=>`<div class="order-work-stack">${releaseSummary(order,status)}<article class="work-card">${sectionTitle('truck','交付进度',completed+' / '+order.quantity+' 件')}
+    ${qualityNotice(order,button)}
+    <div class="table-wrap"><table><thead><tr><th>产品</th><th>要求数量</th><th>报工合格</th><th>实测冻结</th><th>已放行</th><th>已交付</th><th>可交付</th></tr></thead>
+      <tbody>${status.map(({item,shipped,available,released,frozen})=>`<tr><td>${esc(item.name)}</td><td>${item.quantity}</td>
+      <td>${item.good}</td><td>${frozen}</td><td>${released}</td><td>${shipped}</td><td><strong>${available}</strong></td></tr>`).join('')}</tbody></table></div>
+    ${canDeliver&&shippable.length&&!canRegisterDelivery?'<p class="muted">当前角色可核对放行数量。请由计划员登记交付。</p>':canDeliver&&shippable.length?`<form id="order-delivery" class="fulfillment-form" data-id="${esc(order.id)}">
       <label>交付产品<select name="itemId">${shippable.map(({item,available})=>`<option value="${esc(item.id)}" data-available="${available}">${esc(item.name)} · 可交付 ${available} 件</option>`).join('')}</select></label>
       <label>本次交付<input name="quantity" type="number" min="1" step="1" max="${shippable[0].available}" placeholder="最多 ${shippable[0].available} 件" required></label>
       <label>实际日期<input name="date" type="date" value="${isoDay(localDay())}" max="${isoDay(localDay())}" required></label>
       <label>交付单号<input name="reference" placeholder="选填" maxlength="80"></label>
       <button type="submit" class="workflow-button">登记交付</button><p class="fulfillment-error" role="alert"></p>
-    </form>`:canDeliver?'<p class="muted">'+(order.deliveredOn?'已完成全部交付。':'暂无可交付的合格件。')+'</p>':'<p class="muted">'+(order.lifecycle==='草稿'?'请先登记订单。':'预置订单仅供查看。')+'</p>'}
+    </form>`:canDeliver?'<p class="muted">'+(order.deliveredOn?'已完成全部交付。':'暂无可交付的已放行件。')+'</p>':'<p class="muted">'+(order.lifecycle==='草稿'?'请先登记订单。':'预置订单仅供查看。')+'</p>'}
     </article><article class="work-card">${sectionTitle('history','历次交付')}
-    ${order.deliveries?.length?`<div class="table-wrap"><table><thead><tr><th>日期</th><th>交付单号</th><th>产品</th><th>数量</th></tr></thead>
+    ${order.deliveries?.length?`<div class="table-wrap"><table><thead><tr><th>日期</th><th>交付单号</th><th>产品</th><th>交付批次</th><th>数量</th></tr></thead>
       <tbody>${order.deliveries.slice().reverse().map(entry=>`<tr><td>${esc(entry.date)}</td><td>${esc(entry.reference||'—')}</td>
-      <td>${esc(entry.product)}</td><td>${entry.quantity}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">暂无交付记录</p>'}
+      <td>${esc(entry.product)}</td><td>${entry.allocations?.map(a=>'批次 '+a.number+' · '+a.quantity+' 件').join('、')||'未分批'}</td><td>${entry.quantity}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">暂无交付记录</p>'}
     </article></div>`;
   const panels={overview,technical,plan,execution,quality:()=>quality,delivery,history:()=>`<article class="work-card">${sectionTitle('history','履约记录',history.length+' 条')} ${records(history)}</article>`};
 
   const header=workspaceHeader({
-    back:'返回订单驾驶舱',action:'order-work-back',caption:'订单详情',title:order.id+' · '+order.name,
+    back:fromQueue?'返回质量与异常待办':'返回订单驾驶舱',action:'order-work-back',caption:'订单详情',title:order.id+' · '+order.name,
     visual:`<span class="work-emblem">${icon('clipboard')}</span>`,status:badge(order.state),
     meta:`<p>${esc(order.customer)}${order.customerNumber?' · '+esc(order.customerNumber):''}</p>
       ${order.remarks?`<p>${esc(order.remarks)}</p>`:''}`,
-    tools:`<div class="order-work-header-progress"><span>合格进度</span><strong>${orderLabel(order)}</strong>${progress(order)}</div>
+    tools:`<div class="order-work-header-progress"><span>${order.items?'报工合格':'合格进度'}</span><strong>${orderLabel(order)}</strong>${progress(order)}</div>
       ${linked(order).length?`<button class="ui-secondary" data-action="locate" data-id="${esc(order.id)}">${icon('locate')}车间定位</button>`:''}`
   });
   const sections=tabs.filter(([id])=>id!=='plan'||readableArrangement);

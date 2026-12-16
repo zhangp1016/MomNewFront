@@ -111,3 +111,31 @@ body:not([data-page=workshop]) .header-tools .layout-entry { display:none; }
   #results { width:calc(100vw - 20px); left:0; right:auto; }
 }
 @media(max-width:372px) { .top .brand span { display:none; } }
+.top .header-tools>button.demo-profile { padding-inline:11px; }
+.top .header-tools>button.restricted-role { background:var(--accent-soft); color:var(--icon-accent); }
+button[data-role-restricted] { opacity:.52; cursor:not-allowed; }
+#demo-role .role-intro { color:var(--muted); line-height:1.55; margin:0; font-size:14px; }
+.role-choices { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); margin:16px 0; }
+#demo-role .role-choices label { display:flex; align-items:flex-start; gap:10px; padding:14px; border:1px solid var(--panel-rule); border-radius:12px; cursor:pointer; background:var(--panel-surface); }
+#demo-role .role-choices label:first-child { grid-column:1/-1; }
+#demo-role .role-choices label:has(:checked) { border-color:var(--icon-accent); background:var(--accent-soft); }
+#demo-role .role-choices input { width:16px; height:16px; min-height:0; flex:none; margin:3px 0 0; accent-color:var(--icon-accent); }
+.role-choices b,.role-choices small { display:block; font-size:15px; color:var(--text); line-height:1.5; }
+.role-choices small { margin-top:3px; font-size:13px; color:var(--muted); }
+.source-link { display:inline-flex; align-items:center; gap:6px; color:var(--icon-accent); font-size:14px; padding-block:6px; text-decoration:none; }
+.source-link:hover { text-decoration:underline; }
+@media(max-width:1450px) {
+  .top .demo-profile span,.search kbd { display:none; }
+  .top .header-tools>button.demo-profile { padding:0; }
+}
+@media(max-width:490px) {
+  .role-choices { grid-template-columns:1fr; gap:7px; }
+  #demo-role .role-choices label { padding:9px 12px; }
+}
+
+.source-links { display:flex; gap:6px 16px; flex-wrap:wrap; justify-content:space-between; }
+@media(min-width:1080px) and (max-width:1450px) {
+  .top .header-tools>button.restricted-role { padding:0 9px; }
+  .top .restricted-role span { display:inline; }
+  .top:has(.restricted-role) .theme-toggle span { display:none; }
+}

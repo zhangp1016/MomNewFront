@@ -328,3 +328,33 @@
 @media(max-width:520px) {
   .order-item-fields { grid-template-columns:1fr 1fr; }
 }
+.more-orders { display:flex; margin:12px auto; justify-content:center; }
+.cockpit-cards .more-orders { width:100%; margin:0; padding-inline:4px; font-size:13px; }
+.order-filter-toggle.ui-secondary { display:none; }
+@container orders (width < 730px) {
+  .order-filter-toggle.ui-secondary { display:flex; min-height:36px; align-items:center; justify-content:center; gap:6px; }
+  .cockpit-filters[data-open=false] { display:none; }
+  .cockpit-toolbar:has(.cockpit-filters[data-open=true]) .segmented { order:-1; }
+  .cockpit-scroll:has(.cockpit-table) { border:0; border-radius:0; background:none; }
+  .cockpit-table.data-table { width:100%; min-width:0; display:block; }
+  .cockpit-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .cockpit-table tbody { display:grid; gap:10px; }
+  .cockpit-table.data-table tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:12px; align-items:center; gap:8px 12px;
+    border:1px solid var(--panel-rule); border-radius:12px; background:var(--panel-surface); }
+  .cockpit-table.data-table tbody tr[data-selected=true] { border-color:var(--icon-accent); }
+  .cockpit-table.data-table tbody tr td { padding:0; min-width:0; max-width:none; border:0; white-space:normal; font-size:13px; background:none; }
+  .cockpit-table tbody tr td:first-child { position:static; }
+  .cockpit-table tbody tr td:first-child small { display:block; color:var(--text); font-size:15px; font-weight:650; }
+  .cockpit-table tbody tr td:nth-child(4) { grid-area:1/2; text-align:right; }
+  .cockpit-table tbody tr td:nth-child(3) { text-align:right; }
+  .cockpit-table tbody tr td:nth-child(3)::before { content:"交期 "; color:var(--muted); }
+  .cockpit-table tbody tr td:nth-child(5) { display:none; }
+  .cockpit-table tbody tr td:nth-child(7) .cockpit-risks { justify-content:flex-end; max-width:138px; }
+  .cockpit-table tbody tr td:nth-child(8) { color:var(--muted); }
+  .cockpit-table tbody tr td.row-actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+  .cockpit-table .row-actions button { padding:6px 0; font-size:13px; }
+}
+@container orders (width < 510px) {
+  .order-filter-toggle.ui-secondary { width:100%; }
+  .cockpit-toolbar .segmented { order:-1; }
+}

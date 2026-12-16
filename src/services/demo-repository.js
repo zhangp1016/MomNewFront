@@ -1,0 +1,85 @@
+import {localStore,serializedWrite} from './local-store.js';
+import {commandRights,requireGrant} from './access.js';
+import {snapshot,readReport,persistReport} from '../data.js';
+import {loadOrders,persistOrders,loadVersions,persistVersions,processTransition} from '../workflow.js';
+import {loadCatalog,persistCatalog,productReference} from '../catalog.js';
+import {loadCategories,migrateCatalog,persistCategories} from '../categories.js';
+import {readLayout,saveLayout} from '../layout.js';
+
+const orderRights=new Set(['orders.plan','quality.decide','deliveries.create','tasks.report','demo.reset']);
+function stamp(entity,person,details={}){
+  if(!entity.history?.length)return entity;
+  const history=entity.history.slice();
+  history[history.length-1]={...history.at(-1),id:crypto.randomUUID(),actor:person.actor,
+    roleId:person.id,recordedAt:new Date().toISOString(),...details};
+  return {...entity,history};
+}
+
+function saveVersion(versions,version,person,catalog){
+  const files=version.files.map(file=>({...file,id:file.id??crypto.randomUUID()}));
+  const productId=productReference(version.name,catalog);
+  const record=stamp({...version,productId,files},person,{
+    versionId:version.id,version:version.version,fileIds:files.map(file=>file.id)
+  });
+  const next=[...versions.filter(v=>v.id!==version.id),record];
+  persistVersions(next);
+  return next;
+}
+
+// A role can change while waiting for another browser tab's write lock.
+// Check authorization again inside the lock, before changing any data.
+export function createDemoRepository(identity){
+  function commit(right,work){
+    const requested=identity();
+    requireGrant(requested,right);
+    return serializedWrite(()=>{
+      const person=identity();
+      requireGrant(person,right);
+      if(person.id!==requested.id)throw new Error('演示角色已切换，请重新提交。');
+      return work(person);
+    });
+  }
+  return {
+    load(){
+      const report=readReport(),custom=loadOrders(),versions=loadVersions(),categories=loadCategories();
+      const current=snapshot(report,custom),catalog=migrateCatalog(loadCatalog(versions,current),categories);
+      return {report,custom,current,versions,categories,catalog,layout:readLayout()};
+    },
+    orders:{
+      change(right,previous,update){
+        if(!orderRights.has(right))throw new Error('订单操作权限未定义。');
+        return commit(right,person=>{
+          localStore.check('orders','report','versions','layout','catalog');
+          const result=update();
+          let {report,custom}=previous();
+          if(result.report){
+            if(!['tasks.report','demo.reset'].includes(right))throw new Error('当前操作无法修改终检演示。');
+            report=result.report;
+            persistReport(report);
+          }else{
+            const order=stamp(result.order,person);
+            custom=[...custom.filter(item=>item.id!==order.id),order].sort((a,b)=>a.id.localeCompare(b.id));
+            persistOrders(custom);
+          }
+          return {custom,report,current:snapshot(report,custom)};
+        });
+      }
+    },
+    products:{
+      save:next=>commit('products.edit',()=>persistCatalog(next)),
+      categories:next=>commit('products.edit',()=>persistCategories(next)),
+      draft:(versions,draft,catalog)=>commit('products.edit',person=>{
+        localStore.check('catalog','versions','layout');
+        if(draft.lifecycle!=='草稿'||!['草稿','已退回',undefined].includes(versions.find(v=>v.id===draft.id)?.lifecycle))
+          throw new Error('仅可保存新草稿或修改未通过审核的版本。');
+        return saveVersion(versions,draft,person,catalog);
+      }),
+      transition:(versions,id,action,note,catalog)=>commit(commandRights['pv-'+action],person=>{
+        localStore.check('catalog','versions','layout');
+        const version=processTransition(versions.find(v=>v.id===id),action,note,versions);
+        return saveVersion(versions,version,person,catalog);
+      })
+    },
+    layout:{save:next=>commit('layout.edit',()=>saveLayout(next))}
+  };
+}

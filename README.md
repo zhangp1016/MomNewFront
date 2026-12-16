@@ -1,6 +1,18 @@
 # MiniMOM 精密机加工车间 · MomNewFront
 
-当前版本 V0.60.0（2026-12-16）。使用本地演示数据，未连接物理设备。可在[车间首页](http://localhost:5173/)点选 CNC-02，进入设备全景。
+当前版本 V0.62.0（2026-12-16）。默认使用本机演示，另提供隔离的只读接口入口。未连接物理机床。
+
+## V0.61 至 V0.62 质量控制与只读接入准备
+
+| 入口 | 可验证内容 |
+| --- | --- |
+| [车间演示](http://localhost:5173/) | 点击车间概况中的「待判定件」，可跨订单追踪。点击 CNC-02 可进入设备全景。 |
+| [只读接口样例](http://localhost:5173/?source=sample) | 仅在普通开发服务器提供。试读 SO-1216-01 的数量、批次、工艺版本，再切换工位、产品库与现场任务。 |
+| [只读接口](http://localhost:5173/?source=api) | 首次请求同源 `GET /api/v1/me`。后端未配置时显示状态与重试入口。接口失败不会补入本机预置数据。 |
+
+- V0.61 增加质量与异常待办、实测冻结与复核、已交付追溯。看板的异常数按订单去重，质量待办按批次、报工和工序分别列出。手机默认使用列表。
+- V0.62 从顶部人员按钮切换演示角色。工艺资料完整性、工位适用范围和演示审核记录分开显示。演示角色只用于走查，刷新恢复协同演示。
+- [后端接入指南](docs/V0.62只读接入.md) · [OpenAPI 3.1](docs/minimom-readonly.openapi.json) · [字段样例](tests/fixtures/readonly.js) · [验收记录](docs/验收记录.md)
 
 ## V0.56 至 V0.60 设备全景
 
@@ -77,11 +89,13 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 | --- | --- |
 | `npm test` | 运行 Node 内置测试，使用内存数据和样例，不连接实际设备。 |
 | `npm run build` | 生成可静态部署的 `dist/`。部署时保留 `assets/` 和相对目录结构。 |
+| `npm run build:api` | 单独生成 `dist-api/`，固定读取后端。此构建不包含演示订单、模型和开发样例服务。 |
+| `npm run check:frontend` | 可选浏览器验收。默认读取 `dist/`，追加 `-- --api-only` 验证 `dist-api/`，追加 `-- --offline` 检查单文件。 |
 | `npm run preview` | 在本机预览上一步构建的站点。 |
 | `npm run build:offline` | 在内存中打包并生成根目录的 `MiniMOM-Workshop-Demo.html`，包含样例图片、模型、样式和脚本，保留已有 `dist/`。 |
 | `npm run check:panorama` | 可选浏览器验收。默认检查已构建的 `dist/`，追加 `-- --offline` 检查单文件。 |
 
-浏览器验收需要另备 Playwright 和 Chromium。脚本从当前项目或 `PLAYWRIGHT_MODULE` 指定的模块绝对路径读取 Playwright。可用 `PANORAMA_DEV_URL=http://127.0.0.1:5173/ npm run check:panorama` 验证运行中的开发站点。系统已有浏览器时可通过 `PLAYWRIGHT_EXECUTABLE_PATH` 指定可执行文件，`PANORAMA_OFFLINE_FILE` 可指定离线副本路径。每次使用独立浏览器上下文，不读取日常浏览器的订单与布局。
+浏览器验收需要另备 Playwright 和 Chromium。脚本从当前项目或 `PLAYWRIGHT_MODULE` 指定的模块绝对路径读取 Playwright。可用 `FRONTEND_DEV_URL=http://127.0.0.1:5173/ npm run check:frontend` 或 `PANORAMA_DEV_URL=http://127.0.0.1:5173/ npm run check:panorama` 验证运行中的开发站点。系统已有浏览器时可通过 `PLAYWRIGHT_EXECUTABLE_PATH` 指定可执行文件，`FRONTEND_OFFLINE_FILE` 和 `PANORAMA_OFFLINE_FILE` 可分别指定离线副本路径。每次使用独立浏览器上下文，不读取日常浏览器的订单与布局。
 
 日常开发及跨标签页验证建议使用同一个[本地站点](http://localhost:5173/)。离线版可拷贝到本机后用桌面浏览器打开。浏览器对本地文件存储、PDF 预览与 WebGL 2 的支持可能不同。三维不可用时可通过工位平面图、工位列表和坐标表单操作。
 
@@ -107,14 +121,14 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ## 数据边界
 
-业务记录保存在当前浏览器对应来源的 `localStorage` 中，与其他电脑、端口和离线文件相互独立。清除站点数据可能导致本地记录丢失。出现“读取更新”时，先保留未提交的输入。遇到原始记录格式异常时，页面会保留原始值并限制相关保存，避免以样例覆盖原数据。演示人员仅用于体验现场流程。后续接入服务端时需补充登录、权限、文件存储、事务与审计。
+本机演示的业务记录保存在当前浏览器对应来源的 `localStorage` 中，与其他电脑、端口和离线文件相互独立。清除站点数据可能导致本地记录丢失。出现“读取更新”时，先保留未提交的输入。遇到原始记录格式异常时，页面会保留原始值并限制相关保存，避免以样例覆盖原数据。演示人员仅用于体验现场流程。只读接口使用同源会话，页面不读写上述业务存储。正式写入时仍需完善服务端登录、授权、文件存储、事务与审计。
 
 ## 历史版本
 
 <details>
 <summary>展开 V0.35.1 及更早的变更记录</summary>
 
-以下记录保留发布当时的界面和操作说明，当前行为以 V0.60 说明和验收记录为准。
+以下记录保留发布当时的界面和操作说明，当前行为以 V0.62 说明和验收记录为准。
 
 ### V0.35.1 业务详情分栏
 

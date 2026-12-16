@@ -16,7 +16,7 @@ export function shopTasks(current,editableIds,demoOrder,report){
         const viewedOp=demo?{...op,operator:report.operator,done:report.phase==='reported'?demoOrder.batch:0}:op;
         const quantity=demo?demoOrder.batch:batch.quantity;
         const available=demo?quantity-viewedOp.done:availableAt(batch,index);
-        return [{key:[order.id,item.id,batch.id,index].join(':'),order,item,batch,op:viewedOp,index,modern,demo,editable,quantity,
+        return [{taskId:op.taskId,key:op.taskId?order.id+':'+op.taskId:[order.id,item.id,batch.id,index].join(':'),order,item,batch,op:viewedOp,index,modern,demo,editable,quantity,
           final:index===batch.operations.length-1,available,
           upstream:demo?quantity:index?batch.operations[index-1].done:quantity}];
       })));
@@ -48,6 +48,7 @@ export function shopTasks(current,editableIds,demoOrder,report){
 export function matchingTask(tasks,deviceId,record){
   const {order,operation,batchId,routeIndex}=record??{};
   if(!order?.id||!operation||operation.machine!==deviceId)return null;
+  if(operation.taskId)return tasks.find(t=>t.op.taskId===operation.taskId&&t.order.id===order.id&&t.op.machine===deviceId)??null;
   const matches=tasks.filter(t=>t.order.id===order.id&&t.op.machine===deviceId&&t.op.name===operation.name&&
     (!t.modern||t.item.id===operation.itemId&&t.batch.id===batchId)&&
     (routeIndex==null||t.index===routeIndex));

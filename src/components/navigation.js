@@ -1,5 +1,5 @@
 import {icon} from './icons.js';
-import {escapeHtml as esc} from '../workflow.js';
+import {escapeHtml as esc} from './html.js';
 import {orderItems} from '../order-items.js';
 
 const sections=[
@@ -23,6 +23,7 @@ export function topBar(){
         </form>
         <div id="results" role="group" aria-label="搜索结果" hidden></div>
       </div>
+      <button class="demo-profile" data-action="demo-role" aria-haspopup="dialog">${icon('user')}<span>演示</span></button>
       <button class="theme-toggle" data-action="theme" aria-label="切换深浅主题"></button>
       <button class="layout-entry" data-action="layout-edit" title="编辑车间布局" aria-label="编辑车间布局">${icon('layout')}</button>
     </div>

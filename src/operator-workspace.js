@@ -33,9 +33,9 @@ const buckets=[
   ['done','已完成','done','暂无已完成任务']
 ];
 
-function taskCard(task,actor){
+function taskCard(task,actor,canReport){
   const active=task.group==='active';
-  const canWrite=canOperate(task,actor);
+  const canWrite=canReport&&canOperate(task,actor);
   return `<article class="site-task" data-group="${task.group}">
     <div class="site-task-body">
       <div class="site-task-head"><h3>${taskTitle(task)}</h3>${statusBadge(task)}</div>
@@ -52,11 +52,11 @@ function taskCard(task,actor){
   </article>`;
 }
 
-export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview,group='all',doneOpen=false,monitorVisit=null}){
+export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview,group='all',doneOpen=false,monitorVisit=null,canReport=true,canReset=true}){
   const {stations,visible}=filterTasks(tasks,machines,actor,station,query);
   const task=(monitorVisit?.key===selected?tasks:visible).find(entry=>entry.key===selected);
   const messages=`<p id="site-notice" role="status">${esc(notice)}</p><p id="task-error" role="alert"></p>`;
-  if(task)return taskDetail(task,actor,report,preview,messages,monitorVisit);
+  if(task)return taskDetail(task,actor,report,preview,messages,monitorVisit,canReport,canReset);
   const assigned=stations.filter(machine=>dutyOwner(machine.id)===actor).map(m=>m.id);
   const extra=stations.map(m=>m.id).filter(id=>!assigned.includes(id));
   const headline=`<header class="site-header page-title">
@@ -76,7 +76,7 @@ export function renderOperatorWorkspace({tasks,machines,actor,station,query,sele
       ${icon(symbol)}<span>${title}</span><strong>${items.length}</strong></button>`).join('')}
   </div>`;
   const bucket=({key,title,symbol,items,empty})=>{
-    const content=items.length?`<div class="site-group-body">${items.map(entry=>taskCard(entry,actor)).join('')}</div>`:
+    const content=items.length?`<div class="site-group-body">${items.map(entry=>taskCard(entry,actor,canReport)).join('')}</div>`:
       `<p class="site-empty">${empty}</p>`;
     if(key==='done'&&group==='all')return `<details class="site-group site-done" ${doneOpen?'open':''}>
       <summary>${icon('done')}${title}<small>${items.length} 项</small>${icon('chevron')}</summary>${content}</details>`;
@@ -88,8 +88,8 @@ export function renderOperatorWorkspace({tasks,machines,actor,station,query,sele
   return headline+metrics+bucket(groups[0])+`<div class="site-list-grid">${bucket(groups[1])}${bucket(groups[2])}</div>`+bucket(groups[3]);
 }
 
-function taskDetail(task,actor,report,preview,messages,monitorVisit){
-  const canWrite=!monitorVisit&&canOperate(task,actor);
+function taskDetail(task,actor,report,preview,messages,monitorVisit,canReport,canReset){
+  const canWrite=canReport&&!monitorVisit&&canOperate(task,actor);
   const showReport=canWrite&&task.group==='active';
   const owner=dutyOwner(task.op.machine);
   const executor=task.op.operator;
@@ -101,7 +101,7 @@ function taskDetail(task,actor,report,preview,messages,monitorVisit){
   const action=monitorVisit?`<p class="site-empty">${esc(task.reason??taskState(task))}</p>
     <p class="site-balance">从设备全景查看当前任务，仅供核对。报工和交接请从现场任务进入。</p>`:showReport?reportForm(task):task.group==='ready'&&canWrite?command(task,'开工'):
     task.group==='done'?`<p class="site-complete-quantity">已报工 <strong>${task.op.done} / ${task.quantity}</strong> 件</p>`:
-    `<p class="site-empty">${esc(task.reason??(!task.editable&&!task.demo?'预置任务，仅供查看':!canWrite?'当前任务由 '+(taskOwner(task.op)??'其他人员')+' 执行':taskState(task)))}</p>`;
+    `<p class="site-empty">${esc(task.reason??(!task.editable&&!task.demo?'预置任务，仅供查看':!canReport?'当前角色可查看任务。切换至操作员后可处理本人任务。':!canWrite?'当前任务由 '+(taskOwner(task.op)??'其他人员')+' 执行':taskState(task)))}</p>`;
   return `<div class="work-path">${actionButton(monitorVisit?'返回设备全景':'返回任务列表','site-back','','site-link')}<span>任务详情</span></div>
   <article class="site-detail">
     <header class="site-task-overview">
@@ -140,7 +140,7 @@ function taskDetail(task,actor,report,preview,messages,monitorVisit){
           </form>
         </details>`:''}
         ${!monitorVisit&&task.demo&&report.phase==='reported'?`<p class="site-balance">本次合格 ${report.good} 件 · 待判定 ${report.hold} 件</p>
-          ${actionButton('重置终检演示','reset-report')}`:''}
+          ${canReset?actionButton('重置终检演示','reset-report'):''}`:''}
       </section>
     </div>
   </article>`;

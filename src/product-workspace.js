@@ -139,10 +139,10 @@ export function renderApprovalQueue(versions,filter,badge,inspected){
     const count=checks.filter(c=>c.ok).length;
     const source=esc(v.sourceProduct===v.name?'修订自 '+(v.sourceVersion??'原版本'):v.sourceProduct??'独立工艺');
     return `<tr class="work-selectable" aria-current="${v.id===inspected}"><td><b>${esc(v.name)}</b><small class="approval-source">${source}</small></td><td>${esc(v.version)}</td><td>${source}</td>
-      <td><span class="work-ready" data-ready="${count===checks.length}" title="${count===checks.length?'全部就绪':'待补齐 '+checks.filter(c=>!c.ok).map(c=>c.label).join('、')}">${icon(count===checks.length?'done':'alert')}${count} / ${checks.length}</span></td>
+      <td><span class="work-ready" data-ready="${count===checks.length}" title="${count===checks.length?'资料齐备，实机适用性未验证':'待补齐 '+checks.filter(c=>!c.ok).map(c=>c.label).join('、')}">${icon(count===checks.length?'done':'alert')}${count} / ${checks.length}</span></td>
       <td>${badge(v.lifecycle)}</td><td>${action(({'待审核':'审核','已审核':'发布','已退回':'查看退回'})[v.lifecycle]??'查看详情','view-process',v.id)}</td></tr>`;
   }).join('');
-  const table=rows?`<div class="table-wrap"><table class="approval-table"><thead><tr><th>产品</th><th>工艺版本</th><th>来源</th><th>技术准备</th><th>状态</th><th>操作</th></tr></thead>
+  const table=rows?`<div class="table-wrap"><table class="approval-table"><thead><tr><th>产品</th><th>工艺版本</th><th>来源</th><th>资料完整性</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`:`<div class="work-empty">${icon('done')}
     <p>${filter==='all'?'暂无工艺版本':'暂无'+current.label+'的工艺版本'}</p>
     ${filter!=='all'&&versions.length?action('查看全部版本','approval-filter','all'):''}</div>`;

@@ -1,0 +1,950 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MiniMOM 只读接口约定",
+    "version": "0.62.0",
+    "description": "供前后端联合评审。前端使用同源会话，仅请求 GET。样例为联调数据。服务端逐请求校验身份、车间、工位与资源访问权限。"
+  },
+  "servers": [{"url":"/api/v1"}],
+  "paths": {
+    "/me": {
+      "get": {
+        "operationId": "readMe",
+        "summary": "当前人员与车间授权",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/User"},
+                "example": {
+                  "id": "user-4",
+                  "name": "验收用户",
+                  "grants": ["stations.read","orders.read","orders.detail","products.read","versions.read","tasks.read"],
+                  "workshop": {"id":"ws-7","name":"精密加工二车间","timeZone":"Asia/Shanghai","businessDate":"2026-12-16"},
+                  "stationIds": ["station-9"]
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/stations": {
+      "get": {
+        "operationId": "listStations",
+        "summary": "工位与采集状态",
+        "x-required-grant": "stations.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页记录数",
+            "schema": {"type":"integer","minimum":1,"maximum":9007199254740991,"default":36}
+          },
+          {
+            "name": "snapshotId",
+            "in": "query",
+            "required": false,
+            "description": "续页时传首屏快照标识",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor",
+            "schema": {"type":"string","minLength":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Stations"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "snapshotId": "snap-41",
+                  "total": 1,
+                  "items": [
+                    {
+                      "id": "station-9",
+                      "code": "MC-17",
+                      "name": "数控加工单元",
+                      "state": "idle",
+                      "quality": "stale",
+                      "capturedAt": "2026-12-16T09:55:00+08:00"
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/orders": {
+      "get": {
+        "operationId": "listOrders",
+        "summary": "订单分页摘要",
+        "x-required-grant": "orders.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "description": "履约阶段",
+            "schema": {"$ref":"#/components/schemas/OrderStage"}
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "状态，exception 包含所有业务异常",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "registered",
+                "draft",
+                "pendingApproval",
+                "approved",
+                "returned",
+                "ready",
+                "inProgress",
+                "blocked",
+                "pendingInspection",
+                "completed",
+                "delivered",
+                "exception"
+              ]
+            }
+          },
+          {
+            "name": "customerId",
+            "in": "query",
+            "required": false,
+            "description": "客户主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "required": false,
+            "description": "指标下钻，未选择时省略",
+            "schema": {"type":"string","enum":["open","prepare","due","exception","complete"]}
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "交期升序或订单编号倒序",
+            "schema": {"type":"string","enum":["due","id"]}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页记录数",
+            "schema": {"type":"integer","minimum":1,"maximum":9007199254740991,"default":36}
+          },
+          {
+            "name": "snapshotId",
+            "in": "query",
+            "required": false,
+            "description": "续页时传首屏快照标识",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor",
+            "schema": {"type":"string","minLength":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Orders"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "snapshotId": "snap-41",
+                  "total": 1,
+                  "items": [
+                    {
+                      "id": "ord-26",
+                      "orderNo": "SO-1216-01",
+                      "customer": {"id":"company-9","name":"北辰传动"},
+                      "productName": "主轴端盖",
+                      "processVersion": "B.3",
+                      "quantity": 12,
+                      "good": 8,
+                      "shipped": 3,
+                      "state": "pendingInspection",
+                      "stage": "production",
+                      "stations": [{"id":"station-9","code":"MC-17"}],
+                      "registeredOn": "2026-12-12",
+                      "due": "2026-12-20",
+                      "schedule": {"planStart":"2026-12-13","actualStart":"2026-12-14","planEnd":"2026-12-18"},
+                      "risks": [{"code":"review","label":"实测待复核"}]
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/orders/summary": {
+      "get": {
+        "operationId": "orderSummary",
+        "summary": "筛选范围内的订单指标",
+        "x-required-grant": "orders.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "description": "履约阶段",
+            "schema": {"$ref":"#/components/schemas/OrderStage"}
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "状态，exception 包含所有业务异常",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "registered",
+                "draft",
+                "pendingApproval",
+                "approved",
+                "returned",
+                "ready",
+                "inProgress",
+                "blocked",
+                "pendingInspection",
+                "completed",
+                "delivered",
+                "exception"
+              ]
+            }
+          },
+          {
+            "name": "customerId",
+            "in": "query",
+            "required": false,
+            "description": "客户主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "snapshotId",
+            "in": "query",
+            "required": true,
+            "description": "与订单列表同一快照",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Summary"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "snapshotId": "snap-41",
+                  "total": 1,
+                  "scopeCount": 1,
+                  "counts": {"open":1,"prepare":0,"due":0,"exception":1,"complete":0},
+                  "customers": [{"id":"company-9","name":"北辰传动"}]
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/orders/{orderId}": {
+      "get": {
+        "operationId": "orderDetail",
+        "summary": "订单明细、批次和任务",
+        "x-required-grant": "orders.detail",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "description": "订单主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/OrderRecord"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "item": {
+                    "id": "ord-26",
+                    "orderNo": "SO-1216-01",
+                    "customer": {"id":"company-9","name":"北辰传动"},
+                    "productName": "主轴端盖",
+                    "processVersion": "B.3",
+                    "quantity": 12,
+                    "good": 8,
+                    "shipped": 3,
+                    "state": "pendingInspection",
+                    "stage": "production",
+                    "stations": [{"id":"station-9","code":"MC-17"}],
+                    "registeredOn": "2026-12-12",
+                    "due": "2026-12-20",
+                    "schedule": {"planStart":"2026-12-13","actualStart":"2026-12-14","planEnd":"2026-12-18"},
+                    "risks": [{"code":"review","label":"实测待复核"}],
+                    "revision": "rev-9",
+                    "items": [
+                      {
+                        "id": "line-1",
+                        "productId": "product-6",
+                        "productName": "主轴端盖",
+                        "versionId": "version-5",
+                        "version": "B.3",
+                        "quantity": 12,
+                        "good": 8,
+                        "hold": 1,
+                        "frozen": 1,
+                        "released": 7,
+                        "shipped": 3,
+                        "available": 4,
+                        "batches": [
+                          {
+                            "id": "batch-2",
+                            "batchNo": "B02",
+                            "quantity": 12,
+                            "good": 8,
+                            "hold": 1,
+                            "frozen": 1,
+                            "released": 7,
+                            "shipped": 3,
+                            "available": 4,
+                            "tasks": [
+                              {
+                                "id": "task-17",
+                                "orderId": "ord-26",
+                                "orderNo": "SO-1216-01",
+                                "batchId": "batch-2",
+                                "batchNo": "B02",
+                                "name": "铣削",
+                                "state": "pendingInspection",
+                                "stationId": "station-9",
+                                "stationCode": "MC-17",
+                                "operator": "林师傅",
+                                "quantity": 12,
+                                "done": 9
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/products": {
+      "get": {
+        "operationId": "listProducts",
+        "summary": "产品与可见版本",
+        "x-required-grant": "products.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页记录数",
+            "schema": {"type":"integer","minimum":1,"maximum":9007199254740991,"default":36}
+          },
+          {
+            "name": "snapshotId",
+            "in": "query",
+            "required": false,
+            "description": "续页时传首屏快照标识",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor",
+            "schema": {"type":"string","minLength":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Products"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "snapshotId": "snap-41",
+                  "total": 1,
+                  "items": [
+                    {
+                      "id": "product-6",
+                      "name": "主轴端盖",
+                      "code": "PT-260",
+                      "material": "铝合金",
+                      "versions": [{"id":"version-5","version":"B.3","state":"published"}]
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/versions/{versionId}": {
+      "get": {
+        "operationId": "versionDetail",
+        "summary": "工艺路线与文件清单",
+        "x-required-grant": "versions.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "description": "版本主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/VersionRecord"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "item": {
+                    "id": "version-5",
+                    "version": "B.3",
+                    "state": "published",
+                    "productId": "product-6",
+                    "productName": "主轴端盖",
+                    "operations": [{"id":"step-8","name":"铣削","stationId":"station-9","stationCode":"MC-17"}],
+                    "files": [{"id":"file-3","name":"端盖工艺卡.pdf","version":"B.3"}]
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    },
+    "/workshops/{workshopId}/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "summary": "现场工序任务",
+        "x-required-grant": "tasks.read",
+        "parameters": [
+          {
+            "name": "workshopId",
+            "in": "path",
+            "required": true,
+            "description": "当前车间主键",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "每页记录数",
+            "schema": {"type":"integer","minimum":1,"maximum":9007199254740991,"default":36}
+          },
+          {
+            "name": "snapshotId",
+            "in": "query",
+            "required": false,
+            "description": "续页时传首屏快照标识",
+            "schema": {"$ref":"#/components/schemas/Id"}
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "上一页返回的 nextCursor",
+            "schema": {"type":"string","minLength":1}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已校验权限的业务结果",
+            "content": {
+              "application/json": {
+                "schema": {"$ref":"#/components/schemas/Tasks"},
+                "example": {
+                  "workshopId": "ws-7",
+                  "asOf": "2026-12-16T10:18:20+08:00",
+                  "snapshotId": "snap-41",
+                  "total": 1,
+                  "items": [
+                    {
+                      "id": "task-17",
+                      "orderId": "ord-26",
+                      "orderNo": "SO-1216-01",
+                      "batchId": "batch-2",
+                      "batchNo": "B02",
+                      "name": "铣削",
+                      "state": "pendingInspection",
+                      "stationId": "station-9",
+                      "stationCode": "MC-17",
+                      "operator": "林师傅",
+                      "quantity": 12,
+                      "done": 9
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "default": {"$ref":"#/components/responses/ReadError"}
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "ReadError": {
+        "description": "401 会话过期，403 未授权，404 记录不存在，409/412 快照冲突，422 筛选无效，429 限流，5xx 服务异常。",
+        "headers": {"X-Request-Id":{"description":"可选的排查编号","schema":{"type":"string","minLength":1}}}
+      }
+    },
+    "schemas": {
+      "Id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "不透明标识，仅用于关联及请求。显示编号和名称可以单独变更。",
+        "pattern": "^(?!\\.{1,2}$)\\S(?:.*\\S)?$"
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "name": {"type":"string","minLength":1},
+          "grants": {
+            "type": "array",
+            "items": {"type":"string","minLength":1},
+            "uniqueItems": true,
+            "description": "仅返回当前会话可用动作。未知动作不开放入口。"
+          },
+          "workshop": {
+            "type": "object",
+            "properties": {
+              "id": {"$ref":"#/components/schemas/Id"},
+              "name": {"type":"string","minLength":1},
+              "timeZone": {"type":"string","minLength":1,"description":"IANA 车间时区"},
+              "businessDate": {"type":"string","format":"date"}
+            },
+            "required": ["id","name","timeZone","businessDate"]
+          },
+          "stationIds": {
+            "type": ["array","null"],
+            "items": {"$ref":"#/components/schemas/Id"},
+            "uniqueItems": true,
+            "description": "null 为车间全部工位，空数组为无工位。必须显式返回。"
+          }
+        },
+        "required": ["id","name","grants","workshop","stationIds"]
+      },
+      "Station": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "code": {"type":"string","minLength":1},
+          "name": {"type":"string","minLength":1},
+          "state": {"type":"string","enum":["running","idle","alarm","unknown","manual","offline"]},
+          "quality": {"type":"string","enum":["valid","stale","missing","offline","manual"]},
+          "capturedAt": {"type":["string","null"],"format":"date-time"}
+        },
+        "required": ["id","code","name","state","quality"]
+      },
+      "StationLink": {
+        "type": "object",
+        "properties": {"id":{"$ref":"#/components/schemas/Id"},"code":{"type":"string","minLength":1}},
+        "required": ["id","code"]
+      },
+      "TaskState": {"type":"string","enum":["waiting","queued","ready","running","blocked","pendingInspection","completed"]},
+      "VersionState": {"type":"string","enum":["draft","submitted","approved","returned","published","archived"]},
+      "VersionRef": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "version": {"type":"string","minLength":1},
+          "state": {"$ref":"#/components/schemas/VersionState"}
+        },
+        "required": ["id","version","state"]
+      },
+      "Product": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "code": {"type":"string","minLength":1},
+          "name": {"type":"string","minLength":1},
+          "material": {"type":["string","null"],"minLength":1},
+          "versions": {"type":"array","items":{"$ref":"#/components/schemas/VersionRef"}}
+        },
+        "required": ["id","name","code","versions"]
+      },
+      "Version": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "version": {"type":"string","minLength":1},
+          "state": {"$ref":"#/components/schemas/VersionState"},
+          "productId": {"$ref":"#/components/schemas/Id"},
+          "productName": {"type":"string","minLength":1},
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"$ref":"#/components/schemas/Id"},
+                "name": {"type":"string","minLength":1},
+                "stationId": {"$ref":"#/components/schemas/Id"},
+                "stationCode": {"type":"string","minLength":1}
+              },
+              "required": ["id","name","stationId","stationCode"]
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"$ref":"#/components/schemas/Id"},
+                "name": {"type":"string","minLength":1},
+                "version": {"type":"string","minLength":1}
+              },
+              "required": ["id","name","version"]
+            }
+          }
+        },
+        "required": ["id","version","state","productId","productName","operations","files"]
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "name": {"type":"string","minLength":1},
+          "stationId": {"$ref":"#/components/schemas/Id"},
+          "stationCode": {"type":"string","minLength":1},
+          "orderId": {"$ref":"#/components/schemas/Id"},
+          "orderNo": {"type":"string","minLength":1},
+          "batchId": {"$ref":"#/components/schemas/Id"},
+          "batchNo": {"type":"string","minLength":1},
+          "state": {"$ref":"#/components/schemas/TaskState"},
+          "operator": {"type":["string","null"],"minLength":1},
+          "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "done": {"type":"integer","minimum":0,"maximum":9007199254740991}
+        },
+        "required": ["id","name","stationId","stationCode","orderId","orderNo","batchId","batchNo","state","quantity","done"]
+      },
+      "Customer": {
+        "type": "object",
+        "properties": {"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string","minLength":1}},
+        "required": ["id","name"]
+      },
+      "OrderStage": {"type":"string","enum":["register","prepare","arrange","production","complete","delivered"]},
+      "OrderState": {
+        "type": "string",
+        "enum": [
+          "registered",
+          "draft",
+          "pendingApproval",
+          "approved",
+          "returned",
+          "ready",
+          "inProgress",
+          "blocked",
+          "pendingInspection",
+          "completed",
+          "delivered"
+        ]
+      },
+      "Risk": {
+        "type": "object",
+        "properties": {
+          "code": {"type":"string","enum":["blocked","hold","review","trace","overdue","late","dueSoon"]},
+          "label": {"type":"string","minLength":1}
+        },
+        "required": ["code","label"]
+      },
+      "Schedule": {
+        "type": "object",
+        "properties": {
+          "planStart": {"type":["string","null"],"format":"date"},
+          "planEnd": {"type":["string","null"],"format":"date"},
+          "actualStart": {"type":["string","null"],"format":"date"},
+          "actualEnd": {"type":["string","null"],"format":"date"},
+          "forecast": {"type":["string","null"],"format":"date"}
+        }
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "orderNo": {"type":"string","minLength":1},
+          "customer": {"$ref":"#/components/schemas/Customer"},
+          "productName": {"type":"string","minLength":1},
+          "processVersion": {"type":["string","null"],"minLength":1},
+          "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "good": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "shipped": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "state": {"$ref":"#/components/schemas/OrderState"},
+          "stage": {"$ref":"#/components/schemas/OrderStage"},
+          "stations": {"type":"array","items":{"$ref":"#/components/schemas/StationLink"}},
+          "due": {"type":["string","null"],"format":"date"},
+          "registeredOn": {"type":["string","null"],"format":"date"},
+          "deliveredOn": {"type":["string","null"],"format":"date"},
+          "schedule": {"$ref":"#/components/schemas/Schedule"},
+          "risks": {"type":"array","items":{"$ref":"#/components/schemas/Risk"}}
+        },
+        "required": ["id","orderNo","customer","productName","quantity","good","shipped","state","stage","stations","risks"]
+      },
+      "Counts": {
+        "type": "object",
+        "properties": {
+          "open": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "prepare": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "due": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "exception": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "complete": {"type":"integer","minimum":0,"maximum":9007199254740991}
+        },
+        "required": ["open","prepare","due","exception","complete"]
+      },
+      "Summary": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "snapshotId": {"$ref":"#/components/schemas/Id"},
+          "total": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "scopeCount": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "counts": {"$ref":"#/components/schemas/Counts"},
+          "customers": {"type":"array","items":{"$ref":"#/components/schemas/Customer"}}
+        },
+        "required": ["workshopId","asOf","snapshotId","total","scopeCount","counts","customers"]
+      },
+      "Amounts": {
+        "type": "object",
+        "properties": {
+          "quantity": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "good": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "hold": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "frozen": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "released": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "shipped": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "available": {"type":"integer","minimum":0,"maximum":9007199254740991}
+        },
+        "required": ["quantity","good","hold","frozen","released","shipped","available"],
+        "description": "按件计数。放行不得超过报工合格减冻结，可交付不得超过放行减已交付的非负值。"
+      },
+      "BatchTask": {
+        "type": "object",
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "name": {"type":"string","minLength":1},
+          "stationId": {"$ref":"#/components/schemas/Id"},
+          "stationCode": {"type":"string","minLength":1},
+          "state": {"$ref":"#/components/schemas/TaskState"},
+          "done": {"type":"integer","minimum":0,"maximum":9007199254740991}
+        },
+        "required": ["id","name","stationId","stationCode","state","done"]
+      },
+      "Batch": {
+        "allOf": [
+          {"$ref":"#/components/schemas/Amounts"},
+          {
+            "type": "object",
+            "properties": {
+              "id": {"$ref":"#/components/schemas/Id"},
+              "batchNo": {"type":"string","minLength":1},
+              "tasks": {"type":"array","items":{"$ref":"#/components/schemas/BatchTask"}}
+            },
+            "required": ["id","batchNo","tasks"]
+          }
+        ]
+      },
+      "OrderLine": {
+        "allOf": [
+          {"$ref":"#/components/schemas/Amounts"},
+          {
+            "type": "object",
+            "properties": {
+              "id": {"$ref":"#/components/schemas/Id"},
+              "productId": {"$ref":"#/components/schemas/Id"},
+              "productName": {"type":"string","minLength":1},
+              "versionId": {"type":["string","null"],"minLength":1},
+              "version": {"type":["string","null"],"minLength":1},
+              "batches": {"type":"array","items":{"$ref":"#/components/schemas/Batch"}}
+            },
+            "required": ["id","productId","productName","batches"]
+          }
+        ]
+      },
+      "OrderDetail": {
+        "allOf": [
+          {"$ref":"#/components/schemas/Order"},
+          {
+            "type": "object",
+            "properties": {
+              "revision": {"type":"string","minLength":1},
+              "items": {"type":"array","items":{"$ref":"#/components/schemas/OrderLine"},"minItems":1}
+            },
+            "required": ["revision","items"]
+          }
+        ]
+      },
+      "Stations": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "snapshotId": {"$ref":"#/components/schemas/Id"},
+          "total": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "nextCursor": {"type":["string","null"],"minLength":1},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Station"}}
+        },
+        "required": ["workshopId","asOf","snapshotId","total","nextCursor","items"]
+      },
+      "Products": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "snapshotId": {"$ref":"#/components/schemas/Id"},
+          "total": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "nextCursor": {"type":["string","null"],"minLength":1},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Product"}}
+        },
+        "required": ["workshopId","asOf","snapshotId","total","nextCursor","items"]
+      },
+      "Tasks": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "snapshotId": {"$ref":"#/components/schemas/Id"},
+          "total": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "nextCursor": {"type":["string","null"],"minLength":1},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Task"}}
+        },
+        "required": ["workshopId","asOf","snapshotId","total","nextCursor","items"]
+      },
+      "Orders": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "snapshotId": {"$ref":"#/components/schemas/Id"},
+          "total": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "nextCursor": {"type":["string","null"],"minLength":1},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/Order"}}
+        },
+        "required": ["workshopId","asOf","snapshotId","total","nextCursor","items"]
+      },
+      "VersionRecord": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "item": {"$ref":"#/components/schemas/Version"}
+        },
+        "required": ["workshopId","asOf","item"]
+      },
+      "OrderRecord": {
+        "type": "object",
+        "properties": {
+          "workshopId": {"$ref":"#/components/schemas/Id"},
+          "asOf": {"type":"string","format":"date-time"},
+          "item": {"$ref":"#/components/schemas/OrderDetail"}
+        },
+        "required": ["workshopId","asOf","item"]
+      }
+    }
+  }
+}

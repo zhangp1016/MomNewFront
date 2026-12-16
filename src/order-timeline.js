@@ -34,6 +34,11 @@ export function isoDay(day){
   return new Date(day*dayMs).toISOString().slice(0,10);
 }
 
+// Shift only the supplied examples. Persisted dates and API dates are absolute.
+export function sampleDay(iso,today=localDay()){
+  return isoDay(today+dateIndex(iso)-dateIndex('2026-11-30'));
+}
+
 export function orderDates(order){
   const history=order.history??[];
   const datesFor=pattern=>history.filter(log=>pattern.test(log.action)).map(log=>dateIndex(log.time)).filter(day=>day!==null);
@@ -57,8 +62,16 @@ export function orderDates(order){
 
 export function orderRisks(order,stage,dates,today){
   const issues=[];
-  if(order.state==='受阻') issues.push({label:'生产受阻',tone:'danger',type:'exception'});
-  if(order.state==='待判定') issues.push({label:'质量待判定',tone:'danger',type:'exception'});
+  const operations=order.operations??[];
+  if(order.state==='受阻'||operations.some(op=>op.state==='异常')){
+    issues.push({label:'生产受阻',tone:'danger',type:'exception',code:'blocked'});
+  }
+  if(order.hold||operations.some(op=>op.state==='待判定')||(order.state==='待判定'&&!order.quality?.reviews)){
+    issues.push({label:'质量待判定',tone:'danger',type:'exception',code:'hold'});
+  }
+  if(order.quality?.reviews){
+    issues.push({label:order.quality.trace?'交付待追溯':'实测待复核',tone:'danger',type:'exception',code:'review'});
+  }
   if(stage!=='delivered'&&dates.due!==null){
     if(dates.due<today) issues.push({label:'逾期 '+(today-dates.due)+' 天',tone:'danger',type:'due'});
     else if(dates.forecast!==null&&dates.forecast>dates.due) issues.push({label:'预计延期 '+(dates.forecast-dates.due)+' 天',tone:'warn',type:'due'});
