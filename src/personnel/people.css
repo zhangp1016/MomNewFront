@@ -1,0 +1,170 @@
+/* Personal account menu and the personnel workbench share the main app palette. */
+#account-menu {
+  position:absolute; top:calc(100% + 9px); right:0; width:min(286px,100%); max-height:calc(100dvh - 116px);
+  overflow:auto; scrollbar-width:thin; padding:8px; border:1px solid var(--panel-border); border-radius:var(--panel-radius);
+  box-shadow:var(--shadow-drawer); background:var(--panel-surface); color:var(--card-text); font-size:14px;
+}
+#account-menu hr { border:0; border-top:1px solid var(--card-line); margin:6px 7px; }
+.pm-current,#account-menu button,.pm-who,.pm-link,.pm-linked button,.pm-factory,.pm-tabs,.pm-tabs button,
+.pm-filters,.pm-filters label,.pm-role-top,.pm-position,.pm-presets small,.pm-roles>div { display:flex; align-items:center; gap:10px; }
+.pm-current { padding:9px 8px 14px; margin-bottom:5px; justify-content:space-between; border-bottom:1px solid var(--card-line); }
+.pm-current>.eng-tag { flex:none; white-space:nowrap; }
+.pm-current .pm-who b,.pm-current .pm-who small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#account-menu button,.pm-linked button { width:100%; min-height:42px; padding:9px 10px; text-align:left; border-radius:8px; }
+#account-menu button .ui-icon { width:17px; height:17px; color:var(--card-blue); }
+#account-menu button .ui-icon:last-child,.pm-linked button>.ui-icon,.pm-role-top>.ui-icon {
+  width:15px; height:15px; color:var(--card-sub); margin-left:auto; flex:none;
+}
+#account-menu button:hover,.pm-linked button:enabled:hover,.pm-tabs button:hover { background:var(--btn-secondary-hover); }
+.pm-linked button:disabled { opacity:1; color:var(--card-text); background:var(--accent-soft); cursor:default; }
+.pm-linked button+button { margin-top:4px; }
+.pm-linked button .pm-who { flex:1; }
+.pm-linked button>span:nth-child(2) { font-size:13px; color:var(--card-sub); text-align:right; max-width:44%; }
+.pm-linked button>.eng-tag { flex:none; }
+#account-picker .dialog-body { gap:12px; }
+#account-picker #account-options { min-height:95px; max-height:min(456px,52dvh); overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; }
+#account-picker button>.ui-icon { margin:0; }
+#local-sources .source-links { display:grid; gap:10px; }
+#local-sources .source-link { padding:12px; background:var(--card-ground); border-radius:8px; }
+.pm-hint { font-size:13px; color:var(--card-sub); line-height:1.65; }
+.pm-profile .dialog-body { background:var(--card-ground); gap:12px; padding:15px; }
+.pm-profile .detail-symbol .ui-icon { width:17px; height:17px; }
+.pm-profile .detail-field { font-size:14px; }
+#people { container:staff / inline-size; }
+#people .work-emblem { flex:none; }
+#people .work-header { gap:12px; }
+#people .work-actions .ui-primary,#person-detail .panel-foot button { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.pm-card { padding:0 18px 12px; }
+.pm-tabs { gap:20px; border-bottom:1px solid var(--card-line); margin-bottom:16px; }
+.pm-tabs button { gap:7px; padding:15px 3px 13px; margin-bottom:-1px; color:var(--card-sub); font-weight:550; font-size:15px; border-bottom:2px solid transparent; }
+.pm-tabs button[aria-pressed=true] { color:var(--card-blue); border-bottom-color:currentColor; }
+.pm-tabs button:hover { background:transparent; color:var(--card-blue); }
+.pm-tabs small { color:inherit; background:color-mix(in srgb,currentColor 9%,transparent); min-width:21px; padding:1px 5px; border-radius:5px; font-size:12px; }
+.pm-filters { margin-bottom:14px; flex-wrap:wrap; }
+.pm-filters label { position:relative; flex:1 1 190px; min-width:0; max-width:385px; }
+.pm-filters label .ui-icon { position:absolute; left:11px; color:var(--card-sub); }
+#people-query { width:100%; min-width:0; padding-left:35px; }
+.pm-filters small { margin-left:auto; color:var(--card-sub); font-size:13px; }
+#people .pm-table { table-layout:fixed; min-width:0; font-size:14px; }
+.pm-table :is(td,th) { border-color:var(--card-line); padding:10px 14px; white-space:normal; overflow-wrap:anywhere; }
+.pm-stations:empty::after { content:"—"; color:var(--card-sub); }
+.pm-table th { font-weight:550; background:var(--card-ground); color:var(--card-sub); font-size:13px; }
+.pm-table th:first-child { width:23%; border-top-left-radius:8px; }
+.pm-table th:nth-child(2) { width:30%; }
+.pm-table th:nth-child(4) { width:15%; }
+.pm-table th:last-child { width:94px; border-top-right-radius:8px; }
+.pm-table :is(td,th):last-child { text-align:right; }
+.pm-table tbody tr { cursor:pointer; }
+.pm-table tbody tr:last-child td { border-bottom:none; }
+.pm-table tbody tr:hover { background:var(--btn-secondary-hover); }
+.pm-table tbody tr[data-current=true] { background:var(--accent-soft); }
+.pm-table .pm-name { text-align:left; max-width:100%; padding:2px 0; }
+.pm-table .pm-name[aria-pressed=true] .pm-who b { color:var(--card-blue); }
+.pm-who { min-width:0; color:var(--card-text); }
+.pm-who>span:last-child { min-width:0; overflow-wrap:anywhere; }
+.pm-who b,.pm-role-top b { display:block; font-size:15px; font-weight:600; line-height:1.45; }
+.pm-who small { font-size:12px; display:block; color:var(--card-sub); margin-top:2px; }
+.pm-avatar,.pm-badge { display:inline-flex; align-items:center; justify-content:center; flex:none; border-radius:9px; background:var(--accent-soft); color:var(--card-blue); }
+.pm-avatar { width:35px; height:35px; font-weight:600; font-size:16px; }
+:is(.pm-badge,.pm-avatar)[data-group=quality] { background:var(--status-ok-bg); color:var(--status-ok-text); }
+:is(.pm-badge,.pm-avatar)[data-group=tech] { background:var(--status-queued-bg); color:var(--status-queued-text); }
+:is(.pm-badge,.pm-avatar)[data-group=floor] { background:var(--status-info-bg); color:var(--status-info-text); }
+.pm-badges { display:flex; flex-wrap:wrap; gap:5px; }
+.pm-badge { font-size:13px; font-weight:500; border-radius:6px; padding:3px 8px; line-height:1.45; }
+.pm-state { font-size:13px; display:inline-flex; align-items:center; gap:6px; color:var(--card-sub); white-space:nowrap; font-weight:500; }
+.pm-state:before { content:""; background:currentColor; width:7px; height:7px; border-radius:50%; }
+.pm-state[data-enabled=true] { color:var(--status-ok-text); }
+.pm-detail { display:inline-flex; align-items:center; gap:4px; padding:6px 0; white-space:nowrap; }
+.pm-detail .ui-icon { width:15px; height:15px; }
+.pm-empty { text-align:center; padding:30px 0; }
+.pm-presets { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding-bottom:6px; }
+.pm-presets button { text-align:left; display:flex; flex-direction:column; gap:12px; border-radius:11px; border:1px solid var(--card-line); padding:16px; color:var(--card-text); }
+.pm-presets button:hover { border-color:var(--accent-line); }
+.pm-presets button[aria-pressed=true] { border-color:var(--card-blue); background:var(--accent-soft); }
+.pm-role-top,.pm-presets small { width:100%; }
+.pm-presets button>span:nth-child(2) { color:var(--card-sub); line-height:1.65; }
+.pm-presets small { justify-content:space-between; color:var(--card-sub); font-size:13px; margin-top:auto; }
+.pm-presets small span { color:var(--card-blue); }
+.pm-positions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding-bottom:6px; }
+.pm-position { gap:14px; padding:15px; border:1px solid var(--card-line); border-radius:10px; }
+.pm-position .pm-who:first-child { flex:1; }
+.pm-position .pm-who:nth-child(2) { flex:0 1 28%; }
+.pm-position .ui-secondary { flex:none; padding-inline:11px; margin-left:auto; }
+.pm-roles>div { align-items:flex-start; font-size:13px; color:var(--card-sub); gap:9px; line-height:1.65; }
+.pm-roles>div+div { margin-top:10px; }
+.pm-grants { display:grid; gap:8px; font-size:13px; line-height:1.55; color:var(--card-sub); }
+.pm-grants>div { display:grid; grid-template-columns:6.2em minmax(0,1fr); gap:10px; }
+.pm-grants p,.pm-grants b { margin:0; font-weight:500; color:var(--card-text); }
+.pm-grants b { display:flex; flex-wrap:wrap; gap:4px 12px; }
+.pm-grants p { padding:6px 10px; background:var(--card-ground); border-radius:7px; }
+#person-detail .detail-section>p { margin:0; font-size:14px; color:var(--card-sub); }
+#person-detail .detail-field>span:first-of-type { flex-basis:92px; }
+.pm-profile .pm-state,#person-detail .pm-state { flex:none; }
+#edit-dialog[data-type=users] { --form-width:682px; }
+.pm-factory { font-size:14px; background:var(--card-ground); color:var(--card-sub); padding:10px 12px; border-radius:8px; }
+.pm-factory b { font-weight:550; color:var(--card-text); margin-left:auto; overflow-wrap:anywhere; }
+.pm-factory .ui-icon { color:var(--card-blue); width:17px; height:17px; }
+#person-editor fieldset { padding:0; margin:0; border:none; background:transparent; }
+#person-editor legend { padding:0; font-size:15px; font-weight:600; color:var(--card-text); margin:0 0 9px; }
+#person-editor legend small { font-size:12px; font-weight:400; color:var(--card-sub); }
+.pm-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+#person-editor .pm-check { margin:0; font-size:14px; background:var(--panel-surface); display:flex; align-items:center; gap:9px; padding:10px 11px; cursor:pointer; border:1px solid var(--card-line); border-radius:8px; line-height:1.5; overflow-wrap:anywhere; }
+#person-editor .pm-check input { flex:none; width:16px; height:16px; margin:0; }
+#person-editor .pm-check:has(:checked) { background:var(--accent-soft); border-color:var(--accent-line); color:var(--card-blue); }
+#person-editor .pm-check:hover { border-color:var(--card-blue); }
+.pm-check small { display:block; overflow-wrap:anywhere; margin-top:2px; color:var(--card-sub); font-size:12px; }
+#pm-rights { font-size:13px; margin-top:-5px; color:var(--card-sub); }
+#pm-rights summary { cursor:pointer; color:var(--card-blue); padding:5px 0; }
+#pm-rights .pm-grants { margin-top:7px; }
+@container staff (width < 1000px) {
+  .pm-positions { grid-template-columns:1fr; }
+  .pm-presets { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .pm-table :is(td,th) { padding:10px 7px; }
+  .pm-table th:last-child { width:75px; }
+  .pm-tabs { gap:12px; }
+}
+@container staff (width < 720px) {
+  .pm-card { padding-inline:12px; }
+  .pm-table,.pm-table tbody,.pm-table td { display:block; }
+  .pm-table thead { display:none; }
+  .pm-table tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; padding:12px 3px; }
+  .pm-table tr+tr { border-top:1px solid var(--card-line); }
+  .pm-table td { border:none; padding:0; }
+  .pm-table td:first-child { grid-area:1 / 1; }
+  .pm-table td:nth-child(2) { grid-area:2 / 1; }
+  .pm-table td:nth-child(3) { grid-area:3 / 1; font-size:12px; color:var(--card-sub); }
+  .pm-table td:nth-child(4) { grid-area:1 / 2; text-align:right; }
+  .pm-table td:last-child { grid-area:2 / 2; }
+  .pm-table .pm-stations:empty { display:none; }
+  .pm-tabs { justify-content:space-between; gap:4px; }
+  .pm-filters { gap:8px; }
+}
+@container staff (width < 530px) {
+  .pm-tabs button { padding:13px 2px; font-size:14px; gap:5px; }
+  .pm-tabs .ui-icon { display:none; }
+  .pm-presets { grid-template-columns:1fr; gap:10px; }
+  .pm-filters label { flex-basis:100%; max-width:none; }
+  .pm-filters select { flex:1; min-width:0; }
+  .pm-filters small { display:none; }
+  .pm-position { display:grid; gap:10px; padding:12px; grid-template-columns:minmax(0,1fr) auto; }
+  .pm-position .pm-who:first-child { grid-column:1/-1; }
+  #people .work-header { padding:12px; gap:9px; }
+  #people .work-header .work-identity { flex:1; }
+  #people .work-header .work-emblem { display:none; }
+  #people .work-actions .ui-primary { grid-column:1/-1; }
+  #people .work-header p { font-size:12px; }
+}
+@container staff (width < 350px) {
+  .pm-tabs small { display:none; }
+  .pm-tabs button { font-size:13px; }
+  .pm-roles>div { flex-wrap:wrap; }
+}
+@media(max-width:580px){
+  #people { padding:10px; }
+  .pm-choices { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #person-editor .pm-check { font-size:13px; padding:10px 6px; gap:6px; }
+  #account-options button { flex-wrap:wrap; }
+  #account-options button .pm-who { flex-basis:70%; }
+  #account-options button>span:nth-child(2) { order:3; text-align:left; flex-basis:100%; max-width:none; padding-left:45px; }
+  .pm-grants>div { grid-template-columns:5.6em minmax(0,1fr); }
+}

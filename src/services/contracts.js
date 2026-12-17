@@ -64,9 +64,11 @@ export function stationId(value,person){
 export function identity(data){
   const user=object(data),shop=object(user.workshop);
   ensure(Array.isArray(user.grants)&&(user.stationIds===null||Array.isArray(user.stationIds)));
+  if(user.scopeRevision!==undefined)ensure(typeof user.scopeRevision==='string'&&/^[a-f0-9]{64}$/.test(user.scopeRevision));
   const timeZone=string(shop.timeZone);
   try{new Intl.DateTimeFormat('zh-CN',{timeZone});}catch{throw new ApiError('format');}
   return {id:id(user.id),name:string(user.name),grants:unique(user.grants.map(string)),
+    ...(user.scopeRevision?{scopeRevision:user.scopeRevision}:{}),
     stationIds:user.stationIds===null?null:unique(user.stationIds.map(id)),
     workshop:{id:id(shop.id),name:string(shop.name),timeZone,businessDate:date(shop.businessDate)}};
 }

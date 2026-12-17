@@ -1,0 +1,102 @@
+"""Same-origin API boundary. Log operation names, never paths, cookies, query values or bodies."""
+
+import asyncio
+import json
+import logging
+from time import monotonic
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
+
+from .config import Settings
+from .errors import Problem, failure
+
+log = logging.getLogger("minimom.http")
+
+
+def check_request(request: Request, settings: Settings) -> None:
+    headers = request.headers
+    origin = headers.get("origin")
+    scheme = "https" if settings.secure else "http"
+    allowed = f"{scheme}://{headers.get('host', '')}"
+    if len(headers.getlist("host")) != 1 or allowed not in settings.allowed_origins:
+        raise Problem(400, "invalid_host")
+    if origin is not None and (origin != allowed or len(headers.getlist("origin")) != 1):
+        raise Problem(403, "invalid_origin")
+    if headers.get("sec-fetch-site") == "cross-site" and request.url.path.startswith("/api/"):
+        raise Problem(403, "invalid_origin")
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not origin:
+            raise Problem(403, "origin_required")
+    if len(request.scope["query_string"]) > 4096 or len(request.url.path) > 1024:
+        raise Problem(414, "request_too_long")
+    if request.method == "POST":
+        # The only body accepted today is a small same-origin login document.
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise Problem(415, "json_required")
+        length = headers.get("content-length", "")
+        if not length.isdigit() or len(length) > 4 or int(length) > 512:
+            raise Problem(413, "body_limit")
+
+
+def install_http(app: FastAPI, settings: Settings, preview: bool) -> None:
+    @app.exception_handler(Problem)
+    async def problem(request: Request, error: Problem):
+        headers = {"X-MiniMOM-Module": "pending"} if error.code == "module_not_connected" else {}
+        return failure(request, error.status, error.code, **headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, _error: RequestValidationError):
+        return failure(request, 422, "validation_failed")
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, error: HTTPException):
+        return failure(request, error.status_code, **(error.headers or {}))
+
+    @app.middleware("http")
+    async def boundary(request: Request, call_next):
+        started = monotonic()
+        request.state.request_id = uuid4().hex
+        reason = None
+        try:
+            check_request(request, settings)
+            async with asyncio.timeout(7):
+                response = await call_next(request)
+        except Problem as error:
+            response = failure(request, error.status, error.code)
+        except TimeoutError:
+            response = failure(request, 504, "deadline_exceeded")
+        except Exception as error:
+            reason = type(error).__name__
+            response = failure(request, 503 if isinstance(error, SQLAlchemyError) else 500)
+        response.headers.update(
+            {
+                "X-Request-Id": request.state.request_id,
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Frame-Options": "DENY",
+                "Content-Security-Policy": "default-src 'self'; connect-src 'self'; object-src 'none'; "
+                "img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'self'",
+            }
+        )
+        if request.url.path == "/api/v1/me" and response.status_code in (200, 401):
+            response.headers["X-MiniMOM-Session"] = "preview" if preview else "ticket"
+        route = request.scope.get("route")
+        log.log(
+            logging.ERROR if reason else logging.INFO,
+            json.dumps(
+                {
+                    "request": request.state.request_id,
+                    "operation": getattr(route, "name", "other"),
+                    "status": response.status_code,
+                    "ms": round((monotonic() - started) * 1000),
+                    **({"failure": reason} if reason else {}),
+                }
+            ),
+        )
+        return response

@@ -1,3 +1,4 @@
+import {shortcut} from '../assistant/surface.js';
 import {eligible,packageStatus} from './approval.js';
 import {packageHistory} from './review-view.js';
 import {escapeHtml as esc} from '../components/html.js';
@@ -98,6 +99,7 @@ export function productArchive(state,product,info,access,tab){
   }).join('');
   const left=pane('layers','当前生产资料',
     metrics([['客户图版',current?.drawing],['生效工艺',current?.route],['正式资料包',current?.code]])+
+    shortcut('分析换图影响','换图影响哪些批次？')+
     (current?table(['受控资料','原件'],current.manifest.map(r=>[reference(state,r.revisionId,access),revisionActions(state,r.revisionId,access)])):empty('尚未发布受控资料。已有工艺和旧单按原始快照查阅。'))+
     (pending?`<div class="eng-hint">${tag(status,'warn')}<b>${esc(pending.number)} · ${esc(pending.version)}</b> ${esc(pending.originalVersion?'客户来图':'客户未标版')}</div>`:'')+
     actions(act('workspace-tab','documents','查看图纸与资料','ui-secondary','drawing'),next),identity);

@@ -1,4 +1,4 @@
-import { presetOwner, shopWorkers } from './shop-duty.js';
+import { stationOwner } from './shop-duty.js';
 import { icon } from './surfaces.js';
 import { escapeHtml as esc } from './workflow.js';
 
@@ -30,12 +30,8 @@ export function renderLibrary(types,items,selected){
 }
 
 function stationDuty(item){
-  const fixed=presetOwner(item.id);
-  if(fixed)return `<p class="layout-binding">${icon('user')}演示负责人 · ${esc(fixed)}</p>`;
-  return `<label>演示负责人<select name="demoOwner">
-    <option value="" ${!item.demoOwner?'selected':''}>未分配 · 现场任务暂不可领</option>
-    ${Object.keys(shopWorkers).map(worker=>`<option ${item.demoOwner===worker?'selected':''}>${esc(worker)}</option>`).join('')}
-  </select></label>`;
+  const owner=stationOwner(item);
+  return `<p class="layout-binding">${icon('user')}工位负责人 · ${owner?esc(owner):'未分配'}（在人员管理中调整）</p>`;
 }
 
 export function renderProperties(item,canDelete){

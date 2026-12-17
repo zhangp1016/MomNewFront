@@ -4,6 +4,48 @@ import {emptyEngineering,withResources,editEngineering,validEngineering} from '.
 import {assetsOf,availability,calibrate,calibrationAt,configOf,registerModel,revokeModel,saveAsset,saveSpec,toggleResource} from '../src/resources/library.js';
 import {technician,quality} from './fixtures/engineering.js';
 import {machines} from '../src/data.js';
+import {demoProfile} from '../src/services/access.js';
+import {resourceView} from '../src/resources/view.js';
+
+function library(state,role,specId,current=[]){
+  const profile=demoProfile(role);
+  const access={read:profile.grants.includes('documents.read')};
+  return resourceView({state,current,machines,profile,access,catalog:[]},{specId,query:'',type:'',filter:''});
+}
+
+test('资源详情使用同一份工位占用状态，停用时保留档案并提供恢复入口',()=>{
+  const state=emptyEngineering();
+  const orders=[{id:'MO-01',operations:[{machine:'CNC-03',state:'执行中'}]}];
+  const {list,detail}=library(state,'technician','lathe',orders);
+  assert.match(list,/1 \/ 2 可用/);
+  assert.match(detail.body,/1 \/ 2 可用/);
+  assert.match(detail.body,/工位忙 · MO-01/);
+  assert.match(detail.footer,/登记实物/);
+  toggleResource(state,'lathe','核对台账',technician,[]);
+  const disabled=library(state,'technician','lathe',orders).detail;
+  assert.match(disabled.body,/规格停用/);
+  assert.doesNotMatch(disabled.body,/工位忙|登记模型修订/);
+  assert.match(disabled.footer,/恢复规格/);
+  assert.doesNotMatch(disabled.footer,/登记实物/);
+});
+
+test('检验、计量、库管与规格维护各按所任角色显示',()=>{
+  const state=emptyEngineering();
+  const viewer=library(state,'viewer','gauge');
+  assert.equal(viewer.detail.footer,'');
+  assert.doesNotMatch(viewer.list+viewer.detail.body,/新增规格|登记校准|停用规格|登记模型修订/);
+  const inspector=library(state,'quality','gauge').detail;
+  assert.doesNotMatch(inspector.body,/登记校准|停用规格|登记模型修订/);
+  const metrologist=library(state,'metrology','gauge').detail;
+  assert.match(metrologist.body,/登记校准/);
+  assert.doesNotMatch(metrologist.body,/停用规格|登记模型修订/);
+  const keeper=library(state,'keeper','gauge').detail;
+  assert.match(keeper.footer,/登记实物/);
+  assert.doesNotMatch(keeper.body+keeper.footer,/编辑规格|登记校准|停用规格|登记模型修订/);
+  const tech=library(state,'technician','gauge').detail;
+  assert.match(tech.footer,/编辑规格/);
+  assert.doesNotMatch(tech.body,/登记校准/);
+});
 
 test('资源台账独立于车间布局，完整旧版可读，局部损坏不替换',()=>{
   const state=emptyEngineering();

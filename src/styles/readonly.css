@@ -109,3 +109,24 @@ body[data-page=readonly] #app {
   .top.api-top nav { justify-self:stretch; }
 }
 .api-stale { padding:11px 16px; border-radius:10px; font-size:14px; background:var(--status-warn-bg); color:var(--status-warn-text); }
+
+.api-entry form {
+  width:min(100%,394px);
+  display:grid;
+  gap:16px;
+  padding:clamp(18px,3.2vw,36px);
+  text-align:left;
+  background:var(--panel-surface);
+  border-radius:18px;
+  border:1px solid var(--panel-rule);
+  box-shadow:0 12px 42px #0923460c;
+}
+.api-entry h1 { margin:0; font-size:24px; }
+.api-entry form p { font-size:14px; line-height:1.75; }
+.api-entry form label { display:grid; gap:8px; font-size:14px; color:var(--text); }
+.api-entry input { width:100%; min-height:42px; padding:8px 12px; border-radius:8px; background:var(--panel-inset); color:var(--text); border:1px solid var(--panel-rule); }
+.api-entry form button { min-height:44px; margin-top:6px; }
+.api-entry .session-error { color:var(--status-danger-text); font-size:14px; line-height:1.6; }
+@media(min-width:781px) and (max-width:1250px) {
+  .api-top:has([data-action=sign-out]) .api-origin .ui-icon { display:none; }
+}

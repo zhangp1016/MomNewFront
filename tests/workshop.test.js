@@ -66,7 +66,7 @@ test('平面图可按设备筛选，编辑标记包含完整无障碍名称，�
   assert.match(floorPlan([],{...options,editing:false}),/当前筛选下没有工位/);
 });
 
-test('新增工位仅向所选演示负责人分派，清除负责人或删除设备不会残留分派',async()=>{
+test('兼容旧布局负责人并只读展示，新分配统一走人员管理，清除或删除后不再派工',async()=>{
   const {dutyOwner,taskOwner}=await import('../src/shop-duty.js');
   const {shopTasks,filterTasks}=await import('../src/shop-tasks.js');
   const {machines,demoOrder}=await import('../src/data.js');
@@ -77,8 +77,10 @@ test('新增工位仅向所选演示负责人分派，清除负责人或删除�
   const task={id:'T1',name:'联动检查',operations:[op],quantity:2,lifecycle:'已发布'};
   const assigned=normalizeLayout([...start,{...station,demoOwner:'陈师傅'}]);
   try{
-    assert.match(dutyNotice(task),/暂无演示负责人/);
-    assert.match(renderProperties(assigned.at(-1),true),/selected>陈师傅/);
+    assert.match(dutyNotice(task),/暂无负责人.*人员管理/);
+    const panel=renderProperties(assigned.at(-1),true);
+    assert.match(panel,/工位负责人 · 陈师傅.*人员管理/);
+    assert.doesNotMatch(panel,/name="demoOwner"/);
     registerDevices(assigned);
     assert.equal(dutyOwner('CNC-01'),'李师傅');
     assert.equal(dutyOwner(station.id),'陈师傅');

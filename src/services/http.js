@@ -8,6 +8,7 @@ const messages={
   offline:'无法连接服务，请检查网络或后端连接。',
   timeout:'接口响应超时，请稍后重试。',
   server:'服务暂时不可用，请稍后重试。',
+  pending:'会话和权限已核对，当前模块尚未接入业务数据。可切换其他已授权模块。',
   format:'接口返回的数据与约定不符，请核对接口版本和字段。',
   unconfigured:'身份接口 /api/v1/me 未接通。请检查后端服务或同源代理。',
   html:'尚未接通后端。请检查 /api/v1 的服务或同源代理。'
@@ -31,10 +32,11 @@ export function segment(value){
 }
 
 // This transport has no write methods and accepts no user-supplied base URL.
-export function createReader({transport=globalThis.fetch,timeout=8000,samples=false}={}){
+export function createReader({transport=globalThis.fetch,timeout=8000,samples=false,onIdentity}={}){
   const prefix=samples&&import.meta.env?.DEV?'/__minimom_samples/v1/':'/api/v1/';
-  return async function read(parts,{query={},signal}={}){
+  return async function read(parts,{query={},signal,scope}={}){
     const resource=parts.map(segment).join('/');
+    if(scope!=null&&!/^[a-f0-9]{64}$/.test(scope))throw new ApiError('format');
     const params=new URLSearchParams();
     for(const [key,value] of Object.entries(query))if(value!=null&&value!=='')params.set(key,String(value));
     const controller=new AbortController();
@@ -44,10 +46,15 @@ export function createReader({transport=globalThis.fetch,timeout=8000,samples=fa
     const timer=setTimeout(cancel,timeout);
     try{
       const response=await transport(prefix+resource+(params.size?'?'+params:''),{
-        method:'GET',headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',
+        method:'GET',headers:{Accept:'application/json',...(scope?{'X-MiniMOM-Scope':scope}:{})},credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:controller.signal
       });
       const metadata={status:response.status,requestId:response.headers.get('x-request-id')};
+      if(!samples&&!controller.signal.aborted&&resource==='me'&&[200,401].includes(response.status)){
+        const mode=response.headers.get('x-minimom-session');
+        onIdentity?.(['ticket','preview'].includes(mode)?mode:null,response.ok);
+      }
+      if(!samples&&response.status===503&&response.headers.get('x-minimom-module')==='pending')throw new ApiError('pending',metadata);
       if(!response.ok)throw new ApiError(byStatus[response.status]??'server',metadata);
       const mime=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
       if(mime!=='application/json'&&!mime?.endsWith('+json'))throw new ApiError(mime==='text/html'?'html':'format',metadata);

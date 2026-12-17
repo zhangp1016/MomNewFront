@@ -1,0 +1,160 @@
+"""Local service and identity administration. Use python -m minimom --help."""
+
+import argparse
+import asyncio
+import logging
+import os
+import re
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import uvicorn
+from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from .app import create_app, create_preview
+from .config import Settings
+from .db import Database
+from .errors import Problem
+from .identity.service import issue_ticket, log_event
+from .identity.tables import LoginSession, LoginTicket, Membership, Person, Workshop, key, now
+from .modules import GRANTS
+
+
+def identifier(value: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", value):
+        raise argparse.ArgumentTypeError("Expected a stable identifier")
+    return value
+
+
+def name(value: str) -> str:
+    if not value.strip() or len(value) > 120:
+        raise argparse.ArgumentTypeError("Expected a name of up to 120 characters")
+    return value.strip()
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m minimom")
+    actions = parser.add_subparsers(dest="command", required=True)
+    for cmd in ("serve", "preview"):
+        serve = actions.add_parser(
+            cmd, help="start the service" if cmd == "serve" else "isolated contract preview"
+        )
+        serve.add_argument("--web", action="store_true", help="serve the dist-api build on the same origin")
+        serve.add_argument("--port", type=int, default=8101 if cmd == "preview" else 8100)
+    actions.add_parser("migrate", help="upgrade the configured database to head")
+    actions.add_parser("prune", help="remove expired sessions and tickets")
+    for cmd in ("create-member", "ticket", "revoke"):
+        admin = actions.add_parser(cmd)
+        admin.add_argument("--user", type=identifier, required=True)
+        admin.add_argument("--workshop", type=identifier, required=True)
+        if cmd == "create-member":
+            admin.add_argument("--name", type=name, required=True)
+            admin.add_argument("--workshop-name", type=name, required=True)
+            admin.add_argument("--timezone", default="Asia/Shanghai")
+            admin.add_argument("--grant", action="append", choices=sorted(GRANTS), default=[])
+            scope = admin.add_mutually_exclusive_group()
+            scope.add_argument("--station", action="append", type=identifier, default=[])
+            scope.add_argument("--all-stations", action="store_true")
+            admin.add_argument("--file", action="append", type=identifier, default=[])
+    return parser.parse_args()
+
+
+async def administer(args: argparse.Namespace, db: Database) -> str:
+    if args.command == "migrate":
+        await db.migrate()
+        return f"Schema ready at {db.head}."
+    if not await db.ready():
+        raise SystemExit("Database not ready. Run python -m minimom migrate.")
+    request_id = "cli-" + key()
+    async with db.transaction() as session:
+        if args.command == "prune":
+            for table in (LoginSession, LoginTicket):
+                await session.execute(delete(table).where(table.expires_at <= now()))
+            return "Expired sessions and tickets removed."
+        member = await session.scalar(
+            select(Membership).where(
+                Membership.person_id == args.user, Membership.workshop_id == args.workshop
+            )
+        )
+        if args.command == "create-member":
+            if member:
+                raise SystemExit("Membership already exists. Nothing changed.")
+            try:
+                ZoneInfo(args.timezone)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise SystemExit("Invalid IANA time zone.") from None
+            if len(args.timezone) > 80:
+                raise SystemExit("Invalid time zone length.")
+            person = await session.get(Person, args.user)
+            shop = await session.get(Workshop, args.workshop)
+            if person and person.name != args.name:
+                raise SystemExit("Existing person has a different name.")
+            if shop and (shop.name != args.workshop_name or shop.timezone != args.timezone):
+                raise SystemExit("Existing workshop has a different name or time zone.")
+            if not person:
+                session.add(Person(id=args.user, name=args.name))
+            if not shop:
+                session.add(Workshop(id=args.workshop, name=args.workshop_name, timezone=args.timezone))
+            await session.flush()
+            member = Membership(
+                person_id=args.user,
+                workshop_id=args.workshop,
+                grants=sorted(set(args.grant)),
+                station_ids=None if args.all_stations else sorted(set(args.station)),
+                file_ids=sorted(set(args.file)),
+            )
+            session.add(member)
+            log_event(session, request_id, "membership.created", member)
+            return "Membership created."
+        if not member:
+            raise SystemExit("Unknown membership.")
+        if args.command == "ticket":
+            return await issue_ticket(session, member, db.settings.ticket_minutes * 60, request_id)
+        for table in (LoginSession, LoginTicket):
+            await session.execute(delete(table).where(table.membership_id == member.id))
+        log_event(session, request_id, "credentials.revoked", member)
+        return "Active sessions and outstanding tickets revoked."
+
+
+async def run_command(args: argparse.Namespace) -> None:
+    db = Database(Settings())
+    try:
+        print(await administer(args, db))
+    except (OSError, SQLAlchemyError, Problem) as error:
+        raise SystemExit(
+            f"Command failed ({type(error).__name__}). Check settings and migration state."
+        ) from None
+    finally:
+        await db.close()
+
+
+def main() -> None:
+    os.umask(0o077)
+    args = arguments()
+    if args.command not in {"serve", "preview"}:
+        asyncio.run(run_command(args))
+        return
+    if not 1 <= args.port <= 65535:
+        raise SystemExit("Invalid port.")
+    if args.command == "preview":
+        app = create_preview(args.port, web=args.web)
+    else:
+        settings = Settings()
+        if settings.environment == "local" and urlsplit(settings.public_origin).port != args.port:
+            raise SystemExit("MINIMOM_PUBLIC_ORIGIN and --port must match in local mode.")
+        app = create_app(settings.model_copy(update={"serve_ui": args.web or settings.serve_ui}))
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=args.port,
+        access_log=False,
+        server_header=False,
+        proxy_headers=False,
+        log_level="info",
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,15 +1,12 @@
 import {pilot} from '../services/local-store.js';
-import {allowed,demoProfiles,commandRights,formRights} from '../services/access.js';
-import {icon,editorActions} from '../surfaces.js';
+import {allowed,commandRights,formRights} from '../services/access.js';
+import {icon} from '../surfaces.js';
 
-export function roleEditor(profile,canPreview){
-  return `<form id="demo-role">
+export function sourceEditor(){
+  const canPreview=import.meta.env.MODE!=='offline'&&location.protocol!=='file:';
+  return `<form id="local-sources">
     <div class="dialog-body">
-      <p class="role-intro">${pilot?'液压阀块 · 独立演示空间':'本机演示数据'} · 角色仅在本页生效，刷新恢复协同演示。</p>
-      <div class="role-choices">${demoProfiles.map(person=>`<label>
-        <input type="radio" name="profile" value="${person.id}" ${profile.id===person.id?'checked':''}>
-        <span><b>${person.label}</b><small>${person.description}</small></span>
-      </label>`).join('')}</div>
+      <p class="pm-hint">${pilot?'液压阀块 · 独立示例空间':'本机开发数据'} · 账号与业务记录保存在当前浏览器。</p>
       <div class="source-links">
         ${pilot?`<a class="source-link" href="?source=demo">${icon('undo')}返回普通演示</a>`:''}
         ${pilot==='valve-ready'?`<a class="source-link" href="?source=demo&case=valve">从收图开始演练</a>`:
@@ -19,20 +16,20 @@ export function roleEditor(profile,canPreview){
         ${import.meta.env.DEV?`<a class="source-link" href="?source=sample">${icon('clipboard')}查看只读接口样例</a>`:''}
         <a class="source-link" href="?source=api">${icon('forward')}连接只读接口</a></div>`:
         '<p class="role-intro">离线包仅提供本机演示数据。</p>'}
-    </div>${editorActions('应用角色')}
+    </div>
   </form>`;
 }
 
 // All screens use delegated actions. Keep newly mounted forms in step with
 // the active role. Commands are also checked before each persistence call.
 export function roleControls(root){
-  const trigger=root.querySelector('[data-action="demo-role"]');
+  const trigger=root.querySelector('[data-action="account"]');
   let restricted='';
   function apply(area){
     const mark=field=>{
       if(field.hasAttribute('data-role-restricted'))return;
       field.dataset.roleRestricted=field.title;
-      field.title='当前演示角色仅可查看，请切换到有权限的角色';
+      field.title='当前账号无此权限';
       if(field.matches('input,textarea,select')){
         if(!field.disabled){field.disabled=true;field.dataset.roleLocked='';}
       }else field.setAttribute('aria-disabled','true');
@@ -47,10 +44,10 @@ export function roleControls(root){
   });
   return person=>{
     watcher.disconnect();
-    trigger.title='演示角色与数据源 · '+person.label;
+    trigger.title='账号菜单 · '+(person.name??person.label);
     trigger.setAttribute('aria-label',trigger.title);
-    trigger.querySelector('span').textContent=person.id==='all'?'演示':person.label;
-    trigger.classList.toggle('restricted-role',person.id!=='all');
+    trigger.querySelector('span').textContent=person.name??person.label;
+    trigger.classList.toggle('restricted-role',person.id!=='admin');
     root.querySelectorAll('[data-role-restricted]').forEach(field=>{
       field.title=field.dataset.roleRestricted;
       delete field.dataset.roleRestricted;

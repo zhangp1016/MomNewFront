@@ -5,7 +5,7 @@
   --frame-top:88px;
 }
 body:not([data-page=workshop]) #world { visibility:hidden; pointer-events:none; }
-body :is(#orders,#process,#order-workspace,#operator) {
+body :is(#orders,#process,#order-workspace,#operator,#resources,#people) {
   background:var(--page-surface);
   border:1px solid var(--panel-border);
   border-radius:var(--panel-radius);
@@ -214,47 +214,47 @@ body .doc-row button {
   background:var(--panel-inset);
 }
 /* Reserve a rail for business details. Scene controls and dialogs keep their own positioning. */
-body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) {
+body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) {
   --drawer-width:clamp(436px,30vw,480px);
   --detail-gap:16px;
 }
-body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer {
+body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer {
   box-shadow:0 6px 24px #07132412;
 }
 .panel-back { display:none; }
 @media (1280px <= width < 1440px) {
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) {
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) {
     --drawer-width:clamp(400px,31vw,436px);
   }
 }
 @media (1000px <= width < 1280px) {
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) {
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) {
     --drawer-width:clamp(360px,33vw,400px);
     --detail-gap:14px;
   }
   .info-drawer:not([hidden]) ~ #orders { padding:14px; }
 }
 @media (width >= 1000px) {
-  .info-drawer:not([hidden]) ~ :is(#process,#orders,#order-workspace) {
+  .info-drawer:not([hidden]) ~ :is(#process,#orders,#order-workspace,#resources,#people) {
     right:calc(var(--frame-gap) + var(--drawer-width) + var(--detail-gap));
   }
 }
 @media not all and (min-width:1000px) {
   /* Keep the list mounted at its current scroll position for the return trip. */
-  .info-drawer:not([hidden]) ~ :is(#process,#orders,#order-workspace) { visibility:hidden; }
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer {
+  .info-drawer:not([hidden]) ~ :is(#process,#orders,#order-workspace,#resources,#people) { visibility:hidden; }
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer {
     left:var(--frame-gap);
     width:auto;
     max-width:760px;
     margin-inline:auto;
   }
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer .panel-close {
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer .panel-close {
     width:auto;
     padding:0 7px;
     color:var(--card-blue);
   }
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer>.panel-head .panel-close>.ui-icon { display:none; }
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer .panel-back {
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer>.panel-head .panel-close>.ui-icon { display:none; }
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer .panel-back {
     display:inline-flex;
     gap:4px;
     align-items:center;
@@ -262,8 +262,8 @@ body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .inf
   .panel-back .ui-icon { transform:rotate(180deg); width:17px; height:17px; }
 }
 @media (width < 700px) {
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]):has(.info-drawer:not([hidden])) .top { visibility:hidden; }
-  body:is([data-page=process],[data-page=orders],[data-page=order-workspace]) .info-drawer {
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]):has(.info-drawer:not([hidden])) .top { visibility:hidden; }
+  body:is([data-page=process],[data-page=orders],[data-page=order-workspace],[data-page=resources],[data-page=people]) .info-drawer {
     inset:0;
     z-index:4;
     border:none;

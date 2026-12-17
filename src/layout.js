@@ -1,5 +1,5 @@
 import { machines } from './data.js';
-import { shopWorkers, presetOwner } from './shop-duty.js';
+import { shopWorkers, managedStation, managedStationIds } from './shop-duty.js';
 import { localStore, keys } from './services/local-store.js';
 export const layoutKey=keys.layout;
 export const types={mill:'立式加工中心',lathe:'数控车床',qc:'检验工位',rack:'物料货架',cart:'料车',bench:'工作台'};
@@ -26,7 +26,7 @@ export function normalizeLayout(value){
   return value.filter(i=>i&&typeof i.id==='string'&&/^[A-Z]+-[0-9]+$/.test(i.id)&&typeof i.type==='string'&&
     Object.hasOwn(types,i.type)&&[i.x,i.z,i.angle].every(Number.isFinite)&&!ids.has(i.id)&&ids.add(i.id)).map(i=>place({
     id:i.id,type:i.type,name:String(i.name||types[i.type]).slice(0,60),model:String(i.model||'').slice(0,60),device:deviceTypes.includes(i.type),
-    ...(deviceTypes.includes(i.type)&&!presetOwner(i.id)&&typeof i.demoOwner==='string'&&Object.hasOwn(shopWorkers,i.demoOwner)?{demoOwner:i.demoOwner}:{})
+    ...(deviceTypes.includes(i.type)&&!managedStation(i.id)&&typeof i.demoOwner==='string'&&Object.hasOwn(shopWorkers,i.demoOwner)?{demoOwner:i.demoOwner}:{})
   },i.x,i.z,i.angle));
 }
 export function readLayout(){
@@ -41,8 +41,9 @@ export function registerDevices(items){
 export function addElement(items,type,position,source){
   if(!Object.hasOwn(types,type))throw new Error('请选择模型。');
   const prefix={mill:'CNC',lathe:'CNC',qc:'QC',rack:'RACK',cart:'CART',bench:'BENCH'}[type];
-  // Never reuse identifiers from the original equipment, including deleted entries.
-  const number=Math.max(0,...[...items,...defaultLayout()].filter(i=>i.id.startsWith(prefix+'-')).map(i=>Number(i.id.split('-').at(-1))||0))+1;
+  // Removed stations may still have personnel records. A new machine must not inherit them.
+  const ids=[...items,...defaultLayout()].map(item=>item.id).concat(managedStationIds());
+  const number=Math.max(0,...ids.filter(id=>id.startsWith(prefix+'-')).map(id=>Number(id.split('-').at(-1))||0))+1;
   const candidate=position??[[-4,0],[4,0],[-4,-7],[4,7],[0,0]].find(([x,z])=>items.every(item=>Math.hypot(item.x-x,item.z-z)>1.7))??[0,0];
   return place({id:prefix+'-'+String(number).padStart(2,'0'),type,name:source?.name??types[type],model:source?.model??'',device:deviceTypes.includes(type)},candidate[0],candidate[1],source?.angle??0);
 }

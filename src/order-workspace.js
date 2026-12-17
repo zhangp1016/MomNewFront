@@ -1,3 +1,4 @@
+import {shortcut} from './assistant/surface.js';
 import {table} from './engineering/ui.js';
 import {versionsDelivery,drawingField,deliveryTrace} from './engineering/change-view.js';
 import { icon } from './surfaces.js';
@@ -152,6 +153,7 @@ export function orderWorkspace(order,tab,{badge,button,linked,progress,orderLabe
     meta:`<p>${esc(order.customer)}${order.customerNumber?' · '+esc(order.customerNumber):''}</p>
       ${order.remarks?`<p>${esc(order.remarks)}</p>`:''}`,
     tools:`<div class="order-work-header-progress"><span>${order.items?'报工合格':'合格进度'}</span><strong>${orderLabel(order)}</strong>${progress(order)}</div>
+      ${shortcut('分析交付','这单还能交付多少件？')}
       ${order.items?.some(i=>i.requirement)?`<button class="ui-secondary" data-action="eng-reorder" data-id="${esc(order.id)}">${icon('copy')}返单</button>`:''}
       ${linked(order).length?`<button class="ui-secondary" data-action="locate" data-id="${esc(order.id)}">${icon('locate')}车间定位</button>`:''}`
   });

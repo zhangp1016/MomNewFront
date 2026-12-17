@@ -1,3 +1,5 @@
+import {identityStamp} from '../services/access.js';
+
 // Receipt, controlled revision and original file have separate lifetimes.
 export const documentTypes=Object.freeze({
   drawing:'客户图纸',route:'工艺路线',program:'加工程序',fixture:'装夹示意',
@@ -5,7 +7,7 @@ export const documentTypes=Object.freeze({
 });
 export const uid=prefix=>prefix+'-'+crypto.randomUUID();
 export const byId=(rows,id)=>rows.find(row=>row.id===id);
-export const audit=person=>({actor:person.actor,roleId:person.id,at:new Date().toISOString()});
+export const audit=(person,right)=>({...identityStamp(person,right),at:new Date().toISOString()});
 export function required(value,label){
   if(typeof value!=='string'||!value.trim())throw new Error('请填写'+label+'。');
   return value.trim();

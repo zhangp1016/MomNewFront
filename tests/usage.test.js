@@ -6,6 +6,7 @@ import {updateBatchTask,deliveryStatus} from '../src/order-fulfillment.js';
 import {validOrders} from '../src/services/records.js';
 import {acquire,exchange,configureResources,gaugeEvidence,readiness} from '../src/resources/usage.js';
 import {usesOf,onHand} from '../src/resources/library.js';
+import {initialDirectory,profileOf} from '../src/personnel/directory.js';
 
 const operator={actor:'王师傅',time:'2026-12-16 14:00'};
 const request=(resourceId,assetId,quantity=1)=>({resourceId,assetId,quantity,perPiece:true});
@@ -26,6 +27,18 @@ async function execute(){
   order.items[0].batches[0]=active;
   return {state,order,active,pkg};
 }
+test('车间主管兼任操作工时，开工领用按操作工身份追溯',async()=>{
+  const {state,order,batch}=await ready();
+  const person=profileOf(initialDirectory(),'p5');
+  const issued=acquire(state,[order],batch,batch.operations[0],picked,person,person.actor);
+  assert.equal(issued.uses.length,picked.length);
+  for(const use of issued.uses){
+    assert.equal(use.personId,person.id);
+    assert.equal(use.roleId,'operator');
+    assert.deepEqual(use.roleIds,['lead','operator']);
+  }
+});
+
 test('下达锁定规格但不预占，库存未知或不足、跳过领用均不能开工',async()=>{
   const {state,order,batch}=await ready();
   assert.equal(usesOf([order]).length,0);

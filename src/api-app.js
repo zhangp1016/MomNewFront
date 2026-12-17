@@ -5,19 +5,27 @@ import './order-cockpit.css';
 import './styles/controls.css';
 import './styles/navigation.css';
 import './styles/readonly.css';
+import './assistant/surface.css';
+import {mountAssistant} from './assistant/surface.js';
+import {apiContext,askApi} from './assistant/readonly.js';
 import {createReader,apiError,ApiError} from './services/http.js';
+import {changeSession} from './services/session.js';
 import {canRead,createApiRepository} from './services/api-repository.js';
 import {updateSteps} from './components/controls.js';
 import {recordTitles} from './pages/engineering-readonly.js';
-import {modules,header,scopeBar,loading,errorState,renderList,renderRecord} from './pages/readonly.js';
+import {modules,header,scopeBar,loading,sessionEntry,errorState,renderList,renderRecord} from './pages/readonly.js';
 
 export function mountApi({source,locked}){
   const app=document.querySelector('#app');
   document.querySelector('#world')?.remove();
   document.title='MiniMOM · '+(source==='sample'?'只读接口样例':'只读接口预览');
   document.body.dataset.page='readonly';
-  const api=createApiRepository(createReader({samples:source==='sample'}));
-  const compact=matchMedia('(max-width:760px)');
+  let sessionMode=null,authenticated=false,loginWarning='',changing=false;
+  const displaySource=()=>sessionMode==='preview'?'preview':source;
+  const api=createApiRepository(createReader({samples:source==='sample',onIdentity(mode,ok){
+    sessionMode=mode;authenticated=!!mode&&ok;
+  }}));
+  const compact=matchMedia('(max-width:1030px)');
   const filters=()=>({filter:'全部',stageFilter:'all',metric:'all',customer:'',orderSort:'due'});
   let options={...filters(),offset:0,orderView:compact.matches?'table':'board',filtersOpen:false};
   let person=null,view='orders',page=null,stack=[],failed=null,retry=null,loadingText='';
@@ -28,6 +36,18 @@ export function mountApi({source,locked}){
   const place=()=>({top:body()?.scrollTop??0,left:board()?.scrollLeft??0,focus:document.activeElement?.dataset.id});
   const steps=()=>{if(body())updateSteps(body(),board());};
   const active=()=>stack.at(-1);
+  const assistantScope=()=>apiContext({person,view,active:active(),page,source:displaySource(),stale,busy:!!loadingText||!!failed});
+  const assistant=mountAssistant({
+    context:assistantScope,
+    answer:(q,anchor,signal)=>askApi({person,api,view,options,orderId:assistantScope().orderId},q,anchor,signal),
+    resetSession:start,
+    act:({kind,id})=>{
+      if(kind==='order'){if(active()?.kind!=='order'||active().item.id!==id)open('order',id);return;}
+      if(!canRead(person,id))return;
+      if(kind==='exceptions')Object.assign(options,filters(),{metric:'exception'});
+      if(['exceptions','module'].includes(kind)){view=id;loadList();}
+    }
+  });
   function restore(position){
     if(!position)return;
     body().scrollTop=position.top;
@@ -42,11 +62,12 @@ export function mountApi({source,locked}){
     document.documentElement.dataset.theme=light?'light':'dark';
     document.querySelector('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim();
     const busy=Boolean(loadingText);
-    const root=header({person,view,source,locked,light});
+    const root=header({person,view,source:displaySource(),locked,light,managed:authenticated&&!changing});
     const context=person?scopeBar(person,busy||failed?null:active()?.asOf??page?.asOf,busy):'';
     const current=modules.find(([id])=>id===view);
     const list=!busy&&!failed&&!active();
-    const content=busy?loading(loadingText):failed?errorState(failed,{
+    const content=busy?loading(loadingText):
+      failed?.code==='session'&&sessionMode?sessionEntry(sessionMode,loginWarning):failed?errorState(failed,{
       back:page&&person?(active()?'返回'+recordTitles[active().kind]:'返回列表'):'',
       clearFilters:person&&view==='orders'&&!page&&Object.entries(filters()).some(([key,value])=>options[key]!==value),
       offerSample:import.meta.env.DEV&&!locked&&source==='api'&&!person
@@ -61,6 +82,7 @@ export function mountApi({source,locked}){
       }
       body().querySelectorAll('.row-actions').forEach(el=>el.replaceChildren());
     }
+    for(const button of app.querySelectorAll('[data-ask]'))button.disabled=busy||stale||!!failed;
     restore(position);
     steps();
     board()?.addEventListener('scroll',steps,{passive:true});
@@ -84,6 +106,10 @@ export function mountApi({source,locked}){
       retry=retryAction;
       if(['session','forbidden'].includes(failed.code)){
         clearScope();retry=start;
+        if(failed.code==='session'){
+          authenticated=false;
+          loginWarning=changing?'登录码无效、已使用或已过期，请重新获取。':'';
+        }
       }
     }
     if(controller!==current)return;
@@ -92,6 +118,7 @@ export function mountApi({source,locked}){
     if(!position||failed)body().focus({preventScroll:true});
   }
   function clearScope(){
+    assistant.clear();
     stale=false;person=page=null;stack=[];
     options={...options,...filters(),type:'',offset:0};
   }
@@ -104,7 +131,7 @@ export function mountApi({source,locked}){
       if(signal.aborted)return;
       const next=canRead(user,view)?view:modules.find(([id])=>canRead(user,id))?.[0];
       if(!next)throw new ApiError('forbidden');
-      const same=prior?.id===user.id&&prior.workshop.id===user.workshop.id&&
+      const same=prior?.id===user.id&&prior.workshop.id===user.workshop.id&&prior.scopeRevision===user.scopeRevision&&
         JSON.stringify(prior.stationIds)===JSON.stringify(user.stationIds)&&JSON.stringify(prior.grants)===JSON.stringify(user.grants);
       const criteria=same?filtersBefore:options;
       // A partially deployed backend may serve tasks before orders. Keep the other
@@ -131,6 +158,39 @@ export function mountApi({source,locked}){
       person=user;view=next;page=result;stack=records;options=criteria;stale=previous;
     },start,position);
   }
+  // A different tab can replace the HttpOnly session. Discard its predecessor's data first.
+  const channel=source==='api'&&typeof BroadcastChannel==='function'?new BroadcastChannel('minimom-session-v1'):null;
+  channel?.addEventListener('message',()=>{
+    if(!sessionMode||changing)return;
+    clearScope();start();
+  });
+  async function authenticate(method,code){
+    if(!sessionMode||changing)return;
+    changing=true;loginWarning='';
+    clearScope();
+    try{
+      await request(method==='POST'?'登录信息':'退出结果',
+        signal=>changeSession(method,sessionMode,code,signal),()=>{
+          authenticated=false;
+          channel?.postMessage('refresh');
+          start();
+        },method==='DELETE'?()=>authenticate('DELETE'):start);
+    }finally{
+      changing=false;
+      if(!loadingText){
+        render();app.querySelector('#session-entry input')?.focus();
+      }
+    }
+  }
+  app.addEventListener('submit',event=>{
+    if(event.target.id!=='session-entry')return;
+    event.preventDefault();
+    const input=event.target.elements.ticket;
+    const code=input?.value.trim();
+    if(input)input.value='';
+    if(sessionMode==='ticket'&&!code){input.focus();return;}
+    authenticate('POST',code);
+  });
   function loadList(more=false){
     const previous=more?page:null;
     const position=more?place():null;
@@ -171,6 +231,7 @@ export function mountApi({source,locked}){
     const control=event.target.closest('[data-action]');
     if(!control||control.disabled)return;
     const {action,id}=control.dataset;
+    if(action==='sign-out'){authenticate('DELETE');return;}
     if(action==='theme'){light=!light;render(place());app.querySelector('[data-action=theme]').focus();return;}
     if(action==='retry'){retry?.();return;}
     if(action==='refresh'){start();return;}
@@ -198,7 +259,7 @@ export function mountApi({source,locked}){
     rerender(control,position);
   });
   document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&(stack.length||failed))back();
+    if(event.key==='Escape'&&!document.querySelector('#mom-assistant[open]')&&(stack.length||failed))back();
   });
   window.addEventListener('resize',steps);
   compact.addEventListener('change',event=>{

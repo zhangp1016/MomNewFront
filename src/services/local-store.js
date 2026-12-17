@@ -3,6 +3,7 @@ const requested=new URLSearchParams(globalThis.location?.search).get('case');
 export const pilot=['valve','valve-ready'].includes(requested)?requested:null;
 export const namespaced=key=>pilot?'minimom-'+pilot+':'+key:key;
 const rawKeys={
+  people:'workshop-people-v1',
   engineering:'workshop-engineering-v1',
   orders:'workshop-orders-v1',
   versions:'workshop-process-versions-v1',
@@ -12,7 +13,7 @@ const rawKeys={
   layout:'workshop-layout-v1'
 };
 export const keys=Object.freeze(Object.fromEntries(Object.entries(rawKeys).map(([id,key])=>[id,namespaced(key)])));
-const titles={engineering:'技术资料与资源',orders:'订单',versions:'工艺版本',catalog:'产品档案',categories:'产品分类',report:'终检记录',layout:'车间布局'};
+const titles={people:'人员与工位',engineering:'技术资料与资源',orders:'订单',versions:'工艺版本',catalog:'产品档案',categories:'产品分类',report:'终检记录',layout:'车间布局'};
 
 export function createLocalStore(resolve=()=>globalThis.localStorage){
   // Keep the exact bytes that built the screen. Never save over a newer tab or a damaged record.

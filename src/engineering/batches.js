@@ -73,7 +73,7 @@ export function dispatchBatch(state,item,batchId,expected,current,machines,perso
   const prepared={...item,processVersionId:pkg.id,operations:packageOperations(pkg)};
   const released=byId(releaseItemBatch(prepared,batchId,current).batches,batchId);
   const locked={...released,requirement:structuredClone(requirement),packageId:pkg.id,
-    lock:{...audit(person),code:pkg.code,drawing:pkg.drawing,route:pkg.route,
+    lock:{...audit(person,'orders.plan'),code:pkg.code,drawing:pkg.drawing,route:pkg.route,
       planId:pkg.planId,setups:structuredClone(pkg.setups||[]),revisionIds:pkg.manifest.map(d=>d.revisionId)}};
   return {...item,batches:item.batches.map(b=>b===batch?locked:b)};
 }

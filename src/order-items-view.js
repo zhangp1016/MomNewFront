@@ -5,7 +5,7 @@ import { dutyOwner } from './shop-duty.js';
 
 export function dutyNotice(item){
   const missing=new Set((item.operations??[]).map(op=>op.machine).filter(id=>id&&!dutyOwner(id)));
-  return missing.size?`<p class="duty-notice">${esc([...missing].join('、'))} 暂无演示负责人，请在车间布局的设备属性中分配，方便现场人员领取任务。</p>`:'';
+  return missing.size?`<p class="duty-notice">${esc([...missing].join('、'))} 暂无负责人，请联系管理员在「人员管理 → 工位分配」中指定负责人。</p>`:'';
 }
 
 // The live summary belongs to the same draft as the input, including across partial redraws.

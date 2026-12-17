@@ -19,7 +19,8 @@ export default defineConfig(({mode})=>{
       name:'application-version',
       transformIndexHtml(html){
         const {version}=JSON.parse(readFileSync(packageFile,'utf8'));
-        return html.replace('__MOM_VERSION__',version);
+        const tag=apiOnly?'<meta name="minimom-client" content="api">':'';
+        return html.replace('__MOM_VERSION__',version).replace('</head>',tag+'</head>');
       }
     }],
     build:mode==='offline'

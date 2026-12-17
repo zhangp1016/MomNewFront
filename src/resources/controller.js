@@ -33,26 +33,43 @@ export function resourceController({get,surfaces,save,openResources}){
     else if(action==='eng-spec-detail'||action==='eng-resource-search'){
       view.specId=id;
       if(action==='eng-resource-search')Object.assign(view,{type:'',filter:'',query:''});
-    }else if(action==='eng-spec-close')view.specId=null;
-    else return false;
+    }else if(action==='eng-spec-close'){
+      const selected=view.specId;
+      view.specId=null;
+      openResources();
+      const rows=document.querySelectorAll('#resources .rs-name');
+      const button=[...rows].find(row=>row.dataset.id===selected)??document.getElementById('resource-query');
+      button.focus({preventScroll:true});
+      button.scrollIntoView({block:'nearest',inline:'nearest'});
+      return true;
+    }else return false;
     openResources();
-    if(action==='eng-spec-detail'||action==='eng-resource-search')
-      document.querySelector('[data-action="eng-spec-close"]')?.focus({preventScroll:true});
+    if(view.specId)document.querySelector('#resource-detail .panel-close')?.focus({preventScroll:true});
     return true;
   }
   function render(panel){
     const main=panel.querySelector('.rs-main');
     const scroll=main?.scrollTop||0;
-    panel.innerHTML=resourceView(get(),view);
+    const ctx=get();
+    let {list,detail}=resourceView(ctx,view);
+    // A saved change can move the selected resource out of the active results.
+    if(view.specId&&!detail&&(view.filter||view.query)){
+      Object.assign(view,{filter:'',query:''});
+      ({list,detail}=resourceView(ctx,view));
+    }
+    panel.innerHTML=list;
     panel.querySelector('.rs-main').scrollTop=scroll;
+    return detail;
   }
   function filter(el){
     const isQuery=el.id==='resource-query';
     if(!isQuery&&el.id!=='resource-filter')return false;
     const pos=el.selectionStart;
     view[isQuery?'query':'filter']=el.value;
-    view.specId=null;
-    render(document.getElementById('resources'));
+    if(view.specId){
+      view.specId=null;
+      openResources();
+    }else render(document.getElementById('resources'));
     const next=document.getElementById(el.id);
     next.focus({preventScroll:true});
     if(isQuery)next.setSelectionRange(pos,pos);
@@ -62,9 +79,17 @@ export function resourceController({get,surfaces,save,openResources}){
     if(field.form?.dataset.engineering==='spec'&&field.name==='type')
       field.form.querySelector('[data-spec-fields]').innerHTML=specFields(field.value);
   },handles:command=>Object.hasOwn(changes,command),async execute(command,id,fields){
-    const specId=await save(command==='calibrate'?'quality.decide':'resources.edit',(s,p)=>changes[command](s,id,fields,p));
-    Object.assign(view,{specId,type:byId(get().state.resources,specId).type,filter:'',query:''});
+    const specId=await save(command==='calibrate'?'gauges.calibrate':command==='asset'?'assets.edit':'resources.edit',(s,p)=>changes[command](s,id,fields,p));
+    view.specId=specId;
+    if(command==='spec'&&!id)view.type=byId(get().state.resources,specId).type;
     surfaces.closeEditor();openResources();
+    if(command==='asset'&&!id){
+      const ledger=document.querySelector('#resource-detail [data-section=production]');
+      if(ledger){
+        ledger.open=true;
+        ledger.querySelector('.rs-asset:last-child')?.scrollIntoView({block:'nearest'});
+      }
+    }
     return '资源档案已更新';
   }};
 }

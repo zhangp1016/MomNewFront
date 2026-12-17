@@ -1,7 +1,8 @@
 import {emptyEngineering,withResources,validEngineering,editEngineering} from '../engineering/store.js';
 import {identify,identifyOrder} from '../product-identity.js';
 import {localStore,serializedWrite,pilot} from './local-store.js';
-import {commandRights,requireGrant} from './access.js';
+import {commandRights,identityStamp,requireGrant} from './access.js';
+import {changeDirectory,initialDirectory,validDirectory} from '../personnel/directory.js';
 import {snapshot,readReport,persistReport} from '../data.js';
 import {loadOrders,persistOrders,loadVersions,persistVersions,processTransition} from '../workflow.js';
 import {loadCatalog,persistCatalog,productReference} from '../catalog.js';
@@ -12,8 +13,8 @@ const orderRights=new Set(['changes.manage','orders.plan','quality.decide','deli
 function stamp(entity,person,details={}){
   if(!entity.history?.length)return entity;
   const history=entity.history.slice();
-  history[history.length-1]={...history.at(-1),id:crypto.randomUUID(),actor:person.actor,
-    roleId:person.id,recordedAt:new Date().toISOString(),...details};
+  history[history.length-1]={...history.at(-1),id:crypto.randomUUID(),...identityStamp(person),
+    recordedAt:new Date().toISOString(),...details};
   return {...entity,history};
 }
 
@@ -37,8 +38,9 @@ export function createDemoRepository(identity){
     return serializedWrite(()=>{
       const person=identity();
       requireGrant(person,right);
-      if(person.id!==requested.id)throw new Error('演示角色已切换，请重新提交。');
-      return work(person);
+      if(person.id!==requested.id)throw new Error('账号已切换，请重新提交。');
+      if(person.roleIds)localStore.check('people');
+      return work({...person,actionRight:right});
     });
   }
   return {
@@ -49,9 +51,21 @@ export function createDemoRepository(identity){
       return {engineering,report,custom,current:current.map(o=>identifyOrder(o,catalog)),
         versions:versions.map(v=>identify(v,catalog)),categories,catalog,layout:readLayout()};
     },
+    people:{
+      load:()=>localStore.read('people',initialDirectory,validDirectory),
+      async change(directory,request,context,confirmHandover){
+        const result=changeDirectory(directory,request,identity(),context);
+        // Validate first. No write lock is held while waiting for the operator.
+        if(result.handovers.length&&!await confirmHandover?.(result.handovers))return null;
+        return commit('people.manage',()=>{
+          localStore.write('people',result.next,'layout','orders','report');
+          return result;
+        });
+      }
+    },
     engineering:{
       change(state,right,command){
-        if(!['drawings.receive','products.edit','versions.review','versions.publish','quality.decide','resources.edit'].includes(right))
+        if(!['drawings.receive','products.edit','versions.review','versions.publish','quality.decide','resources.edit','assets.edit','gauges.calibrate'].includes(right))
           throw new Error('技术资料操作权限未定义。');
         return commit(right,person=>{
           localStore.check('engineering','catalog','versions','orders','report','layout');

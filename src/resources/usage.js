@@ -69,7 +69,7 @@ function startUse(state,op,r,asset,quantity,person,actor,reason){
   return {id:uid('use'),taskId:op.taskId,operationId:op.operationId,resourceId:r.resourceId,assetId:asset.id,code:asset.code,
     type:r.type,station:asset.station,quantity,unit:r.unit,consumed:r.mode!=='serial',
     source:asset.source,certificate:asset.certificate,configId:config?.id,configVersion:config?.version,
-    setupId:op.setupId||null,setupIds:op.setupIds||[],spec:r.code,...audit(person),operator:actor,reason};
+    setupId:op.setupId||null,setupIds:op.setupIds||[],spec:r.code,...audit(person,'tasks.report'),operator:actor,reason};
 }
 export function acquire(state,orders,batch,op,rows,person,actor,reason=''){
   const requirements=liveRequirements(op);

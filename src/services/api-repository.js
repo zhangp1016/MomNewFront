@@ -33,11 +33,12 @@ function append(page,previous,key){
 }
 
 export function createApiRepository(read=createReader()){
+  const scoped=person=>(parts,opts)=>read(parts,{...opts,scope:person.scopeRevision});
   const pageOf=async(person,view,endpoint,query,parser,signal,previous)=>{
     const parts=[...path(person,view),endpoint];
-    const key=JSON.stringify([person.id,person.workshop.id,view,query]);
+    const key=JSON.stringify([person.id,person.workshop.id,person.scopeRevision,view,query]);
     if(previous&&(!previous.nextCursor||key!==previous.key))throw new ApiError('conflict');
-    const data=await read(parts,{signal,query:{...query,limit:36,cursor:previous?.nextCursor,snapshotId:previous?.snapshotId}});
+    const data=await scoped(person)(parts,{signal,query:{...query,limit:36,cursor:previous?.nextCursor,snapshotId:previous?.snapshotId}});
     return append(collection(data,person,parser),previous,key);
   };
   return {
@@ -62,7 +63,7 @@ export function createApiRepository(read=createReader()){
       }
       const {scope,query}=orderCriteria(options);
       const page=await pageOf(person,view,'orders',query,orderRow,signal,previous);
-      const aggregate=previous?.aggregate??summary(await read([...path(person,view),'orders','summary'],
+      const aggregate=previous?.aggregate??summary(await scoped(person)([...path(person,view),'orders','summary'],
         {signal,query:{...scope,snapshotId:page.snapshotId}}),person);
       if(page.snapshotId!==aggregate.snapshotId)throw new ApiError('conflict');
       const matched=options.metric==='all'?aggregate.scopeCount:aggregate.counts[options.metric];
@@ -78,10 +79,10 @@ export function createApiRepository(read=createReader()){
         today:dateIndex(person.workshop.businessDate)}};
     },
     async get(person,view,id,signal){
-      if(Object.hasOwn(engineeringReads,view))return readEngineering(read,path(person,view),view,id,person,signal);
+      if(Object.hasOwn(engineeringReads,view))return readEngineering(scoped(person),path(person,view),view,id,person,signal);
       if(view!=='order'&&view!=='version')throw new ApiError('forbidden');
       const parts=[...path(person,view),view==='order'?'orders':'versions',id];
-      return detail(await read(parts,{signal}),person,id,view==='order'?orderDetail:version);
+      return detail(await scoped(person)(parts,{signal}),person,id,view==='order'?orderDetail:version);
     }
   };
 }

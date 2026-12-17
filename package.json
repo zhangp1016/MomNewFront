@@ -8,6 +8,7 @@
     "check:panorama": "node scripts/check-panorama.mjs",
     "check:engineering": "node scripts/check-engineering.mjs",
     "check:frontend": "node scripts/check-frontend.mjs",
+    "check:service": "node scripts/check-engineering.mjs --service",
     "build": "vite build",
     "build:api": "vite build --mode api --outDir dist-api",
     "preview": "vite preview",

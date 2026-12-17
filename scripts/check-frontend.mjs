@@ -26,7 +26,7 @@ async function target(){
   for(const file of await readdir(assets))files.set('/assets/'+file,await readFile(new URL(file,assets)));
   if(locked){
     const bundle=[...files.values()].map(bytes=>bytes.toString()).join('');
-    assert.doesNotMatch(bundle,/MO-0248|SO-1216-01|workshop-orders-v1|__minimom_samples|CNC-01|product-samples/);
+    assert.doesNotMatch(bundle,/MO-0248|SO-1216-01|workshop-orders-v1|workshop-people-v1|minimom-account-v1|__minimom_samples|CNC-01|product-samples/);
   }
   server=createServer((req,res)=>{
     const path=req.url.split('?')[0],file=files.get(path);
@@ -52,25 +52,25 @@ async function open(){
   const field=async(selector,pairs)=>{
     for(const [name,value] of Object.entries(pairs))await q(selector+` [name="${name}"]`).first().fill(String(value));
   };
-  const role=async id=>{
-    await go('demo-role');
-    await q(`#demo-role [value="${id}"]`).check();
-    await q('#demo-role [type=submit]').click();
-    await q('#demo-role').waitFor({state:'hidden'});
+  const account=async code=>{
+    await go('account');
+    await go('account-switch');
+    await q('#account-options button').filter({has:q('small').filter({hasText:code})}).first().click();
+    await q('#account-picker').waitFor({state:'hidden'});
   };
   const waitText=text=>page.getByText(text,{exact:true}).filter({visible:true}).first().waitFor();
-  return {page,q,go,nav,field,role,waitText};
+  return {page,q,go,nav,field,account,waitText};
 }
 
 async function demo(url,freeze){
-  const {page,q,go,nav,field,role,waitText}=await open();
+  const {page,q,go,nav,field,account,waitText}=await open();
   await page.goto(url);
   await q('header.top').waitFor();
   assert.equal(await q('meta[name=application-version]').getAttribute('content'),version);
-  await role('viewer');
+  await account('G001');
   await nav('orders');
   assert(await q('[data-action=new-order]').first().isDisabled());
-  await role('technician');
+  await account('G003');
   await nav('process');
   await go('open-approval-queue');
   await go('approval-filter','all');
@@ -85,14 +85,14 @@ async function demo(url,freeze){
   const approval=q('[data-action=pv-approve]');
   await approval.waitFor();
   assert(await approval.isDisabled());
-  await role('reviewer');
+  await account('G002');
   await go('pv-approve');
   await q('#workflow-error').filter({hasText:'复核意见'}).waitFor();
   await q('#review-note').fill('核对版本差异，仅供演示');
   await go('pv-approve');
   await go('pv-publish');
   await q('[data-action=fork-process]').waitFor();
-  await role('planner');
+  await account('G004');
   await nav('orders');
   await go('new-order');
   await field('#order-editor',{customer:'集成验收厂',due:'2027-01-15',product:'精密轴承座',quantity:6});
@@ -117,7 +117,7 @@ async function demo(url,freeze){
   await go('release-batch');
   await go('release-batch');
   await q('[data-action=release-batch]:visible').first().waitFor({state:'hidden'});
-  await role('operator');
+  await account('G008');
   await nav('operator');
   const report=async(quantity,held)=>{
     await field('.partial-report',{quantity,held});
@@ -134,7 +134,7 @@ async function demo(url,freeze){
   };
   await go('production-task',oid);
   await report(4,freeze?0:1);
-  await role('all');
+  await account('admin');
   if(freeze){
     await orderTab('quality');
     if(!await q('.inspection-record-form').first().isVisible())await q('.inspection-record summary').first().click();
@@ -212,6 +212,7 @@ async function demo(url,freeze){
   else assert.equal(order.deliveries.reduce((sum,d)=>sum+d.quantity,0),6);
   const published=saved.versions.find(v=>v.id===order.items[0].processVersionId);
   assert(published&&published.history.at(-1).roleId==='reviewer');
+  assert.equal(published.history.at(-1).personId,'p2');
   assert(published.history.at(-1).fileIds.every(id=>published.files.some(f=>f.id===id)));
   await page.close();
   console.log('OK ·',freeze?'实测冻结、部分交付、首页待办复核、手机列表':'分角色审批、分批下达、判定、跨班报工、交付与刷新');
@@ -241,6 +242,11 @@ async function apiChecks(url){
     if(state==='denied'&&key.startsWith('orders/ord-'))return route.fulfill({status:403,body:'internal message'});
     if(state==='partial'&&key==='orders')return route.fulfill({status:503});
     if(state==='filter'&&key==='orders'&&uri.searchParams.has('customerId'))return route.fulfill({status:422});
+    if(key==='me')samples.me.scopeRevision=(state==='file-change'?'b':'a').repeat(64);
+    if(state==='file-change'&&key==='orders'){
+      assert.equal(request.headers()['x-minimom-scope'],'b'.repeat(64));
+      return route.abort('internetdisconnected');
+    }
     if(state==='next-day'&&key==='me')samples.me.workshop.businessDate='2026-12-17';
     if((state==='refresh-down'||state==='next-day')&&key==='orders')return route.abort('internetdisconnected');
     if(state==='offline')return route.abort('internetdisconnected');
@@ -263,7 +269,7 @@ async function apiChecks(url){
     const text=await q('body').innerText();
     assert.doesNotMatch(text,/MO-0248|CNC-01|新增订单|内部模拟|提交报工|internal message/);
     if(locked)assert.doesNotMatch(text,/返回演示|查看接口样例/);
-    assert.equal(await q('#world,canvas,[data-action="demo-role"]').count(),0);
+    assert.equal(await q('#world,canvas,[data-action="account"],#people,#account-menu').count(),0);
     assert.deepEqual(await page.evaluate(()=>window.businessReads),[]);
   };
   state='partial';
@@ -312,6 +318,11 @@ async function apiChecks(url){
   await waitText('SO-1216-01');
   state='ok';await go('refresh');await waitText('SO-1216-01');
   assert.equal(await q('.api-stale').count(),0);
+  await go('order','ord-26');await go('version','version-5');await waitText('端盖工艺卡.pdf');
+  state='file-change';await go('refresh');await waitText('连接失败');
+  assert.equal(await q('.api-stale,.cockpit-card').count(),0);
+  assert.doesNotMatch(await q('body').innerText(),/北辰传动|端盖工艺卡|SO-1216/);
+  state='ok';await go('retry');await waitText('SO-1216-01');
   state='next-day';await go('refresh');await waitText('连接失败');
   assert.equal(await q('.api-stale,.cockpit-card').count(),0);
   assert(!/北辰传动|SO-1216/.test(await q('body').innerText()));

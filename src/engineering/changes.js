@@ -59,7 +59,7 @@ export function confirmImpact(state,item,{drawingId,choices,evidence,note},perso
     return {...b,proposedPackageId:null,requirement:{...b.requirement,drawingId,drawing:drawing.version,
       revision:(b.requirement.revision??1)+1,changeId:id}};
   });
-  const change={id,drawingId,drawing:drawing.version,evidence:evidence.trim(),note:note.trim(),actions,...audit(person)};
+  const change={id,drawingId,drawing:drawing.version,evidence:evidence.trim(),note:note.trim(),actions,...audit(person,'changes.manage')};
   return {...item,batches,changes:[...(item.changes??[]),change]};
 }
 

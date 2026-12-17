@@ -1,3 +1,4 @@
+import {shortcut} from './assistant/surface.js';
 import {usagePanel} from './resources/usage-view.js';
 import {basisFor} from './engineering/batches.js';
 import { filterTasks, workFiles, reportBalance } from './shop-tasks.js';
@@ -54,7 +55,7 @@ function taskCard(task,actor,canReport){
   </article>`;
 }
 
-export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview,group='all',doneOpen=false,monitorVisit=null,canReport=true,canReset=true}){
+export function renderOperatorWorkspace({tasks,machines,actor,station,query,selected,report,notice,preview,group='all',doneOpen=false,monitorVisit=null,canReport=true,canReset=true,canChooseActor=false}){
   const {stations,visible}=filterTasks(tasks,machines,actor,station,query);
   const task=(monitorVisit?.key===selected?tasks:visible).find(entry=>entry.key===selected);
   const messages=`<p id="site-notice" role="status">${esc(notice)}</p><p id="task-error" role="alert"></p>`;
@@ -63,8 +64,8 @@ export function renderOperatorWorkspace({tasks,machines,actor,station,query,sele
   const extra=stations.map(m=>m.id).filter(id=>!assigned.includes(id));
   const headline=`<header class="site-header page-title">
     <div><h1>现场任务</h1><p>${esc(actor)} · 负责工位 ${esc(assigned.join('、')||'未分配')}${extra.length?' · 接班 '+esc(extra.join('、')):''}</p></div>
-    <label class="site-actor">${icon('person')}切换演示人员
-      <select id="site-actor">${Object.keys(shopWorkers).map(name=>`<option ${name===actor?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
+    ${canChooseActor?`<label class="site-actor">${icon('person')}人员视角
+      <select id="site-actor">${Object.keys(shopWorkers).map(name=>`<option ${name===actor?'selected':''}>${esc(name)}</option>`).join('')}</select></label>`:''}
   </header>
   <div class="site-toolbar page-filters">
     <label>工位<select id="site-station"><option value="">我的工位</option>
@@ -84,7 +85,8 @@ export function renderOperatorWorkspace({tasks,machines,actor,station,query,sele
       <summary>${icon('done')}${title}<small>${items.length} 项</small>${icon('chevron')}</summary>${content}</details>`;
     return `<section class="site-group" data-group="${key}">${sectionTitle(symbol,title,items.length+' 项')}${content}</section>`;
   };
-  if(!visible.length)return headline+metrics+emptyState('没有匹配的任务',station||query?'可以清除工位和关键词筛选。':'当前人员暂无分派任务。','tasks',
+  if(!visible.length)return headline+metrics+emptyState('没有匹配的任务',station||query?'可以清除工位和关键词筛选。':
+    !canReport?'当前账号未分配操作工角色，可在个人信息中查看职责。':assigned.length?'当前人员暂无分派任务。':'尚未分配工位，请联系管理员。','tasks',
     station||query?actionButton('查看全部任务','site-clear'):'');
   if(group!=='all')return headline+metrics+bucket(groups.find(entry=>entry.key===group));
   return headline+metrics+bucket(groups[0])+`<div class="site-list-grid">${bucket(groups[1])}${bucket(groups[2])}</div>`+bucket(groups[3]);
@@ -103,8 +105,8 @@ function taskDetail(task,actor,report,preview,messages,monitorVisit,canReport,ca
   const action=monitorVisit?`<p class="site-empty">${esc(task.reason??taskState(task))}</p>
     <p class="site-balance">从设备全景查看当前任务，仅供核对。报工和交接请从现场任务进入。</p>`:showReport?reportForm(task):task.group==='ready'&&canWrite?command(task,'开工'):
     task.group==='done'?`<p class="site-complete-quantity">已报工 <strong>${task.op.done} / ${task.quantity}</strong> 件</p>`:
-    `<p class="site-empty">${esc(task.reason??(!task.editable&&!task.demo?'预置任务，仅供查看':!canReport?'当前角色可查看任务。切换至操作员后可处理本人任务。':!canWrite?'当前任务由 '+(taskOwner(task.op)??'其他人员')+' 执行':taskState(task)))}</p>`;
-  return `<div class="work-path">${actionButton(monitorVisit?'返回设备全景':'返回任务列表','site-back','','site-link')}<span>任务详情</span></div>
+    `<p class="site-empty">${esc(task.reason??(!task.editable&&!task.demo?'预置任务，仅供查看':!canReport?'当前账号仅可查看任务。':!canWrite?'当前任务由 '+(taskOwner(task.op)??'其他人员')+' 执行':taskState(task)))}</p>`;
+  return `<div class="work-path">${actionButton(monitorVisit?'返回设备全景':'返回任务列表','site-back','','site-link')}<span>任务详情</span>${shortcut('任务摘要','查看任务进度')}</div>
   <article class="site-detail">
     <header class="site-task-overview">
       <div class="site-task-head"><h1 id="site-task-title" tabindex="-1">${taskTitle(task)}</h1>${statusBadge(task)}</div>

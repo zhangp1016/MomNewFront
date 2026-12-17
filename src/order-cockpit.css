@@ -335,10 +335,12 @@
   .order-filter-toggle.ui-secondary { display:flex; min-height:36px; align-items:center; justify-content:center; gap:6px; }
   .cockpit-filters[data-open=false] { display:none; }
   .cockpit-toolbar:has(.cockpit-filters[data-open=true]) .segmented { order:-1; }
+}
+@container orders (width < 990px) {
   .cockpit-scroll:has(.cockpit-table) { border:0; border-radius:0; background:none; }
   .cockpit-table.data-table { width:100%; min-width:0; display:block; }
   .cockpit-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  .cockpit-table tbody { display:grid; gap:10px; }
+  .cockpit-table tbody { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(322px,100%),1fr)); gap:10px; }
   .cockpit-table.data-table tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:12px; align-items:center; gap:8px 12px;
     border:1px solid var(--panel-rule); border-radius:12px; background:var(--panel-surface); }
   .cockpit-table.data-table tbody tr[data-selected=true] { border-color:var(--icon-accent); }

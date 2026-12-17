@@ -1,3 +1,4 @@
+import {launcher,shortcut} from '../assistant/surface.js';
 import {engineeringRecord,resourceCard,typeFilter} from './engineering-readonly.js';
 import {icon} from '../components/icons.js';
 import {escapeHtml as esc} from '../components/html.js';
@@ -24,15 +25,17 @@ export function clockText(when,person){
     year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(when));
 }
 
-export function header({person,view,source,locked,light}){
+export function header({person,view,source,locked,light,managed=false}){
   const sections=modules.filter(([name])=>canRead(person,name));
   return `<header class="top api-top">
     <div class="brand">${icon('brand')}<span>MiniMOM</span></div>
     ${sections.length?`<nav aria-label="主导航">${sections.map(([name,symbol,label])=>
       `<button data-action="module" data-id="${name}" aria-pressed="${view===name}">${icon(symbol)}${label}</button>`).join('')}</nav>`:'<div></div>'}
     <div class="header-tools">
-      <span class="api-origin">${icon('eye')}${source==='sample'?'接口样例':'接口预览'} · 只读</span>
+      <span class="api-origin">${icon('eye')}${source==='sample'?'接口样例':source==='preview'?'联调样例':'接口预览'} · 只读</span>
+      ${person&&['orders','operator','workshop','order'].some(v=>canRead(person,v))?launcher():''}
       <button data-action="theme" title="切换深浅主题" aria-label="切换深浅主题">${icon(light?'moon':'sun')}</button>
+      ${managed?'<button data-action="sign-out" aria-label="退出登录" title="退出登录">'+icon('signout')+'</button>':''}
       ${locked?'':'<a class="ui-secondary" href="?source=demo">返回演示</a>'}
     </div></header>`;
 }
@@ -44,12 +47,26 @@ export function scopeBar(person,asOf,busy){
     <button class="ui-secondary" data-action="refresh" title="重新读取身份、权限和当前数据" ${busy?'disabled':''}>${icon('reset')}刷新</button>
   </section>`;
 }
+export function sessionEntry(mode,warning=''){
+  const sample=mode==='preview';
+  return `<section class="api-message api-entry">
+    <form id="session-entry" aria-labelledby="session-title" autocomplete="off">
+      <div class="api-message-icon">${icon(sample?'shop':'shield')}</div>
+      <h1 id="session-title">${sample?'车间联调预览':'登录 MiniMOM'}</h1>
+      <p>${sample?'使用独立样例核对订单、工位和生产资料。只读访问，不连接真实设备。':'请输入管理员签发的一次性登录码。'}</p>
+      ${sample?'':`<label>一次性登录码<input type="password" name="ticket" required maxlength="128"
+        autocomplete="one-time-code" spellcheck="false" placeholder="粘贴登录码" /></label>`}
+      ${warning?`<div class="session-error" role="alert">${esc(warning)}</div>`:''}
+      <button class="ui-primary" type="submit">${sample?'进入联调样例':'登录'}${icon('forward')}</button>
+    </form>
+  </section>`;
+}
 export function loading(label){
   return `<div class="api-message" role="status"><div class="api-message-icon">${icon('clock')}</div>
     <h1>正在读取${esc(label)}</h1><div class="api-loading"></div></div>`;
 }
 export function errorState(error,{back='',clearFilters=false,offerSample=false}={}){
-  const labels={session:'需要重新登录',forbidden:'无访问权限',conflict:'数据已更新',notFound:'未找到记录',
+  const labels={session:'需要重新登录',pending:'等待业务模块接入',forbidden:'无访问权限',conflict:'数据已更新',notFound:'未找到记录',
     timeout:'读取超时',offline:'连接失败',format:'数据格式异常',unconfigured:'等待后端接入',html:'等待后端接入',invalid:'筛选条件无效'};
   return `<section class="api-message" role="alert">
     <div class="api-message-icon">${icon(['session','forbidden'].includes(error.code)?'shield':'alert')}</div>
@@ -68,6 +85,7 @@ function stationCard(station,person){
     <strong>${esc(station.name)}</strong>
     <dl>${pair(stale?'上次状态':'运行状态',station.capturedAt||station.live?station.state:'—')}
       ${pair('采集质量',station.quality)}${pair('采集时间',clockText(station.capturedAt,person))}</dl>
+    ${shortcut('核对工位状态',station.code+' 能接下一批吗？')}
   </article>`;
 }
 function productCard(product,person){
@@ -113,7 +131,7 @@ function orderPage(item,person){
   const {order,stage,risks,revision,items}=item;
   return `<header class="page-title"><div>
     <h1>${esc(order.number)} · ${esc(order.name)}</h1><p>${esc(order.customer)} · ${stages.find(s=>s.id===stage).label} · 交期 ${esc(order.due??'待确认')}</p>
-    </div>${badge(order.state)}</header>
+    </div>${shortcut('解释可交付量','这单还能交付多少件？')}${badge(order.state)}</header>
     <div class="api-record-meta">
       ${risks.map(r=>`<span class="cockpit-risk" data-tone="${r.tone}">${esc(r.label)}</span>`).join('')}
       <small>数据修订 ${esc(revision)} · 数量与放行结果由接口提供</small>

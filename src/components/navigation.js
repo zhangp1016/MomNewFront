@@ -1,3 +1,4 @@
+import {launcher} from '../assistant/surface.js';
 import {icon} from './icons.js';
 import {escapeHtml as esc} from './html.js';
 import {orderItems} from '../order-items.js';
@@ -18,15 +19,17 @@ export function topBar(){
       <div class="search-wrap">
         <form class="search" role="search">
           ${icon('search')}
-          <input id="query" type="search" aria-controls="results" autocomplete="off" placeholder="搜索订单、产品、资源" aria-label="搜索订单、设备、产品或资源" aria-keyshortcuts="Control+k Meta+k">
+          <input id="query" type="search" aria-controls="results" autocomplete="off" placeholder="搜索编号或提问" aria-label="搜索订单、设备、产品或资源" aria-keyshortcuts="Control+k Meta+k">
           <kbd aria-hidden="true">Ctrl K</kbd>
         </form>
         <div id="results" role="group" aria-label="搜索结果" hidden></div>
       </div>
-      <button class="demo-profile" data-action="demo-role" aria-haspopup="dialog">${icon('user')}<span>演示</span></button>
+      ${launcher()}
+      <button class="account-trigger" data-action="account" aria-expanded="false" aria-controls="account-menu">${icon('user')}<span>管理员</span></button>
       <button class="theme-toggle" data-action="theme" aria-label="切换深浅主题"></button>
       <button class="layout-entry" data-action="layout-edit" title="编辑车间布局" aria-label="编辑车间布局">${icon('layout')}</button>
     </div>
+    <section id="account-menu" aria-label="账号菜单" hidden></section>
   </header>`;
 }
 

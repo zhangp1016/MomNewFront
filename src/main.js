@@ -1,6 +1,9 @@
+import {mountAssistant,shortcut} from './assistant/surface.js';
+import {isQuestion} from './assistant/answers.js';
+import {demoContext,demoAnswer} from './assistant/demo.js';
 import {confirmImpact,latestDrawing} from './engineering/changes.js';
 import {refreshShipment} from './engineering/change-view.js';
-import {projectOrders,splitItem,dispatchBatch,checkLocked,requestedDrawing,proposeItem,candidates,basisFor} from './engineering/batches.js';
+import {projectBatch,projectOrders,splitItem,dispatchBatch,checkLocked,requestedDrawing,proposeItem,candidates,basisFor} from './engineering/batches.js';
 import {syncRequirements,controlledFields} from './engineering/batch-view.js';
 import {filePreview,documentKinds} from './product-docs.js';
 import {createShowcase,presentationMarkup} from './showcase.js';
@@ -13,10 +16,12 @@ import productSamples from './assets/product-samples.png?url';
 import {categoryPath,categoryIdFor,migrateCatalog,saveCategory,categoryEditor} from './categories.js';
 import './tokens.css';
 import './style.css';
-import {roleEditor,roleControls} from './components/demo-profile.js';
+import {roleControls} from './components/demo-profile.js';
+import {profileOf} from './personnel/directory.js';
+import {localAccount,personnelController} from './personnel/controller.js';
 import {createDemoRepository} from './services/demo-repository.js';
-import {commandRights,formRight,demoProfile,allowed} from './services/access.js';
-import { localStore, pilot, readPreference, savePreference } from './services/local-store.js';
+import {commandRights,formRight,allowed} from './services/access.js';
+import { localStore, namespaced, pilot, readPreference, savePreference } from './services/local-store.js';
 import { mountDataNotice } from './components/data-notice.js';
 import { machines, demoOrder, assignment, snapshot } from './data.js';
 import { escapeHtml, filesFor, downloadFile, editor, operationRow, orderFromForm, transition, appendHistory, processEditor, processFromForm, bindVersion, advanceProductionTask, processTemplate, nextProcessVersion, orderItemRow, itemVersionOptions, readFile, changeOrderItem, bindItemVersion, batchSummary, planItemBatches, releaseItemBatch } from './workflow.js';
@@ -36,7 +41,7 @@ import './quality.css';
 import { saveInspectionDetails } from './inspection-records.js';
 import { measurementRow } from './inspection-view.js';
 import { shopTasks, workFiles, renderOperatorWorkspace, refreshBalance } from './operator-workspace.js';
-import { shopWorkers, taskOwner } from './shop-duty.js';
+import { setDutyDirectory,shopWorkers,taskOwner } from './shop-duty.js';
 import './operator-workspace.css';
 import { deliveryStatus,deliveryRecord, occupiesStation, resolveInspection, updateBatchTask } from './order-fulfillment.js';
 import { renderOrderItems } from './order-items-view.js';
@@ -45,7 +50,7 @@ import { orderWorkspace, showArrangement } from './order-workspace.js';
 import './order-workspace.css';
 import { defaultLayout, place, addElement, types, registerDevices, referencedDevice } from './layout.js';
 import { monitorStatus } from './monitor/signals.js';
-import { matchingTask } from './shop-tasks.js';
+import { filterTasks,matchingTask } from './shop-tasks.js';
 import { mountMonitor } from './monitor/controller.js';
 import {mountSurfaces, panelHeader, editorActions, icon} from './surfaces.js';
 import './surfaces.css';
@@ -66,6 +71,8 @@ import './styles/monitor-analysis.css';
 import './styles/monitor-records.css';
 import './styles/engineering.css';
 import './styles/resources.css';
+import './assistant/surface.css';
+import './personnel/people.css';
 import {liveRequirements,acquire,exchange,gaugeChoices,gaugeEvidence} from './resources/usage.js';
 import {pickedAssets} from './resources/usage-view.js';
 import {searchSpecs} from './resources/view.js';
@@ -73,12 +80,22 @@ import {engineeringController,documentAccess} from './engineering/controller.js'
 import {productIndex} from './engineering/product.js';
 
 const app=document.querySelector('#app');
-let siteActor='张师傅',siteStation='',siteQuery='',siteSelected='',siteNotice='',siteGroup='all',siteDoneOpen=false,siteScroll=0;
-const savedActor=readPreference('workshop-operator-v1');
-if(savedActor&&Object.hasOwn(shopWorkers,savedActor))siteActor=savedActor;
+const actorPreference=namespaced('workshop-operator-v1');
+let siteActor='',siteStation='',siteQuery='',siteSelected='',siteNotice='',siteGroup='all',siteDoneOpen=false,siteScroll=0;
+
 const productSampleUrl=productSamples.startsWith('data:')?URL.createObjectURL(new Blob([Uint8Array.from(atob(productSamples.split(',')[1]),c=>c.charCodeAt(0))],{type:'image/png'})):productSamples;
-let profile=demoProfile('all');
+let profile,accountId=localAccount();
 const business=createDemoRepository(()=>profile);
+let directory=business.people.load();
+function applyDirectory(next){
+  directory=next;
+  setDutyDirectory(directory);
+  profile=profileOf(directory,accountId);
+  const saved=readPreference(actorPreference);
+  siteActor=profile.id==='admin'?(Object.hasOwn(shopWorkers,saved)?saved:
+    Object.hasOwn(shopWorkers,'张师傅')?'张师傅':Object.keys(shopWorkers)[0]??''):profile.actor;
+}
+applyDirectory(directory);
 let {report,custom,current,layout,catalog,categories,versions,engineering}=business.load();
 let pan=false;
 let page='workshop', drawer=null, selectedOrder=null, selectedMachine=null, camera='angle', filter='全部';
@@ -126,7 +143,10 @@ ${workshopOverview()}
 <section id="orders" class="glass" hidden></section>
 <section id="quality-queue" class="workbench" aria-label="质量与异常待办" hidden></section>
 <section id="order-workspace" class="workbench" aria-label="订单详情工作台" hidden></section>
+<aside id="resource-detail" class="info-drawer rs-drawer" aria-label="资源详情" hidden></aside>
 <section id="resources" class="glass" aria-label="制造资源库" hidden></section>
+<aside id="person-detail" class="info-drawer" hidden></aside>
+<section id="people" class="workbench" aria-label="人员管理" hidden></section>
 <section id="process" class="glass" hidden></section><section id="monitor" hidden></section><section id="operator" hidden></section>
 <div id="fallback" class="glass" hidden></div><aside id="model-library" class="layout-panel" aria-label="设备模型库" hidden></aside><div id="layout-toolbar" class="glass" hidden></div><aside id="layout-editor" class="layout-panel" aria-label="元素属性" hidden></aside>
 ${workshopToolbar()}
@@ -149,7 +169,9 @@ async function saveEngineering(right,command){
   refreshOrders();
   return result;
 }
+let assistantRevision=0;
 function refreshOrders(){
+  assistantRevision++;
   current=projectOrders(snapshot(report,custom),engineering,catalog,documentAccess(profile),machines);
 }
 function syncOrderEditor(form){
@@ -216,10 +238,32 @@ const engineeringUI=engineeringController({
 const showRole=roleControls(app);
 showRole(profile);
 const productPane=app.querySelector('#product-detail');
+const resourcePane=app.querySelector('#resource-detail');
 const detail=document.querySelector('#detail'), operator=document.querySelector('#operator');
 const drawerDrafts=inlineDrafts(detail,'.order-line-controls,.order-preparation');
 const taskDrafts=inlineDrafts(operator,'.site-report,#site-handoff');
 const results=document.querySelector('#results'), query=document.querySelector('#query');
+const personnel=personnelController({
+  root:app,surfaces,get:()=>({directory,profile,machines,page}),navigate,showDrawer,hideDrawer,
+  blocked:()=>Boolean(draftLayout||hasUnsavedChanges()||app.querySelector('[aria-busy=true]')),
+  async save(request,confirmHandover){
+    const busy=operatorTasks().filter(t=>t.op.operator&&['执行中','异常'].includes(t.state)).map(t=>t.op.operator);
+    const result=await business.people.change(directory,request,{machines,busy},confirmHandover);
+    if(!result)return null;
+    applyDirectory(result.next);
+    assistant.clear();
+    siteSelected='';siteNotice='';siteStation='';siteQuery='';
+    return result;
+  },
+  switchAccount(id){
+    assistant.clear();query.value='';results.replaceChildren();results.hidden=true;
+    clearMonitorVisit();clearPreview();taskDrafts.reset();drawerDrafts.reset();orderDrafts.reset();
+    siteSelected='';siteGroup='all';siteStation='';siteQuery='';siteNotice='';siteScroll=0;siteDoneOpen=false;
+    accountId=id;applyDirectory(directory);showRole(profile);refreshOrders();
+    if(page==='people')navigate(allowed(profile,'tasks.report')?'operator':'workshop');
+    else render();
+  }
+});
 const orderPage=document.querySelector('#orders'), fallback=document.querySelector('#fallback'), layoutEditor=document.querySelector('#layout-editor');
 const settingsPanel=document.querySelector('#scene-settings');
 const settingsButton=app.querySelector('[data-action=scene-settings]');
@@ -267,9 +311,7 @@ function applyTheme(){
   monitorPage?.refresh();
 }
 function layoutFieldChanged(){
-  const owner=layoutEditor.querySelector('[name=demoOwner]');
-  return Boolean(owner&&!owner.selectedOptions[0]?.defaultSelected)||
-    [...layoutEditor.querySelectorAll('#layout-position input')].some(input=>input.value!==input.defaultValue);
+  return [...layoutEditor.querySelectorAll('#layout-position input')].some(input=>input.value!==input.defaultValue);
 }
 function layoutDirty(){
   return Boolean(draftLayout)&&(layoutFieldChanged()||JSON.stringify(draftLayout)!==JSON.stringify(layout));
@@ -287,11 +329,6 @@ function applyLayoutFields(){
       x,z,Number(data.get('angle')),snapLayout&&(x!==Number(item.x.toFixed(1))||z!==Number(item.z.toFixed(1))));
     if(x===Number(item.x.toFixed(1)))updated.x=item.x;
     if(z===Number(item.z.toFixed(1)))updated.z=item.z;
-    if(data.has('demoOwner')){
-      if(data.get('demoOwner'))updated.demoOwner=data.get('demoOwner');
-      else delete updated.demoOwner;
-      form.querySelectorAll('[name=demoOwner] option').forEach(option=>option.defaultSelected=option.value===data.get('demoOwner'));
-    }
     form.querySelectorAll('input').forEach(field=>field.defaultValue=field.value);
     changeLayout(draftLayout.map(i=>i.id===item.id?updated:i));
   }
@@ -881,14 +918,14 @@ function renderDetail(){
     const body=machineDrawer(machine,{status,badge,orderLabel,progress});
     const footer=(order?drawerAction(icon('order')+'查看订单详情','order',order.id,false):'')+
       drawerAction((machine.kind==='qc'?'检验工位全景':'设备全景监控')+icon('external'),'monitor-open',machine.id,true);
-    showDrawer(detail,'设备详情','machine',machine.id,body,footer);
+    showDrawer(detail,'设备详情','machine',machine.id,body+shortcut('核对工位状态',machine.id+' 能接下一批吗？'),footer);
     return;
   }
   if(!order){hideDrawer(detail);return;}
   const body=orderDrawer(order,{catalog,versions,report,button,badge,progress,orderLabel,metric});
   const footer=(page==='orders'&&linked(order).length?drawerAction(icon('locate')+'在车间定位','locate',order.id):'')+
     drawerAction('打开完整订单'+icon('forward'),'order-work-open',order.id,true);
-  showDrawer(detail,'订单详情','order',order.id,body,footer);
+  showDrawer(detail,'订单详情','order',order.id,shortcut('解释可交付量','这单还能交付多少件？')+body,footer);
 }
 function dismissDrawer(){
   clearPreview();
@@ -903,7 +940,15 @@ function closeProductPane(){
   [...cards].find(card=>card.dataset.id===selectedProduct)?.focus({preventScroll:true});
 }
 function operatorTasks(){
-  return shopTasks(current,new Set(custom.map(order=>order.id)),demoOrder,report);
+  const tasks=shopTasks(current,new Set(custom.map(order=>order.id)),demoOrder,report);
+  // On the shop floor an operator can preview their own released work package
+  // without also receiving access to original files across the product library.
+  if(!allowed(profile,'tasks.report')||allowed(profile,'documents.read'))return tasks;
+  return tasks.map(task=>{
+    if(taskOwner(task.op)!==siteActor||!task.batch.packageId)return task;
+    const batch=projectBatch(engineering,task.item,task.batch,{read:true,download:false},machines);
+    return {...task,batch,op:batch.operations[task.index]};
+  });
 }
 function readResourceTask(id,replace){
   const task=operatorTasks().find(t=>t.op.taskId===id);
@@ -939,7 +984,7 @@ function renderOperator(){
   const done=operator.querySelector('.site-done');
   if(done)siteDoneOpen=done.open;
   taskDrafts.refresh(siteActor+'|'+siteSelected,renderOperatorWorkspace({tasks:operatorTasks(),machines,
-    canReport:allowed(profile,'tasks.report'),canReset:allowed(profile,'demo.reset'),
+    canReport:allowed(profile,'tasks.report'),canReset:allowed(profile,'demo.reset'),canChooseActor:profile.id==='admin',
     actor:siteActor,station:siteStation,query:siteQuery,selected:siteSelected,report,monitorVisit,
     group:siteGroup,notice:siteNotice,preview:previewMarkup(),doneOpen:siteDoneOpen}));
   refreshBalance(operator.querySelector('.site-report'));
@@ -949,6 +994,7 @@ function render(){
   applyTheme();
   document.body.dataset.editing=String(Boolean(draftLayout));
   app.querySelector('.layout-entry').disabled=Boolean(draftLayout);
+  app.querySelector('.ask-launch').disabled=Boolean(draftLayout);
   document.body.dataset.page=page;
   brand.disabled=page==='workshop';
   brand.title='MiniMOM'+(appVersion?' V'+appVersion:'')+(brand.disabled?'':' · 返回车间');
@@ -957,9 +1003,12 @@ function render(){
   document.body.dataset.detail=String(Boolean(drawer||draftLayout));
   document.body.dataset.scene=sceneStatus();
   for(const b of app.querySelectorAll('.top nav button,.tools :is([data-action=angle],[data-action=top],[data-action=pan])')) b.setAttribute('aria-pressed',String(b.dataset.action==='pan'?pan:[['order-workspace','quality'].includes(page)?'orders':page==='monitor'?'workshop':page,camera].includes(b.dataset.action)));
+  personnel.render();
   const resourcePanel=app.querySelector('#resources');
   resourcePanel.hidden=page!=='resources';
-  if(!resourcePanel.hidden)engineeringUI.resources.render(resourcePanel);
+  const resource=resourcePanel.hidden?null:engineeringUI.resources.render(resourcePanel);
+  if(resource)showDrawer(resourcePane,'资源详情','layers',resource.id,resource.body,resource.footer,'eng-spec-close',resource.code);
+  else hideDrawer(resourcePane);
   renderWorkshop(); renderDetail(); renderOrders(); renderQualityQueue(); renderOrderWorkspace(); renderProcess(); renderOperator(); renderLayoutEditor(); renderMonitorPage();
   if(page==='workshop')ensureScene();
 }
@@ -967,6 +1016,7 @@ function search(){
   const term=query.value.trim().toUpperCase();
   if(!term){results.replaceChildren();results.hidden=true;return;}
   results.innerHTML=searchResults(term,{current,machines,catalog,linked,resources:searchSpecs(engineering,term),infoOf:productIndex(engineering,catalog,current)});
+  if(isQuestion(term))results.insertAdjacentHTML('afterbegin',shortcut('向助手提问',query.value.trim()));
   results.hidden=false;
 }
 function closeDrawer(){
@@ -1002,7 +1052,13 @@ app.querySelector('.search-wrap').addEventListener('focusout',event=>{
 });
 query.addEventListener('input',search);
 query.addEventListener('focus',search);
-app.querySelector('.search').addEventListener('submit',e=>{e.preventDefault();search();results.querySelector('button')?.click();});
+app.querySelector('.search').addEventListener('submit',e=>{
+  e.preventDefault();
+  if(isQuestion(query.value)){
+    const question=query.value;query.value='';results.hidden=true;results.replaceChildren();assistant.open(question);return;
+  }
+  search();results.querySelector('button')?.click();
+});
 function showPendingField(input,message){
   const section=input.closest('.order-item-panel,.order-preparation');
   const alert=section.querySelector('.fulfillment-error,#workflow-error');
@@ -1037,22 +1093,21 @@ function inspectVersion(id){
   render();
 }
 document.addEventListener('click',async e=>{
-  if(!e.target.closest('.search-wrap')) results.hidden=true;
+  if(e.target.closest('#results [data-ask]'))query.value='';
+  if(e.target.closest('[data-ask]')||!e.target.closest('.search-wrap')) results.hidden=true;
   if(!settingsPanel.hidden&&!e.target.closest('.scene-settings,[data-action=scene-settings]'))showSettings(false,false);
-  const control=e.target.closest('[data-action]')??e.target.closest('.work-selectable')?.querySelector('[data-action=view-process]')??
+  const control=e.target.closest('[data-action]')??e.target.closest('[data-member]')?.querySelector('.pm-name')??
+    e.target.closest('.work-selectable')?.querySelector('[data-action=view-process]')??
     (e.target.closest('input')?null:e.target.closest('.catalog-list tbody tr')?.querySelector('[data-action=select-product]'));
   if(!control) return;
   const {action,id}=control.dataset;
   results.hidden=true;
-  if(action==='demo-role'){
-    if(draftLayout||hasUnsavedChanges()||app.querySelector('[aria-busy=true]')){
-      surfaces.notify('请先完成当前编辑或等待保存结束，再切换角色与数据源。',true);return;
-    }
-    surfaces.openEditor('演示角色与数据源','user',roleEditor(profile,import.meta.env.MODE!=='offline'&&location.protocol!=='file:'));
+  if(action.startsWith('account')||action.startsWith('people-')){
+    try{await personnel.click(control);}catch(error){surfaces.notify(error.message,true);}
     return;
   }
   if(commandRights[action]&&!allowed(profile,commandRights[action])){
-    surfaces.notify('当前演示角色不能执行此操作，可在顶部切换角色。',true);return;
+    surfaces.notify('当前账号没有此项操作权限。',true);return;
   }
   const leavesQueue=action==='approval-filter'&&drawer==='version'&&
     !versions.some(v=>v.id===selectedVersion&&matchesApproval(v,id));
@@ -1576,6 +1631,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     e.preventDefault();
     if(!results.hidden){query.focus();results.hidden=true;}
+    else if(personnel.escape())return;
     else if(!settingsPanel.hidden)showSettings(false);
     else if(page==='monitor'){if(!monitorPage?.escape())returnFromMonitor();}
     else if(draftLayout)exitLayout();
@@ -1583,7 +1639,7 @@ document.addEventListener('keydown',e=>{
     else if(drawer)detail.querySelector('.panel-close')?.click();
     else if(tracking)closeDrawer();
     else if(!productPane.hidden)closeProductPane();
-    else if(page==='resources'&&engineeringUI.resources.view.specId){engineeringUI.resources.view.specId=null;render();}
+    else if(!resourcePane.hidden)resourcePane.querySelector('.panel-close')?.click();
     else if(page==='quality')navigate(queueState.origin);
     else if(page==='order-workspace')orderWorkspacePanel.querySelector('[data-action=order-work-back]')?.click();
     else if(page==='operator'&&siteSelected)operator.querySelector('[data-action=site-back]')?.click();
@@ -1632,6 +1688,7 @@ function advanceTask({id,item,batch,step,state,done},entry,actor,usage){
 }
 
 app.addEventListener('input',e=>{
+  if(!e.isComposing&&['people-query','account-query'].includes(e.target.id)){personnel.input(e.target);return;}
   if(!e.isComposing&&e.target.id==='resource-query'&&engineeringUI.resources.filter(e.target))return;
   if(e.target.closest('#layout-position')){
     const status=document.querySelector('.layout-status');
@@ -1685,6 +1742,7 @@ app.addEventListener('input',e=>{
 });
 app.addEventListener('change',e=>{
   if(e.target.matches('#order-editor [name=customer],#order-editor [name=drawingId],#order-editor [name=product]'))syncOrderEditor(e.target.form);
+  if(e.target.matches('#people-role,#people-status,#person-editor [name=roles]')){personnel.input(e.target);return;}
   if(e.target.id==='resource-filter'&&engineeringUI.resources.filter(e.target))return;
   if(e.target.form?.dataset.engineering||['rs-setup','rs-history','eng-plan-select'].includes(e.target.id))engineeringUI.change(e.target);
   if(e.target.matches('.quality-review-form [name=decision]')){
@@ -1702,8 +1760,9 @@ app.addEventListener('change',e=>{
   if(['site-actor','site-station'].includes(e.target.id)){
     const id=e.target.id;
     if(id==='site-actor'){
+      if(profile.id!=='admin'||!Object.hasOwn(shopWorkers,e.target.value))return;
       siteActor=e.target.value;siteStation='';siteQuery='';siteGroup='all';
-      if(!savePreference('workshop-operator-v1',siteActor))surfaces.notify('当前操作人员仅在本页生效。',true);
+      if(!savePreference(actorPreference,siteActor))surfaces.notify('当前操作人员仅在本页生效。',true);
     }else siteStation=e.target.value;
     clearPreview();siteSelected='';siteNotice='';renderOperator();
     operator.querySelector('#'+id)?.focus({preventScroll:true});
@@ -1765,19 +1824,15 @@ app.addEventListener('input',e=>{
   }
 });
 app.addEventListener('submit',async e=>{
-  if(e.target.id==='demo-role'){
+  if(e.target.matches('#person-editor,#station-editor,#account-picker,#local-sources,.pm-profile')){
     e.preventDefault();
-    profile=demoProfile(new FormData(e.target).get('profile'));
-    surfaces.closeEditor();
-    showRole(profile);
-    clearPreview();refreshOrders();render();
-    surfaces.notify('当前演示角色 · '+profile.label);
+    await personnel.submit(e.target);
     return;
   }
   const right=formRight(e.target);
   if(right&&!allowed(profile,right)){
     e.preventDefault();
-    surfaces.notify('当前演示角色没有提交此表单的权限。',true);return;
+    surfaces.notify('当前账号没有提交此表单的权限。',true);return;
   }
   if(e.target.dataset.engineering){
     e.preventDefault();
@@ -2105,6 +2160,13 @@ function hasUnsavedChanges(){
     Boolean(drawer==='version'&&detail.querySelector('#review-note')?.value.trim());
 }
 function reloadBusinessData(){
+  const previous=profile;
+  applyDirectory(business.people.load());
+  personnel.closeMenu();showRole(profile);
+  if(previous.id!==profile.id||previous.actor!==profile.actor||String(previous.roleIds)!==String(profile.roleIds)){
+    assistant.clear();clearPreview();clearMonitorVisit();siteSelected='';siteStation='';siteQuery='';siteNotice='';
+    if(!profile.id)page='workshop';
+  }
   ({report,custom,current,layout,catalog,categories,versions,engineering}=business.load());
   if(!catalog.some(p=>p.id===selectedProduct))selectedProduct=catalog[0]?.id;
   if(!['all','uncategorized'].includes(categorySelection)&&!categories.some(c=>c.id===categorySelection))categorySelection='all';
@@ -2136,6 +2198,7 @@ window.addEventListener('beforeunload',event=>{
 window.addEventListener('storage',e=>{
   if(e.key==='workshop-theme'){theme=e.newValue==='light'?'light':'dark';applyTheme();return;}
   if(!localStore.external(e.key))return;
+  assistant.clear();
   if(surfaces.modalOpen||draftLayout||app.querySelector('[aria-busy=true]')||hasUnsavedChanges())return;
   reloadBusinessData();
 });
@@ -2217,8 +2280,81 @@ function ensureScene(){
   });
   return scenePromise;
 }
+function assistantState(){
+  const tasks=operatorTasks();
+  const track=engineeringUI.view;
+  const siteTasks=page==='operator'||profile.id!=='admin'&&allowed(profile,'tasks.report')?
+    filterTasks(tasks,machines,siteActor,'','').visible:tasks;
+  return {page,profile,orders:current,custom,catalog,machines,state:engineering,siteActor,tasks,siteTasks,monitorVisit,problems:localStore.problems(),
+    orderId:page==='order-workspace'?workspaceOrderId:drawer==='order'?selectedOrder:null,
+    machineId:page==='monitor'?monitorId:drawer==='machine'?selectedMachine:null,
+    task:page==='operator'?tasks.find(t=>t.key===siteSelected):null,
+    productId:page==='process'&&!approvalQueue&&(productWorkspace||productDetailOpen)?selectedProduct:null,
+    planId:track.planId,operationId:track.operationId,setupId:page==='process'&&track.setupPage?track.setupId:null,
+    specId:page==='resources'?engineeringUI.resources.view.specId:null,tab:page==='order-workspace'?orderWorkspaceTab:workspaceTab,
+    generation:assistantRevision,disabled:!!draftLayout||surfaces.modalOpen||showcase.active};
+}
+function fillAssistantDraft(form,fields){
+  if(!form)return surfaces.notify('表单已变化，请重新核对。',true);
+  for(const [name,value] of Object.entries(fields)){
+    const field=form.querySelector('[name="'+name+'"]');
+    if(!field||field.disabled||value==null)continue;
+    if(field.type==='checkbox')field.checked=!!value;
+    else field.value=String(value);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  form.scrollIntoView({block:'nearest'});
+  form.querySelector('input:enabled:not([type=hidden]),select:enabled')?.focus({preventScroll:true});
+  surfaces.notify('已带入草稿，请核对后手动提交。');
+}
+async function followAssistant({kind,id,fields}){
+  if(hasUnsavedChanges()||localStore.problems().length||app.querySelector('[aria-busy=true]')){
+    surfaces.notify('请先处理当前未保存的修改或数据提示，再从助手打开其他记录。',true);return;
+  }
+  const target=byOrder(id);
+  if(['order','delivery','qualityOrder','technical','prefillDelivery'].includes(kind)&&target){
+    if(kind==='prefillDelivery'&&!allowed(profile,'deliveries.create'))return;
+    openOrderWorkspace(id);
+    orderWorkspaceTab={order:'overview',delivery:'delivery',prefillDelivery:'delivery',technical:'technical',qualityOrder:'quality'}[kind];
+    renderOrderWorkspace();
+    if(kind==='prefillDelivery')fillAssistantDraft(app.querySelector('#order-delivery'),fields);
+    return;
+  }
+  if(kind==='filtered'){
+    clearOrderFilters();orderMetric=id;orderSort='due';navigate('orders');return;
+  }
+  if(kind==='quality'){queueState={filter:'all',query:'',origin:page==='workshop'?'workshop':'orders'};navigate('quality');return;}
+  if(kind==='approval'){approvalQueue=true;productWorkspace=false;engineeringUI.view.reviewId=null;navigate('process');return;}
+  if(kind==='station'){openMachine(id,true);return;}
+  if(kind==='monitor'){showMonitor(id);return;}
+  if(kind==='product'){showProduct(id);return;}
+  if(kind==='spec'||kind==='resources'){
+    Object.assign(engineeringUI.resources.view,{type:'',filter:'',query:'',specId:id||null});navigate('resources');return;
+  }
+  if(kind==='operator'){siteSelected='';siteGroup='all';navigate('operator');return;}
+  if(kind==='newOrder'&&allowed(profile,'orders.plan')){
+    const p=catalog.find(p=>p.id===id);
+    editOrder(null,p?{name:p.name,productId:p.id}:'');
+    fillAssistantDraft(app.querySelector('#order-editor'),fields);return;
+  }
+  if(kind==='receipt'&&allowed(profile,'drawings.receive')){
+    await engineeringUI.click({dataset:{action:'eng-receive',id:id||''}});
+    fillAssistantDraft(app.querySelector('form[data-engineering=receive]'),fields);return;
+  }
+  if(kind==='report'&&page==='operator'&&id===siteSelected&&!monitorVisit&&allowed(profile,'tasks.report')){
+    fillAssistantDraft(operator.querySelector('.partial-report'),fields);
+  }
+}
+const assistant=mountAssistant({
+  context:()=>demoContext(assistantState()),
+  answer:(question,anchor)=>demoAnswer(assistantState(),question,anchor),
+  act:followAssistant
+});
+
 fallback.hidden=false;
 refreshOrders();
+if(!pilot&&new URLSearchParams(location.search).get('view')==='people'&&allowed(profile,'people.manage'))page='people';
 if(pilot==='valve-ready'&&engineering.pilotOrder){
   const view=new URLSearchParams(location.search).get('view');
   const pkg=engineering.packages.at(-1);

@@ -1,5 +1,7 @@
 // All symbols use the same 24×24 view box and stroke weight.
 const paths = {
+  spark:'M10 4c1.2 5.1 2.9 6.8 8 8-5.1 1.2-6.8 2.9-8 8-1.2-5.1-2.9-6.8-8-8 5.1-1.2 6.8-2.9 8-8ZM19 2v6m-3-3h6m-3 12v4m-2-2h4',
+  stop:'M6 6h12v12H6z',
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
   brand:'M12 2 22 12 12 22 2 12z M12 7l5 5-5 5-5-5Z',
   shop:'M3 21V9l6 3V9l6 3V3h4l2 18H3Zm4-5v1m4-1v1m4-1v1',
@@ -63,6 +65,10 @@ const paths = {
   close:'M6 6l12 12M18 6 6 18',
   check:'m4 12 5 5L20 6',
   warning:'M12 3 2 21h20L12 3Zm0 6v5m0 3v.3',
+  users:'M14 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2m6-10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7-7a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 5 5v2',
+  switchUser:'M3 7h17l-4-4m5 14H4l4 4',
+  key:'M10 14a6 6 0 1 1 2 2l-6 6H2v-4l2-2h3v-3ZM17 7h.01',
+  signout:'M10 4H4v16h6M10 12h11m-5-5 5 5-5 5',
   shield:'M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3ZM7.5 12h2.3l1.5-3.5L13 15l1.4-3H17',
   wrench:'M14 5a6 6 0 0 0-1 6l-9 8a2 2 0 1 0 3 3l8-9a6 6 0 0 0 7-7l-4 4-4-4 4-4a6 6 0 0 0-4 3Z'
 };
