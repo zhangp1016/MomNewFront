@@ -27,7 +27,7 @@ const shader={
 };
 
 export function floorReflection(scene,renderer){
-  let floor,lastCapture=-Infinity,refresh=false;
+  let floor,lastCapture=-Infinity,refresh=false,width=24,depth=22;
   const supported=renderer.extensions.has('EXT_color_buffer_float');
   function enable(enabled){
     if(!enabled&&floor){
@@ -41,6 +41,7 @@ export function floorReflection(scene,renderer){
       textureWidth:640,textureHeight:640,multisample:0,clipBias:.001,shader
     });
     floor.rotation.x=-Math.PI/2;
+    floor.scale.set(width/24,depth/22,1);
     floor.position.y=.004;
     floor.renderOrder=-4;
     floor.material.transparent=true;
@@ -61,5 +62,9 @@ export function floorReflection(scene,renderer){
       refresh=true;lastCapture=time;
     }
   }
-  return {enable,update};
+  function setRoom(room){
+    width=room.width;depth=room.depth;
+    floor?.scale.set(width/24,depth/22,1);
+  }
+  return {enable,update,setRoom};
 }

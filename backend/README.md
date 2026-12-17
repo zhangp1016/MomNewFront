@@ -1,6 +1,8 @@
 # MiniMOM 后端运行说明
 
-适用于 V0.86.0。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有 V0.80 库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+适用于 V0.90.0。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有 V0.80 或 V0.86 库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+
+从 V0.87 到 V0.90 沿用 `0006_layouts`，无需新建工位或再次导入模型。[车间布局、设备详情和全景](../docs/V0.90车间布局与设备全景.md) 使用当前授权的工作区、原有布局与资源命令和文件接口。业务工作台不加载演示信号，也不提供设备控制接口。
 
 ## 1　查看界面与联调样例
 
@@ -53,7 +55,7 @@ uv run --locked python -m minimom init-workshop --workshop main --factory-name �
 | `revoke --user planner01 --workshop ws01` | 注销该绑定的所有会话和未用登录码，不删除用户。 |
 | `prune` | 清理已过期的登录码和会话。不会删除审计记录。 |
 
-常规服务默认注册 15 个业务读取操作和 29 类业务提交（含两种文件上传）。接口、数据范围和验收路径见 [V0.86 多车间协同](../docs/V0.86多车间协同.md) 和 [V0.80 制造工作台](../docs/V0.80制造工作台.md)。通过代码显式注入 `readers=` 的测试应用继续按独立模块授权，未注册模块返回 503。
+常规服务默认注册 15 个业务读取操作和 32 类业务提交（含两种文件上传）。接口、数据范围和验收路径见 [V0.87 车间可视化布局](../docs/V0.87车间可视化布局.md)、[V0.86 多车间协同](../docs/V0.86多车间协同.md) 和 [V0.80 制造工作台](../docs/V0.80制造工作台.md)。通过代码显式注入 `readers=` 的测试应用继续按独立模块授权，未注册模块返回 503。
 
 ## 3　配置与验证
 
@@ -86,7 +88,7 @@ uv run --locked alembic check
 
 从项目根目录执行 `npm run check:service` 可以用 Playwright 检查 8101 上的预览服务。需要本地可用的 Playwright 和 Chromium，也可通过 `PLAYWRIGHT_MODULE`、`PLAYWRIGHT_EXECUTABLE_PATH` 指向已有安装。`FRONTEND_SERVICE_URL` 可指定其他本机预览端口。测试限定在回环地址，使用独立浏览器上下文。
 
-构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory` 和 `npm run check:areas`，分别覆盖单车间、三车间协同。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
+构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory`、`npm run check:areas`、`npm run check:layouts` 和 `npm run check:monitor`，分别覆盖单车间、三车间协同、可视化编辑与 GLB 回显、设备详情与全景。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
 
 ## 4　备份与恢复
 
@@ -104,7 +106,27 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/restored.sqlite3" \
 
 工具默认只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的会话和登录码。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
 
-### V0.80 升级到 V0.86
+### V0.86 升级到 V0.87
+
+旧库版本为 `0005_handoffs` 时，在 `backend/` 下先用副本验证。以下命令使用默认路径，原服务指定其他 SQLite 文件时，请用实际文件路径。
+
+```bash
+set -eu
+umask 077
+release=$(mktemp -d "$PWD/.local/layout-upgrade-XXXXXXXX")
+export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3"
+uv run --locked python -m minimom backup --from-v086 --output "$release/source.sqlite3"
+(
+  export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$release/trial.sqlite3"
+  uv run --locked python -m minimom restore --from-v086 --input "$release/source.sqlite3"
+  uv run --locked python -m minimom migrate
+  uv run --locked alembic check
+)
+```
+
+核对原工位、车间和模型数。切换时暂停原服务，使用 `--from-v086` 再备份一份最新数据，在原库执行 `migrate` 和 `alembic check`。同步更新前端，启动后检查 `/health/ready`。新版本为 `0006_layouts`，只增加模型目录与布局修订表，每家已有工厂初始化六个模型。需要回退时保留新版库，另用 V0.86 代码恢复升级前备份，避免丢弃新增的业务记录。
+
+### V0.80 升级到 V0.87
 
 在受保护的目录预演。以下命令在 `backend/` 运行，假定原服务使用默认本机路径。`--from-v080` 明确要求源为 `0003_inspection`。先复制再迁移，原库保持不变。
 
@@ -113,7 +135,7 @@ set -eu
 umask 077
 suffix=$(date +%Y%m%d-%H%M%S)
 save="$PWD/.local/backups/v080-$suffix.sqlite3"
-trial="$PWD/.local/check-v086-$suffix.sqlite3"
+trial="$PWD/.local/check-v087-$suffix.sqlite3"
 MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3" uv run --locked python -m minimom backup --from-v080 --output "$save"
 (
   export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$trial"
@@ -123,7 +145,7 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3" uv run --
 )
 ```
 
-核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0005_handoffs`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
+核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0006_layouts`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
 
 ### 多人 PostgreSQL
 

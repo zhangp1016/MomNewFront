@@ -6,24 +6,7 @@ import { card, field, summary, activityLog } from './detail-cards.js';
 const value=(symbol,label,text)=>field(symbol,label,`<b>${esc(text)}</b>`);
 const empty=text=>`<p class="muted">${text}</p>`;
 
-export function machineDrawer(machine,{status,badge,orderLabel,progress}){
-  const {operation,order}=status;
-  const source=['未采集','人工工位'].includes(machine.runtime)?machine.runtime:'预置采集值';
-  const overview=card('overview','machine','设备概况',badge(machine.runtime),
-    value('building','设备名称',machine.name)+value('chart','状态来源',source),true);
-  const task=card('production','clipboard','当前任务',operation?badge(operation.state):summary('暂无任务'),operation?`
-    ${value('process','执行工序',operation.name)}
-    ${value('person','操作人员',status.operator)}
-    ${value('history','剩余时间',status.remaining===null?'—':status.remaining+' 分钟')}
-    ${operation?.note?`<div class="detail-alert">${icon('warning')}${esc(operation.note)}</div>`:''}
-    ${order?.hold?`<div class="detail-alert">${icon('alert')}待判定 ${order.hold} 件</div>`:''}`:empty('当前设备尚未分配工序'),true);
-  const related=card('orders','order','关联订单',summary(order?.id??'无关联'),order?`
-    ${field('product','产品名称',`<b>${esc(operation?.productName??order.name)}</b>`)}
-    ${field('clipboard','订单状态',badge(order.state))}
-    <div class="detail-quantity"><span>合格数量</span><b>${orderLabel(order)}</b></div>
-    ${progress(order)}`:empty('当前设备暂无关联订单'));
-  return overview+task+related;
-}
+export {machineDrawer} from './components/machine-drawer.js';
 
 function route(operations,showProgram=false){
   if(!operations.length)return empty('暂无工艺路线');

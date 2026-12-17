@@ -1,6 +1,10 @@
 import {identity} from '../services/contracts.js';
 
 const errors={
+  factory_required:'请切换到全厂范围维护车间模型。',scene_default:'默认工位模型须保留。',scene_source:'请选用有效的自包含 GLB 2.0 展示模型。',
+  scene_in_use:'该模型仍被车间布局引用，请先替换或移除。',scene_source_in_use:'请先在车间模型中停用相关外观。',scene_unavailable:'模型已停用或不适用于此元素。',
+  layout_outside:'模型占地超出车间边界，请调整位置或尺寸。',layout_overlap:'模型占地重叠或工位间距不足 2 米，请调整位置。',
+  layout_stations:'请核对工位清单与模型类型。',layout_duplicate:'同一设施重复提交，请核对布局。',
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
   invalid_limits:'检验下限不能高于上限。',out_of_tolerance:'有实测值超差，请核对尺寸或登记返工。',not_a_gauge:'请选择有效的量具。',
   session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'账号、工号或密码不正确，或账号已停用。',

@@ -17,13 +17,19 @@ class SnapshotError(ValueError):
 
 
 V080 = "0003_inspection"
+V086 = "0005_handoffs"
 NEW_TABLES = {"factories", "workshop_areas", "area_grants", "handoffs"}
+LAYOUT_TABLES = {"scene_models", "layout_revisions"}
 
 
 def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head in (V080, V086):
+        expected_tables -= LAYOUT_TABLES
+        if LAYOUT_TABLES & tables:
+            raise SnapshotError("Unexpected layout tables in a pre-layout database.")
     if head == V080:
         expected_tables -= NEW_TABLES
         if NEW_TABLES & tables:
@@ -44,7 +50,9 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     return count
 
 
-def snapshot(db: Database, path: Path, *, restore: bool = False, from_v080: bool = False) -> str:
+def snapshot(
+    db: Database, path: Path, *, restore: bool = False, from_v080: bool = False, from_v086: bool = False
+) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
         raise SnapshotError("Requires a local SQLite file. Use pg_dump and pg_restore for PostgreSQL.")
@@ -63,7 +71,7 @@ def snapshot(db: Database, path: Path, *, restore: bool = False, from_v080: bool
         with closing(sqlite3.connect(tmp)) as copy:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
                 original.backup(copy)
-            revision = V080 if from_v080 else db.head
+            revision = V080 if from_v080 else V086 if from_v086 else db.head
             verified = validate(copy, revision)
             copy.execute("PRAGMA journal_mode = DELETE")
             # A backup must not allow old browsers or one-time tickets to sign back in.
@@ -73,5 +81,7 @@ def snapshot(db: Database, path: Path, *, restore: bool = False, from_v080: bool
         with tmp.open("rb") as f:
             os.fsync(f.fileno())
         os.link(tmp, target)
-    instruction = "Run migrate before serving." if from_v080 else "Sign in again after restoring."
+    instruction = (
+        "Run migrate before serving." if from_v080 or from_v086 else "Sign in again after restoring."
+    )
     return f"Verified {revision}, {verified} file(s). Created {target}. {instruction}"

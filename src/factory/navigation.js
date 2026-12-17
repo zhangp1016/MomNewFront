@@ -14,7 +14,7 @@ export function accountMenu({d,p,s,can}){
   const controls=group(admin?'工厂管理':management?'车间管理':'业务查询',
     admin&&item('building','工厂与车间','plant-settings','settings',plantHint),
     (admin||can('people.manage'))&&item('users','人员与权限',can('people.manage')?'view':'plant-staff','staff',plantHint),
-    can('stations.read')&&item('layout',can('layout.edit')?'工位管理':'工位台账','view','stations'),
+    can('stations.read')&&item('layout','车间布局','view','stations'),
     d.changes&&item('history','操作记录','view','audit'));
   const active=['stations','staff','audit','settings'].includes(s.view);
   return `<button type="button" data-do="account" title="个人与设置" aria-label="${esc(p.name)}，个人与设置"

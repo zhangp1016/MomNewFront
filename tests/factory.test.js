@@ -34,7 +34,7 @@ test('工作区只切换范围，管理页按权限集中到账号菜单并标�
   assert.match(menu,/data-do="plant-staff"/);
   assert.match(menu,/data-id="stations" aria-current="page"/);
   const limited=accountMenu({...ctx,d:{...data,factory:{...data.factory,roles:['operator'],factoryWide:false}},can:k=>k==='stations.read'});
-  assert.match(limited,/工位台账/);
+  assert.match(limited,/车间布局/);
   assert.doesNotMatch(limited,/工厂管理|工厂与车间|人员与权限|工位管理|操作记录/);
 });
 

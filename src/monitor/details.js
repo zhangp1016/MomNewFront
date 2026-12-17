@@ -5,11 +5,7 @@ import {clock} from './timeline.js';
 import {selectedCase,pendingCases,awaitingFeedback} from './journal.js';
 import {caseList} from './review.js';
 import {metrics,formatReading,qualityLabel} from './telemetry.js';
-
-const cell=(name,value,hint,tone='')=>`<article data-tone="${tone}"><small>${esc(name)}</small><b>${esc(value??'—')}</b><span>${esc(hint)}</span></article>`;
-const head=(glyph,name,meta='',actions='')=>`<div class="monitor-section-head"><h3>${icon(glyph)}${name}</h3><span>${esc(meta)}</span>${actions}</div>`;
-const link=(tab,name)=>`<button data-action="monitor-link" data-id="${tab}">${name}${icon('arrow')}</button>`;
-const facts=rows=>`<div class="monitor-facts">${rows.join('')}</div>`;
+import {cell,head,link,facts,offlineGuard} from './sections.js';
 
 const detailLink=entry=>`<button data-action="monitor-case-detail" data-id="${esc(entry.id)}">关联事件${icon('arrow')}</button>`;
 
@@ -21,7 +17,7 @@ function guard(status,options){
   const entry=selectedCase(options)??options.journal?.entries.find(e=>e.id===options.activeGuardId)??pending[0];
   const title=head('shield','加工监护',status.historical?'事发样本 · '+clock(frame.time)+' · 只读':
     '场景演示 · 未接入在线算法，不发送控制指令',entry?detailLink(entry):link('events','查看事件'));
-  if(!status.connected)return title+'<div class="monitor-empty">未接入采集协议，刀具状态、干预能力和停机反馈均未知。</div>';
+  if(!status.connected)return title+offlineGuard;
   const unresolved=pending.find(awaitingFeedback);
   const warning=unresolved&&g.id!=='break'?
     `<div class="monitor-notice" data-tone="warn">${icon('alert')}${clock(unresolved.time)} 的模拟请求仍无独立反馈，设备状态待现场核实。${detailLink(unresolved)}</div>`:'';

@@ -1,7 +1,6 @@
 import * as T from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {motionAt,duration} from './demo-motion.js';
 import {createMachine} from './machines/machine.js';
 import {fitEquipment} from './workshop-equipment.js';
 import {signalTexture,stationVisual} from './workshop-motion.js';
@@ -36,7 +35,7 @@ function studio(scene,manual){
   return key;
 }
 
-function toolTrace(scene,asset,kind){
+function toolTrace(scene,asset,kind,motionAt){
   const turning=kind==='lathe';
   const base=asset.anchor('work');
   function point([x,y,z]){
@@ -59,7 +58,7 @@ function toolTrace(scene,asset,kind){
 
 // The shop and the inspection camera share one set of pivots and materials.
 // No model fetch, telemetry request, or action on a physical machine occurs here.
-export function mountMonitorModel(root,machine,onPart,onLost){
+export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulation}={}){
   const {id,kind}=machine,manual=kind==='qc';
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
@@ -74,12 +73,20 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   const env=generator.fromScene(room,.035);
   room.dispose();generator.dispose();scene.environment=env.texture;scene.environmentIntensity=.76;
   const key=studio(scene,manual);
-  const glow=manual?null:signalTexture();
-  const asset=manual?null:createMachine({kind,id,detail:true,glow});
-  const body=asset?.root??new T.Group();
-  if(manual)fitEquipment(body,{id,type:'qc'});
+  const glow=manual||appearance?null:signalTexture();
+  const asset=manual||appearance?null:createMachine({kind,id,detail:true,glow});
+  const body=appearance??asset?.root??new T.Group();
+  if(manual&&!appearance)fitEquipment(body,{id,type:'qc'});
+  if(!simulation)asset?.signal.set(stationVisual('未采集'));
+  let customSize;
+  if(appearance){
+    const size=new T.Box3().setFromObject(body).getSize(new T.Vector3());
+    const k=Math.min(4.4/size.x,3.1/size.y,3.5/size.z);
+    body.scale.multiplyScalar(k);
+    customSize={width:size.x*k,height:size.y*k,depth:size.z*k};
+  }
   scene.add(body);
-  const trace=asset?toolTrace(scene,asset,kind):null;
+  const trace=asset&&simulation?toolTrace(scene,asset,kind,simulation.motionAt):null;
   const controls=new OrbitControls(camera,canvas);
   controls.minDistance=.54;controls.maxDistance=17;
   controls.maxPolarAngle=Math.PI*.498;controls.enableDamping=true;
@@ -132,8 +139,8 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   }
   function view(straight=false){
     focused=null;front=straight;
-    const {width,depth,height}=asset?.dimensions??{width:3.26,depth:1.42,height:2.41};
-    const target=new T.Vector3(0,(height+(manual?0:.39))/2,.06);
+    const {width,depth,height}=customSize??asset?.dimensions??{width:3.26,depth:1.42,height:2.41};
+    const target=new T.Vector3(0,(height+(asset ? .39 : 0))/2,.06);
     const direction=new T.Vector3(front?0:kind==='lathe'?.38:-.315,front?.04:.126,1).normalize();
     const right=new T.Vector3().crossVectors(camera.up,direction).normalize();
     const up=new T.Vector3().crossVectors(direction,right);
@@ -166,7 +173,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
   let down;
   canvas.onpointerdown=e=>{down=[e.clientX,e.clientY];};
   canvas.onclick=e=>{
-    if(root.parentElement?.id==='monitor-zoom'||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||manual)return;
+    if(root.parentElement?.id==='monitor-zoom'||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||!asset)return;
     const r=canvas.getBoundingClientRect();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)*2/r.width-1,1-(e.clientY-r.top)*2/r.height),camera);
     const names={panel:'panel',rotor:'spindle',spindle:'spindle',chuck:'spindle',table:'table',turret:'table'};
@@ -192,10 +199,10 @@ export function mountMonitorModel(root,machine,onPart,onLost){
     if(!dirty&&time-lastFrame<1000/30)return;
     lastFrame=time;dirty=false;
     frame=controls.update()?1:0;
-    if(asset&&sample){
+    if(asset&&sample&&simulation){
       if(turning)since=Math.min(.999,since+dt);
-      const cycle=(sample.cycle+since)%duration;
-      const motion=turning?motionAt(kind,cycle):sample;
+      const cycle=(sample.cycle+since)%simulation.duration;
+      const motion=turning?simulation.motionAt(kind,cycle):sample;
       if(turning)spin=(spin+dt*motion.stage.scale*8)%(2*Math.PI);
       asset.pose(motion.pose,spin,sample.state);
       if(trace.group.visible)trace.update(cycle,motion.pose);
@@ -210,7 +217,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
     visible(value){active=value;invalidate();},
     trajectory(value){trajectory=value;setTrace();},
     sample(value,review=false){
-      if(!value)return;
+      if(!value||!simulation)return;
       if(sample!==value||history!==review){
         since=0;if(review)spin=value.elapsed*8;
         sample=value;history=review;
@@ -221,7 +228,7 @@ export function mountMonitorModel(root,machine,onPart,onLost){
         setTrace();
       }
     },
-    selectPart(part){highlight=part;marker.visible=Boolean(part);invalidate();},
+    selectPart(part){highlight=part;marker.visible=Boolean(part);if(part)marker.position.copy(anchor(part));invalidate();},
     mode(value){
       mode=value;asset?.mode(mode);
       renderer.shadowMap.needsUpdate=true;

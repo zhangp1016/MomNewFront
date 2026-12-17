@@ -21,6 +21,7 @@ from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
 from .fields import Input, ensure
 from .files import UploadFile, UploadModel
 from .handoffs import HandoffAction
+from .layouts import SaveLayout, SaveSceneModel, SceneStatus
 from .production import (
     AssignTask,
     ChangeVersion,
@@ -45,6 +46,9 @@ Command = (
     | RenameWorkshop
     | SaveStation
     | StationTemplate
+    | SaveSceneModel
+    | SceneStatus
+    | SaveLayout
     | AssignStation
     | SaveProduct
     | SaveVersion

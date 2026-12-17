@@ -51,6 +51,7 @@ export function products(ctx){
 }
 
 import {activeAreas,areaFilter,isPlant,placeLabel,stationLabel} from './areas.js';
+import {modelLibrary,resourceTabs} from './model-library.js';
 
 const assetState={available:'可用',inUse:'领用中',disabled:'停用或已耗尽',unconfirmed:'待校准'};
 const tone={available:'ok',inUse:'info',disabled:'neutral',unconfirmed:'warn'};
@@ -65,6 +66,7 @@ function assetCard({d,can},r,a){
 
 export function resources(ctx){
   const {d,s,can}=ctx;
+  if(s.resourceTab==='models'&&can('models.read'))return modelLibrary(ctx);
   const pool=s.areaFilter?d.resources.map(r=>({...r,assets:r.assets.filter(a=>!a.areaId||a.areaId===s.areaFilter)})).filter(r=>r.assets.length):d.resources;
   const list=pool.filter(r=>(!s.filter||r.type===s.filter)&&match(s.q,r.code,r.name,r.specification,...r.assets.flatMap(a=>[a.code,a.source,a.location,placeLabel(d,a)])));
   const rows=list.map(r=>{
@@ -75,7 +77,7 @@ export function resources(ctx){
   });
   const assets=d.resources.flatMap(r=>r.assets);
   const body=title('layers','制造资源库',`${d.resources.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`,
-      bar(can('resources.edit')&&primary('resource.save','新增规格')))+
+      bar(resourceTabs(ctx),can('resources.edit')&&primary('resource.save','新增规格')))+
     tools(find(s.q,'搜索规格、实物编号或批号'),areaFilter(d,s),filter('资源类别',[['','全部类别'],...Object.entries(resourceTypes)],s.filter))+
     table(['名称 / 编号','分类','可用情况','工位 / 位置','模型'],rows,s.id,'暂无符合条件的资源','先建规格，再登记该规格下的实物或材料批次。');
   const r=lookup(pool,s.id);

@@ -9,7 +9,7 @@ function corners(x,z,rx,rz,h){
   return points;
 }
 
-export function frameWorkshop({width,height,fov,mode,items=[],editing=false,walls=true,regions={}}){
+export function frameWorkshop({width,height,fov,mode,items=[],editing=false,walls=true,regions={},room={width:24,depth:22}}){
   const top=mode==='top';
   const single=items.length===1&&!editing;
   const elevation=MathUtils.degToRad(top?89.97:single?23:width<600?54:items.length?44:editing?42:28);
@@ -26,9 +26,9 @@ export function frameWorkshop({width,height,fov,mode,items=[],editing=false,wall
     }
     target.divideScalar(items.length);
   }else{
-    points.push(...corners(0,0,12.2,11.2,.1));
+    points.push(...corners(0,0,room.width/2+.2,room.depth/2+.2,editing?2.8:.1));
     if(!top&&walls&&!editing){
-      for(const [x,z] of [[-12,-11],[12,-11],[-12,11],[12,11]])points.push(new Vector3(x,5.8,z));
+      for(const x of [-room.width/2,room.width/2])for(const z of [-room.depth/2,room.depth/2])points.push(new Vector3(x,5.8,z));
     }
   }
   const gap=Math.max(9,Math.min(width,height)*.017);
@@ -36,7 +36,7 @@ export function frameWorkshop({width,height,fov,mode,items=[],editing=false,wall
   let y0=(regions.header?.bottom||0)+gap;
   let y1=(regions.footer?.top||height)-gap;
   if(regions.drawer?.left>300)edge=regions.drawer.left-gap;
-  if(editing){
+  if(editing||regions.toolbar){
     if(regions.library)left=regions.library.right+gap;
     if(regions.editor)edge=regions.editor.left-gap;
     if(regions.toolbar)y0=Math.max(y0,regions.toolbar.bottom+gap);
@@ -63,7 +63,7 @@ export function frameWorkshop({width,height,fov,mode,items=[],editing=false,wall
     }
     return {minX,maxX,minY,maxY};
   }
-  let lo=Math.max(single?9:7,...projected.map(p=>p.z+1)),hi=180;
+  let lo=Math.max(single?9:7,...projected.map(p=>p.z+1)),hi=Math.max(180,room.width*6,room.depth*6);
   for(let n=0;n<18;n++){
     const d=(lo+hi)/2;
     const {minX,maxX,minY,maxY}=extents(d);

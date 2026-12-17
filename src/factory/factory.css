@@ -104,8 +104,8 @@
 .fx-close { margin-left:auto; width:32px; height:32px; border-radius:7px; }
 .fx-scroll { flex:1; min-height:0; padding:13px; overflow:auto; scrollbar-width:thin; }
 .fx-scroll .detail-card+.detail-card { margin-top:12px; }
-.fx-scroll .detail-section { display:grid; gap:9px; }
-.fx-scroll .detail-section>* { min-width:0; }
+.fx-scroll:not(.panel-body) .detail-section { display:grid; gap:9px; }
+.fx-scroll:not(.panel-body) .detail-section>* { min-width:0; }
 .fx-item,.fx-block { border-radius:9px; background:var(--panel-inset); padding:13px; display:grid; gap:7px; min-width:0; }
 .fx-item .fx-item { background:var(--panel-surface); }
 .fx-item .fx-hint { font-size:13px; }
@@ -117,6 +117,26 @@
 .fx-history summary { padding:4px 0; cursor:pointer; }
 .fx-drawer footer,.fx-modal footer { background:var(--panel-surface); padding:14px 16px; border-top:1px solid var(--panel-rule); }
 .fx-drawer footer button { flex-grow:1; }
+.fx-equipment-back { margin-left:auto; flex-shrink:0; font-size:12px; }
+.fx-equipment-back+.fx-close { margin-left:0; }
+.fx-task-picker { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+.fx-task-picker>span { flex-shrink:0; color:var(--muted); }
+.fx-task-picker select {
+  min-width:0; color:var(--text); background-color:var(--panel-inset); border:1px solid var(--panel-rule);
+  border-radius:8px; font:inherit; padding:6px 8px; min-height:34px; cursor:pointer; text-overflow:ellipsis;
+}
+.fx-task-picker select { flex:1; max-width:75%; font-size:13px; }
+.fx-task-picker select:hover { border-color:var(--selected-border); }
+.fx-task-picker select:focus-visible { outline:2px solid var(--icon-accent); outline-offset:1px; }
+.fx[data-page=workshop] .fx-drawer .fx-hint { font-size:13px; }
+.fx .info-drawer .panel-head h2 { font-size:18px; }
+.fx .info-drawer .panel-close .ui-icon { color:inherit; width:20px; height:20px; }
+.fx .info-drawer .panel-foot [data-do=monitor] { flex-direction:row-reverse; }
+.fx .info-drawer .fx-task-picker { margin-bottom:8px; }
+.fx .info-drawer .fx-station-task { display:flex; align-items:center; gap:9px; flex-wrap:wrap; font-size:13px; margin-top:5px; color:var(--card-sub); }
+.fx-station-task span { margin-right:auto; }
+.fx .info-drawer .pill[data-state=已暂停] { color:var(--status-danger-text); background:var(--status-danger-bg); }
+.fx[data-page=workshop] .fx-drawer footer button { padding-inline:10px; font-size:13px; }
 .fx-modal { padding:0; width:min(610px,95vw); max-width:95vw; max-height:94dvh; color:var(--text); background:var(--panel-surface); border:1px solid var(--panel-border); border-radius:16px; box-shadow:var(--shadow-modal); }
 .fx-modal::backdrop { background:var(--scrim); }
 .fx-modal form { display:flex; flex-direction:column; max-height:92dvh; }
@@ -154,12 +174,9 @@
 .fx[data-page=workshop] .fx-workarea { pointer-events:none; }
 .fx[data-page=workshop] .fx-main { background:none; border:0; box-shadow:none; pointer-events:none; }
 .fx[data-page=workshop] .fx-drawer { pointer-events:auto; align-self:flex-start; max-height:calc(100% - 75px); box-shadow:var(--shadow-drawer); margin-left:auto; }
-.fx .workshop-info { padding:16px; width:282px; background:var(--panel-surface); z-index:3; }
-.fx .workshop-info summary { padding-top:11px; cursor:pointer; color:var(--muted); display:flex; gap:8px; align-items:center; border-top:1px solid var(--panel-rule); }
-.fx .workshop-info summary .ui-icon:last-child { margin-left:auto; }
-.fx-stats { display:grid; grid-template-columns:repeat(4,1fr); margin:12px 0; text-align:center; }
-.fx-stats strong { font-size:20px; }
-.fx-stats small { font-size:12px; }
+.fx .workshop-info { width:282px; max-width:calc(100% - 2 * var(--fx-gap)); background:var(--panel-surface); z-index:3; }
+.fx .workshop-info .workshop-heading { font-size:15px; overflow-wrap:anywhere; }
+.fx .workshop-info summary { border-top:1px solid var(--panel-rule); }
 .fx .bottom { left:auto; width:auto; z-index:3; }
 .fx .bottom .fx-actions { padding:5px; gap:3px; flex-wrap:nowrap; }
 .fx-camera { border:0; flex-direction:column; font-size:12px!important; line-height:1.1; padding:7px 14px; }
@@ -181,8 +198,7 @@
   .fx-workarea .fx-drawer { width:100%; height:100%; }
   .fx-map { margin:155px auto 88px; }
   .fx .workshop-info { width:calc(100% - var(--fx-gap)*2); max-height:32vh; }
-  .fx-stats { margin:7px 0; }
-  .fx .workshop-info summary { padding-top:5px; }
+  .fx .workshop-info .workshop-heading button { min-height:38px; }
 }
 @media(max-width:720px){
   .fx-entry { display:block; max-width:450px; }

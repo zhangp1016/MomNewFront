@@ -54,7 +54,13 @@ def arguments() -> argparse.Namespace:
     restore = actions.add_parser("restore", help="restore into a new, unused SQLite database path")
     restore.add_argument("--input", type=Path, required=True)
     for cmd in (backup, restore):
-        cmd.add_argument("--from-v080", action="store_true", help="verify a V0.80 database before migration")
+        versions = cmd.add_mutually_exclusive_group()
+        versions.add_argument(
+            "--from-v080", action="store_true", help="verify a V0.80 database before migration"
+        )
+        versions.add_argument(
+            "--from-v086", action="store_true", help="verify a V0.86 database before migration"
+        )
     setup = actions.add_parser("init-workshop", help="initialize a factory, first workshop and administrator")
     setup.add_argument("--workshop", type=identifier, required=True, help="stable factory ID (v1 namespace)")
     setup.add_argument("--factory-name", type=name, help="factory name, defaults to the first workshop name")
@@ -87,7 +93,12 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
         path = args.input if restoring else args.output
         try:
             return await asyncio.to_thread(
-                snapshot, db, path, restore=restoring, from_v080=getattr(args, "from_v080", False)
+                snapshot,
+                db,
+                path,
+                restore=restoring,
+                from_v080=getattr(args, "from_v080", False),
+                from_v086=getattr(args, "from_v086", False),
             )
         except SnapshotError as error:
             raise SystemExit(str(error)) from None

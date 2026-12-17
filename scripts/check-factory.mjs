@@ -53,7 +53,7 @@ async function verify(){
     const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',reducedMotion:'reduce'});
     const p=await context.newPage();
     p.setDefaultTimeout(9500);
-    p.on('pageerror',error=>errors.push(error.message));
+    p.on('pageerror',error=>errors.push(error.stack||error.message));
     p.on('console',msg=>{if(msg.type()==='error'&&!msg.text().includes('401'))console.log(msg.text().slice(0,220));});
     return p;
   };
@@ -77,6 +77,20 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--monitor')){
+    const {checkMonitor}=await import('./check-monitor.mjs');
+    await checkMonitor({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: equipment drawer, task and order scope, inspection and analysis, machine and QC views, archive, mobile and fallback.');
+    return;
+  }
+  if(process.argv.includes('--layouts')){
+    const {checkLayouts}=await import('./check-layouts.mjs');
+    await checkLayouts({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: library, GLB, 3D and 2D drag, collisions, preview, history, reload, concurrent saves and non-WebGL editing.');
+    return;
+  }
   if(process.argv.includes('--areas')){
     const {checkAreas}=await import('./check-areas.mjs');
     await checkAreas({base,secret,newPage,getPage:()=>page,setPage:value=>{page=value;},q,view,click,fill,edit,snap});
@@ -152,6 +166,13 @@ async function verify(){
   await edit({number:'L-01'});
   await q('.fx-drawer').getByText('L-01',{exact:false}).first().waitFor();
   await snap('06-order');
+  await click('open-task','.fx-drawer');
+  await click('locate','.fx-drawer');
+  await q('.fx-drawer [data-do=monitor]').waitFor();
+  await q('.fx-drawer [data-section=orders] summary').click();
+  assert.equal(await q('.fx-drawer [data-do="station.save"]').count(),0);
+  await delay(480);await snap('51-equipment');
+  await click('open-order','.fx-drawer');
   await click('open-product');
   await click('version.copy');
   await edit({version:'A.2',drawing:'B'});

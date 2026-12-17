@@ -9,6 +9,7 @@ from .accounts import create_staff, encode, revoke
 from .areas import area_for
 from .context import Action, Job
 from .fields import Code, Id, Input, Login, Name, Password, ensure
+from .layouts import check_station_plan, latest
 from .roles import ROLES, grants_for
 from .tables import Account, Area, AreaGrant, Asset, Station, Task
 
@@ -170,8 +171,8 @@ class SaveStation(Action):
     name: Name
     code: Code
     type: Literal["mill", "lathe", "qc"]
-    x: Annotated[float, Field(ge=-10.5, le=10.5, allow_inf_nan=False)]
-    z: Annotated[float, Field(ge=-9.5, le=9.5, allow_inf_nan=False)]
+    x: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
+    z: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
     angle: Annotated[int, Field(ge=-360, le=360)]
     active: bool = True
 
@@ -193,7 +194,8 @@ class SaveStation(Action):
             ensure(job.actor.area_full, "station_denied", 403)
             area = await area_for(job, self.areaId)
             station = Station(workshop_id=job.shop, area_id=area.id)
-        if self.active:
+        if self.active and not await latest(job.db, job.shop, station.area_id):
+            ensure(abs(self.x) <= 10.5 and abs(self.z) <= 9.5, "layout_outside", 422)
             for other in await job.db.scalars(
                 select(Station).where(
                     Station.workshop_id == job.shop, Station.area_id == station.area_id, Station.active
@@ -209,6 +211,7 @@ class SaveStation(Action):
         station.angle = self.angle
         station.active = self.active
         await job.put(station)
+        await check_station_plan(job, station.area_id)
         return station.id, f"工位 {self.code} · {self.name} ({self.x:g}, {self.z:g})"
 
 
@@ -262,4 +265,6 @@ class StationTemplate(Action):
                     angle=0 if kind == "qc" else 30 if x < 0 else -12,
                 )
             )
+        await job.db.flush()
+        await check_station_plan(job, area.id)
         return area.id, f"{area.name} · 按机加工布局创建 6 个工位"

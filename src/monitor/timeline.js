@@ -101,7 +101,14 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
   const {text,path,rect,point}=drawHelpers(ctx),colors=palette();
   const deep=options.expanded,narrow=w<640;
-  const samples=chartWindow(series,selected,options.range??60);
+  // Draw an empty time axis without inventing samples or a replay cursor.
+  // No equipment history can be inferred from the current production task.
+  const empty=!series.length;
+  const end=options.endTime??Date.now();
+  const samples=empty?Array.from({length:7},(_,i)=>({
+    time:end-(6-i)*(options.range??60)*1000/6,values:[],task:{},quality:'unavailable'
+  })):chartWindow(series,selected,options.range??60);
+  if(empty)selected=samples.at(-1);
   const indices=options.metrics??[3,1],relative=!deep&&indices.length>2;
   const first=samples[0],last=samples.at(-1),span=Math.max(1,last.time-first.time);
   const left=deep?(narrow?78:Math.min(136,w*.14)):37;
@@ -121,16 +128,18 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   for(let i=0;i<=ticks&&i<samples.length;i++){
     const sample=samples[indexAt(i)],px=x(sample);
     path(px,deep?31:top,px,bottom,colors.grid,[3,4]);
-    if(!deep||Math.abs(px-cursor)>81)text(clock(sample.time),px,labelY,colors.text,i===0?'left':i===ticks?'right':'center');
+    if(empty||!deep||Math.abs(px-cursor)>81)text(clock(sample.time),px,labelY,colors.text,i===0?'left':i===ticks?'right':'center');
   }
   if(deep){
     const cap=Math.max(left,Math.min(w-42,cursor));
-    rect(cap-39,1,78,26,colors.band);
-    text(clock(selected.time),cap,14,colors.mark,'center',13,650);
+    if(!empty){
+      rect(cap-39,1,78,26,colors.band);
+      text(clock(selected.time),cap,14,colors.mark,'center',13,650);
+    }
     lanes.forEach(([label,getName],i)=>{
       const y=33+i*rowH,center=y+(rowH-5)/2;
       text(label,0,center,colors.text,'left',narrow?12:14);
-      for(const run of runs(samples,getName)){
+      for(const run of runs(samples,empty?()=>'未采集':getName)){
         const a=mid(run.start),b=mid(run.end),length=b-a;
         if(length<1)continue;
         const pos=run.start<=samples.indexOf(selected)&&samples.indexOf(selected)<run.end;
@@ -215,7 +224,7 @@ export function drawTimeline({panel,options,selected,series,history,live}){
       }
     }
   }
-  if(deep||history)path(cursor,deep?30:8,cursor,bottom,colors.mark,[4,4]);
+  if(!empty&&(deep||history))path(cursor,deep?30:8,cursor,bottom,colors.mark,[4,4]);
   if(deep){
     text('事件标记',0,h-15,colors.text,'left',narrow?12:14);
     path(left,h-15,right,h-15,colors.grid);
@@ -241,6 +250,7 @@ export function drawTimeline({panel,options,selected,series,history,live}){
     }
     if(show&&(deep||entry))occupied.push([labelX,labelX+width+6]);
   }
+  if(empty)return;
   const tip=canvas.nextElementSibling;
   const markerAt=e=>chartMarkers.find(m=>Math.abs(m.x-(e.clientX-canvas.getBoundingClientRect().left))<7);
   canvas.onpointermove=e=>{

@@ -1,41 +1,54 @@
 import {taskStates} from '../services/contracts.js';
-import {bar,btn,esc,group,hint,icon,link,lookup,primary,row,section,tag} from './ui.js';
+import {bar,btn,esc,hint,icon,link,lookup,primary} from './ui.js';
+import {stationDrawer} from './station-detail.js';
+import {stationWork} from './station-data.js';
 
 import {areaLabel,currentArea} from './areas.js';
 import {pendingCount} from './transfers.js';
+import {buildPlan,roomPlan,sceneItems} from './floor-plan.js';
 
-function current(d,id){
-  const tasks=d.tasks?.filter(t=>t.stationId===id&&t.state!=='completed')||[];
-  return tasks.find(t=>t.state==='running'||t.state==='blocked')||tasks.find(t=>t.state==='ready')||tasks[0];
+export function planMap(d,plan,selected,errors,editing=false){
+  const {width,depth,markings,walls}=plan.room;
+  const side=walls.map(w=>'wall-'+w).join(' ');
+  return `<div class="fx-floor-wrap"><div class="fx-map fx-floor ${side}" data-markings="${markings}" style="--ratio:${width/depth};--gx:${100/width}%;--gz:${100/depth}%" aria-label="车间平面图">
+    ${sceneItems(d,plan,errors).map(i=>{
+      const type=editing?'data-pick':i.device?'data-do="locate" data-id':'data-facility';
+      const tag=i.device||editing?'button':'span';
+      return `<${tag} ${type}="${esc(i.id)}" class="fx-shape kind-${i.type}" title="${esc(i.label)}" data-invalid="${i.invalid}" aria-pressed="${i.id===selected}"
+        style="left:${(i.x/width+.5)*100}%;top:${(i.z/depth+.5)*100}%;width:${i.modelWidth/width*100}%;height:${i.modelDepth/depth*100}%;--rot:${-i.angle}deg"><b>${esc(i.label)}</b></${tag}>`;
+    }).join('')}</div></div>`;
 }
-export function workshop({p,d,s,can}){
+
+export function workshop(ctx){
+  const {d,s,can}=ctx;
   const stations=d.stations.filter(st=>st.active);
   const station=lookup(stations,s.id);
+  const area=currentArea(d);
+  const layout=roomPlan(d,area)&&buildPlan(d,area);
+  const visible=layout?.items.some(i=>i.placed);
+  const unplaced=layout?.items.filter(i=>!i.placed).map(i=>i.stationId)||[];
   const full=can('layout.edit')&&d.factory.areaFull;
-  const tasks=d.tasks||[];
-  const overview=`<h2>${esc(areaLabel(d))}</h2>
-    <div class="fx-stats">${[['工位',stations.length],['执行中',tasks.filter(t=>t.state==='running').length],
-      ['暂停',tasks.filter(t=>t.state==='blocked').length],['待判定',tasks.filter(t=>t.state==='pendingInspection').length]]
-      .map(([k,n])=>`<div><strong>${n}</strong><small>${k}</small></div>`).join('')}</div>
+  const tasks=can('tasks.read')?d.tasks||[]:null;
+  const overview=`<h2 class="workshop-heading"><button type="button" data-do="toggle-overview"
+    aria-expanded="${!station}" aria-controls="overview-body">${esc(areaLabel(d))}${icon('chevron')}</button></h2>
+    <div id="overview-body" ${station?'hidden':''}>
+    <div id="kpis" class="fx-stats">${[['工位',stations.length],['执行中',tasks?.filter(t=>t.state==='running').length??'—'],
+      ['暂停',tasks?.filter(t=>t.state==='blocked').length??'—'],['待判定',tasks?.filter(t=>t.state==='pendingInspection').length??'—']]
+      .map(([k,n])=>`<div><strong>${n}</strong><span>${k}</span></div>`).join('')}</div>
     ${pendingCount(d)?bar(btn('view','待交接 · '+pendingCount(d)+' 批','transfers','process','ui-link')):''}
-    <details><summary>${icon('list')} 工位列表 ${icon('chevron')}</summary>${stations.map(st=>`<div class="fx-pair">${link('locate',st.code,st.id)}${esc(st.name)}</div>`).join('')}</details>`;
+    ${unplaced.length?hint(unplaced.length+' 个工位待摆放，可从工位列表查看'):''}
+    <details class="machine-directory"><summary>${icon('list')} 工位列表 ${icon('chevron')}</summary>${stations.map(st=>`<div class="fx-pair">${link('locate',st.code,st.id)}${esc(st.name)}</div>`).join('')}</details></div>`;
   const toolbar=bar(...[['angle','斜视','product'],['top','俯视','layout'],['reset','复位','reset'],['pan','平移','locate'],['plan',s.plan?'三维':'平面','grid']].map(([k,title,i])=>
     btn('camera',title,k,i,'fx-camera '+((s.pan&&k==='pan')||s.camera===k?'is-active':''))));
   const empty=`<section class="fx-start"><div class="fx-start-icon">${icon('shop')}</div>
     <h1>${esc(areaLabel(d))}</h1><p>${full?'添加工位，开始布置车间。':'当前没有可见的启用工位，请联系管理员分配工位。'}</p>
-    ${bar(full&&primary('station.save','新增工位'),full&&!d.stations.length&&btn('station.template','使用六工位布局','','layout'))}
-    ${full?hint(d.stations.length?'可从右上角账号菜单的「工位管理」重新启用工位。':'布局模板仅创建工位，不生成生产数据。'):''}</section>`;
-  const plan=`<div class="fx-map" aria-label="车间平面图">${stations.map(st=>`<button data-do="locate" data-id="${st.id}" style="left:${(st.x+12)/24*100}%;top:${(st.z+11)/22*100}%" aria-pressed="${st.id===s.id}">${icon('machine')}<b>${esc(st.code)}</b></button>`).join('')}</div>`;
-  const result={body:stations.length?'':empty,overview:stations.length?overview:'',toolbar:stations.length?toolbar:'',plan:stations.length?plan:''};
-  if(station){
-    const work=tasks.filter(t=>t.stationId===station.id&&t.state!=='completed');
-    const asset=d.resources?.filter(r=>r.type==='machine').flatMap(r=>r.assets).find(a=>a.stationId===station.id&&a.active);
-    result.drawer={title:'工位详情',ref:station.code,symbol:'machine',body:
-      section('machine',station.name,station.type==='qc'?'人工工位':'未采集',row('默认负责人',station.owner)+row('绑定实物',asset?.code)+row('位置',station.x+' , '+station.z))+
-      section('tasks','关联任务',work.length+' 项',work.map(t=>group(t.product,t.orderNo+' · '+t.name,tag(taskStates[t.state],'info'),row('任务进度',t.done+' / '+t.quantity)+
-        bar(link('open-task','查看任务',t.id),can('orders.detail')&&lookup(d.orders,t.orderId)&&link('open-order','订单详情',t.orderId)))).join('')||hint('暂无在制任务。')),
-      actions:bar(can('layout.edit')&&btn('station.save','编辑工位',station.id,'edit'),btn('open-station','查看工位档案',station.id,'clipboard'))};
-  }
+    ${bar(full&&primary('view','布置车间','stations','layout'),full&&!d.stations.length&&btn('station.template','使用六工位布局','','grid'))}
+    ${full?hint(d.stations.length?'可在编辑布局时重新启用已有工位。':'从资源库选择模型，或用六工位布局快速开始。'):''}</section>`;
+  const awaiting=`<section class="fx-start"><div class="fx-start-icon">${icon('layout')}</div>
+    <h1>车间尚未布置</h1><p>${full?'在账号菜单的「车间布局」中点击「编辑布局」，即可摆放已有工位。':'可在工位列表中查看任务和设备信息。'}</p></section>`;
+  const result={body:visible?'':stations.length?awaiting:empty,overview:stations.length||visible?overview:'',
+    toolbar:visible?toolbar:'',plan:layout&&visible?planMap(d,layout,s.id):''};
+  if(station)result.drawer=stationDrawer(ctx,station);
   return result;
 }
 
@@ -43,8 +56,8 @@ export function workshop({p,d,s,can}){
 export function sceneController(select,fallback){
   let scene,mounting,latest,machines=[],lastLayout='',focus='',scope,failed=false;
   const root=document.querySelector('#world');
-  function sync(ctx){
-    latest=ctx;
+  function sync(ctx,studio=null){
+    latest={ctx,studio};
     const {s,d}=ctx;
     if(scope!==ctx.p.scopeRevision){
       scope=ctx.p.scopeRevision;
@@ -52,40 +65,51 @@ export function sceneController(select,fallback){
       machines.length=0;
       lastLayout=focus='';
     }
-    const stations=d.stations?.filter(a=>a.active)||[];
-    const active=s.view==='workshop'&&!s.plan&&stations.length>0&&!failed;
+    const area=studio?.areaId||currentArea(d);
+    const plan=studio?.plan||(s.view==='workshop'&&roomPlan(d,area)&&buildPlan(d,area));
+    const active=Boolean(plan&&!failed&&(studio?studio.camera!=='plan':!s.plan&&plan.items.some(i=>i.placed)));
     scene?.setActive(active);
     root.hidden=!active;
     if(!active)return;
     if(!scene){
       if(!mounting)mounting=import('../scene.js').then(({mountScene})=>{
-        scene=mountScene(root,machines,code=>select(latest.d.stations.find(st=>st.code===code)?.id),()=>{});
-        scene.onContextChange(interrupted=>{if(interrupted){failed=true;fallback();}});
+        scene=mountScene(root,machines,id=>latest.studio?latest.studio.select(id):select(id),
+          (id,x,z)=>latest.studio?.move(id,x,z),item=>{
+            const actor=latest.ctx.p;
+            return import('./display-glb.js').then(m=>m.loadAppearance(actor,item));
+          });
+        scene.onContextChange(interrupted=>{
+          failed=interrupted;
+          if(interrupted)(latest.studio?.fallback||fallback)();
+        });
         document.body.dataset.scene='ready';
-        sync(latest);
-      }).catch(()=>{failed=true;fallback();});
+        sync(latest.ctx,latest.studio);
+      }).catch(()=>{failed=true;(latest.studio?.fallback||fallback)();});
       return;
     }
-    const layout=stations.map(a=>({...a,id:a.code,device:true,kind:a.type,model:''}));
+    const layout=sceneItems(d,plan,studio?.errors);
     const signature=JSON.stringify(layout);
+    scene.setRoom(plan.room);
     if(signature!==lastLayout){
-      if(lastLayout)scene.setLayout([]);
       machines.splice(0,machines.length,...layout);
-      scene.setLayout(layout);lastLayout=signature;focus='';
+      scene.setLayout(layout);
+      lastLayout=signature;
     }
-    const code=lookup(stations,s.id)?.code;
-    const ids=code?[code]:[];
-    scene.setZone(lookup(d.areas,currentArea(d))?.code);
+    const selected=studio?(studio.preview?'':studio.selected):s.id;
+    const ids=!studio?.editing&&layout.some(i=>i.id===selected)?[selected]:[];
+    scene.setEditing(Boolean(studio?.editing&&!studio.preview),selected,!!studio&&!studio.editing);
+    scene.setZone(lookup(d.areas,area)?.code);
     scene.setTheme(document.documentElement.dataset.theme==='light');
-    scene.setPan(s.pan);
+    scene.setPan(studio?studio.pan:s.pan);
     scene.update(m=>{
-      const a=stations.find(v=>v.code===m.id),t=a&&current(d,a.id);
+      const a=lookup(d.stations,m.id),t=a&&ctx.can('tasks.read')&&stationWork(d,a.id)[0];
       const state=a?.type==='qc'?'人工工位':'未采集';
-      return {state,task:t?taskStates[t.state]:'',html:`<span class="tag-top"><strong>${esc(m.id)}</strong><span class="pill">${state}</span></span>
+      return {state,task:t?taskStates[t.state]:'',html:`<span class="tag-top"><strong>${esc(m.label)}</strong><span class="pill">${state}</span></span>
         <span class="tag-task">${esc(t?t.name+' · '+taskStates[t.state]:m.name)}</span><span class="tag-assignee">${esc(t?.operator||a?.owner||'未分配')}</span>`};
-    },ids,code);
-    const next=JSON.stringify([s.camera,code,s.reset]);
-    if(next!==focus){scene.view(s.camera,ids);focus=next;}
+    },ids,selected);
+    const camera=studio?.camera||s.camera;
+    const next=JSON.stringify([area,!!studio,studio?.editing,camera,ids,studio?.reset??s.reset]);
+    if(next!==focus){scene.view(camera,ids);focus=next;}
   }
-  return {sync,failed:()=>failed};
+  return {sync,failed:()=>failed,groundPoint:event=>scene?.groundPoint(event)};
 }

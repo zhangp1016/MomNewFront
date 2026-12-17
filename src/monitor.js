@@ -10,11 +10,9 @@ import {renderDetails,updateDetails} from './monitor/details.js';
 
 export {monitorStatus,readings,sampleMonitor,selectReplay} from './monitor/signals.js';
 
-export const monitorTabs=[
-  ['trend','timeline','运行分析'],['guard','shield','加工监护'],['program','program','程序与版本'],
-  ['events','history','异常与质量'],['tools','wrench','刀具与维保'],['archive','category','设备档案']
-];
-export const stationTabs=[['events','clipboard','检验与质量'],['archive','category','工位档案']];
+import {machines} from './data.js';
+import {analysisDock,monitorTabs,stationTabs} from './monitor/dock.js';
+export {monitorTabs,stationTabs};
 
 export function monitorDefaults(machine,tab){
   const tabs=machine.kind==='qc'?stationTabs:monitorTabs;
@@ -25,24 +23,9 @@ export function monitorDefaults(machine,tab){
 
 export function renderMonitor(machine,status,paused,_adaptive,options={}){
   const tabs=status.manual?stationTabs:monitorTabs;
-  return `${heading(machine,status,paused)}
+  return `${heading(machine,status,paused,machines,options)}
   <div class="monitor-overview">${taskPanel(status)}${modelPanel(machine,options)}${telemetryPanel(status)}</div>
-  <div class="monitor-lower">
-  <section class="monitor-card monitor-program" aria-label="监控分析">
-    <div class="monitor-bottom-head"><div class="monitor-tabs" role="group" aria-label="分析视图">
-      ${tabs.map(([id,glyph,name])=>`<button data-action="monitor-tab" data-id="${id}" aria-pressed="${(options.tab??tabs[0][0])===id}">${icon(glyph)}${name}${id==='events'&&!status.manual?'<span class="monitor-count" hidden></span>':''}</button>`).join('')}
-    </div><button data-action="monitor-expand" aria-label="展开或收起分析区" aria-expanded="${!!options.expanded}" aria-controls="monitor-bottom-content">${icon(options.expanded?'collapse':'expand')}<span>${options.expanded?'收起':'展开分析'}</span></button></div>
-    <div id="monitor-bottom-content"></div>
-  </section>
-  <aside class="monitor-card monitor-investigation" aria-label="事件详情" hidden>
-    <div id="monitor-incident-head"></div>
-    <div id="monitor-zoom">
-      <svg id="monitor-zoom-guide" aria-hidden="true"><path/><circle r="16"/></svg>
-      <span id="monitor-zoom-label" hidden></span>
-    </div>
-    <div id="monitor-incident-body"></div>
-  </aside>
-  </div>`;
+  ${analysisDock(tabs,options)}`;
 }
 export function renderMonitorBottom(panel,machine,status,options){
   const root=panel.querySelector('#monitor-bottom-content');

@@ -10,6 +10,7 @@ import {bar,btn,count,data,esc,fields,filter,find,group,hint,input,items,lines,l
 export const orderDefaults=()=>({stageFilter:'all',filter:'全部',customer:'',metric:'all',orderSort:'due',orderView:matchMedia('(max-width:760px)').matches?'table':'board',offset:0,filtersOpen:false});
 const traces={dispatch:'批次下达',change:'工艺换版',claim:'领取',assign:'分派',handover:'转派任务',use:'领用',report:'报工',block:'暂停',resume:'恢复',pass:'检验合格',rework:'返工',freeze:'冻结',unfreeze:'解除冻结',release:'放行',ship:'登记交付',
   'transfer.created':'待转出','transfer.send':'车间转出','transfer.receive':'车间接收','transfer.difference':'交接数量不符','transfer.resolve':'转出方复核'};
+export const eventName=kind=>traces[kind]||kind;
 const taskTag=t=>tag(taskStates[t.state],({running:'info',completed:'ok',pendingInspection:'warn',blocked:'danger'})[t.state]);
 const orderTag=state=>tag(state,['已完成','已交付'].includes(state)?'ok':state==='受阻'?'danger':'info');
 const progress=o=>`<progress max="${o.quantity}" value="${o.good}" aria-label="合格进度"></progress>`;
@@ -25,7 +26,7 @@ function measured(m){
     ${m.gaugeCode?hint('量具 '+m.gaugeCode+' · 校准有效至 '+m.validUntil):''}</div>`;
 }
 export function ledger(records){
-  return records.map(e=>group(traces[e.kind]||e.kind,e.actor+' · '+when(e.at),e.quantity?tag(e.quantity+(e.kind==='use'?'':' 件')):'',
+  return records.map(e=>group(eventName(e.kind),e.actor+' · '+when(e.at),e.quantity?tag(e.quantity+(e.kind==='use'?'':' 件')):'',
     (e.measurements||[]).map(measured).join('')+(e.note?hint(e.note):''))).join('')||hint('暂无记录。');
 }
 export function measurement(d,batchId){

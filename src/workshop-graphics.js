@@ -53,8 +53,8 @@ export function decal(parent,map,x,y,z,w,h,ground=false){
 
 // Keep the focus mark aligned with the equipment footprint at every rotation.
 export function stationFootprint(parent,item){
-  const depth=item.device?1.75:item.type==='rack'?.58:.66;
-  const width=item.device?(item.type==='lathe'?2.32:2.06):item.type==='rack'?1.04:.84;
+  const depth=item.modelDepth?item.modelDepth/2+.06:item.device?1.75:item.type==='rack'?.58:.66;
+  const width=item.modelWidth?item.modelWidth/2+.06:item.device?(item.type==='lathe'?2.32:2.06):item.type==='rack'?1.04:.84;
   const markings=new T.Group(),focus=new T.Group();
   parent.add(markings,focus);
   if(item.device){
@@ -67,7 +67,7 @@ export function stationFootprint(parent,item){
     border.finish();
   }
   const accent=new T.MeshBasicMaterial({toneMapped:false});
-  const corners=parts(focus),arm=item.device?.76:.38;
+  const corners=parts(focus),arm=Math.min(item.device?.76:.38,width,depth);
   for(const x of [-1,1])for(const z of [-1,1]){
     corners.box(accent,x*(width-arm/2),.042,z*depth,arm+.07,.032,.14);
     corners.box(accent,x*width,.042,z*(depth-arm/2),.14,.032,arm);
@@ -90,11 +90,12 @@ export function disposeParts(parent){
   parent.traverse(node=>{
     if(node.isInstancedMesh)node.dispose();
     if(node.geometry)geometries.add(node.geometry);
-    if(node.material)materials.add(node.material);
+    if(node.material)for(const m of [].concat(node.material))materials.add(m);
   });
   for(const geometry of geometries)geometry.dispose();
   for(const material of materials){
     if(material.userData.ownMap)material.map?.dispose();
+    if(material.userData.sceneFile)for(const t of Object.values(material))if(t?.isTexture)t.dispose();
     material.dispose();
   }
   parent.removeFromParent();

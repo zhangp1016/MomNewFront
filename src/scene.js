@@ -12,7 +12,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-export function mountScene(root, machines, select, onMove) {
+export function mountScene(root, machines, select, onMove, loadModel) {
   const renderer = new T.WebGLRenderer({antialias:true,alpha:true});
   let dirty=true,density='auto',width=0,height=0,obstacles=[],refreshBounds=true;
   renderer.shadowMap.enabled = true;
@@ -44,6 +44,24 @@ export function mountScene(root, machines, select, onMove) {
   controls.minDistance = 7;
   controls.maxPolarAngle = Math.PI * .46;
   const shell=buildWorkshop(scene,renderer);
+  let room,editGrid;
+  function setRoom(value){
+    if(JSON.stringify(value)===JSON.stringify(room))return;
+    if(room?.markings!==value.markings&&(!value.markings||room))shell.markings(value.markings);
+    room=structuredClone(value);
+    shell.setRoom(room);reflection.setRoom(room);
+    const size=Math.max(30,room.width,room.depth);
+    camera.far=size*9;camera.updateProjectionMatrix();controls.maxDistance=size*6;
+    if(editGrid)disposeParts(editGrid);
+    const w=room.width/2,d=room.depth/2,points=[];
+    for(let x=Math.ceil(-w);x<=w;x++)points.push(x,.026,-d,x,.026,d);
+    for(let z=Math.ceil(-d);z<=d;z++)points.push(-w,.026,z,w,.026,z);
+    const lines=new T.BufferGeometry();
+    lines.setAttribute('position',new T.Float32BufferAttribute(points,3));
+    editGrid=new T.LineSegments(lines,new T.LineBasicMaterial({color:'#367398',transparent:true,opacity:.34,depthWrite:false}));
+    editGrid.visible=editing;scene.add(editGrid);
+    fit=dirty=refreshBounds=renderer.shadowMap.needsUpdate=true;
+  }
   const routes=routeLayer(scene);
   const reflection=floorReflection(scene,renderer);
   const adaptive=adaptiveQuality();
@@ -61,27 +79,42 @@ export function mountScene(root, machines, select, onMove) {
   const workLight=new T.PointLight(0xffefd2,0,2.05,1.65);
   scene.add(workLight);
   const entries=[];
-  let editing=false, editSelected=null, drag=null;
+  let editing=false, browsing=false, editSelected=null, drag=null;
   let lastStates=null,lastIds=[],lastSelected=null,lastRoute=null;
   function createEntry(item){
     const p=new T.Group();scene.add(p);
-    const [w,d]=({qc:[3,1.4],mill:[3.55,2.34],lathe:[4.07,2.08],rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1]})[item.type];
+    const [baseWidth,baseDepth]=({qc:[3,1.4],mill:[3.55,2.34],lathe:[4.07,2.08],rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1]})[item.type];
+    const w=item.modelWidth||baseWidth,d=item.modelDepth||baseDepth;
+    const appearance=new T.Group();p.add(appearance);
+    appearance.scale.set(w/baseWidth,Math.min(1.5,Math.sqrt(w*d/baseWidth/baseDepth)),d/baseDepth);
     const shadow=decal(p,shadowMap,0,.008,0,w*1.48,d*1.54,true);
     shadow.material.opacity=item.device?.68:.46;
     shadow.raycast=()=>{};
     let signal=null;
     if(item.type==='mill'||item.type==='lathe'){
-      const asset=createMachine({kind:item.type,id:item.id,glow:glowMap});
-      p.add(asset.root);p.userData.importedAsset=asset;
+      const asset=createMachine({kind:item.type,id:item.label||item.id,glow:glowMap});
+      appearance.add(asset.root);p.userData.importedAsset=asset;
       signal=asset.signal;
       signal.quality(quality==='high');
     }else{
-      const housing=new T.Group();p.add(housing);
-      fitEquipment(housing,item);
+      const housing=new T.Group();appearance.add(housing);
+      fitEquipment(housing,item.label?{...item,id:item.label}:item);
       if(item.type==='qc')housing.scale.setScalar(1.16);
     }
     const footprint=stationFootprint(p,item);
     const tag=document.createElement('button');tag.className='machine-tag';tag.type='button';tag.onclick=()=>select(item.id);root.append(tag);
+    if(item.custom)tag.dataset.appearance=item.fileId?'loading':'builtin';
+    if(item.fileId&&loadModel)loadModel(item).then(model=>{
+      if(!p.parent){disposeParts(model);return;}
+      appearance.visible=false;
+      tag.dataset.appearance='glb';
+      p.add(model);
+      renderer.shadowMap.needsUpdate=dirty=true;
+    }).catch(()=>{
+      if(!p.parent)return;
+      tag.dataset.appearance='builtin';
+      root.dispatchEvent(new CustomEvent('model-fallback',{detail:item.label}));
+    });
     tag.onpointerenter=e=>{if(e.pointerType==='mouse')preview(tag);};
     tag.onpointerleave=tag.onblur=()=>{if(hover===tag)preview(null);};
     tag.onfocus=()=>{if(tag.matches(':focus-visible'))preview(tag);};
@@ -113,7 +146,10 @@ export function mountScene(root, machines, select, onMove) {
   }
   function setLayout(items){
     for(let i=entries.length-1;i>=0;i--){
-      if(!items.some(item=>item.id===entries[i].item.id)){removeEntry(entries[i]);entries.splice(i,1);}
+      const old=entries[i].item;
+      if(!items.some(item=>item.id===old.id&&item.type===old.type&&item.modelId===old.modelId&&item.fileId===old.fileId&&(!item.device||item.label===old.label))){
+        removeEntry(entries[i]);entries.splice(i,1);
+      }
     }
     for(const item of items){
       let entry=entries.find(e=>e.item.id===item.id);
@@ -168,19 +204,20 @@ export function mountScene(root, machines, select, onMove) {
     rayFor(event);const point=ray.ray.intersectPlane(plane,new T.Vector3());
     if(!point)return;
     point.add(drag.offset);
-    const x=Math.max(-10.5,Math.min(10.5,point.x)),z=Math.max(-9.5,Math.min(9.5,point.z));
+    const limitX=room?room.width/2:10.5,limitZ=room?room.depth/2:9.5;
+    const x=Math.max(-limitX,Math.min(limitX,point.x)),z=Math.max(-limitZ,Math.min(limitZ,point.z));
     drag.entry.p.position.set(x,0,z);drag.entry.item.x=x;drag.entry.item.z=z;
     drag.entry.p.updateMatrixWorld(true);renderer.shadowMap.needsUpdate=true;dirty=true;
   });
   function endDrag(event){
     if(!drag||event.pointerId!==drag.pointer)return false;
     const {entry,x,z}=drag;drag=null;controls.enabled=true;
-    if(event.type!=='pointercancel'&&Math.hypot(event.clientX-down[0],event.clientY-down[1])>=3){
-      onMove(entry.item.id,entry.item.x,entry.item.z);
-    }else{
-      entry.item.x=x;entry.item.z=z;entry.p.position.set(x,0,z);
-      entry.p.updateMatrixWorld(true);renderer.shadowMap.needsUpdate=true;dirty=true;
-    }
+    const targetX=entry.item.x,targetZ=entry.item.z;
+    // Revert the temporary transform first, including moves that snap back to the original point.
+    entry.item.x=x;entry.item.z=z;entry.p.position.set(x,0,z);
+    entry.p.updateMatrixWorld(true);renderer.shadowMap.needsUpdate=true;dirty=true;
+    if(event.type!=='pointercancel'&&Math.hypot(event.clientX-down[0],event.clientY-down[1])>=3)
+      onMove(entry.item.id,targetX,targetZ);
     if(renderer.domElement.hasPointerCapture(event.pointerId))renderer.domElement.releasePointerCapture(event.pointerId);
     return true;
   }
@@ -189,7 +226,7 @@ export function mountScene(root, machines, select, onMove) {
     looking=null;
     if(endDrag(event))return;
     if(!down||event.button!==0||Math.hypot(event.clientX-down[0],event.clientY-down[1])>5)return;
-    const entry=hitEntry(event);if(entry&&(editing||entry.item.device))select(entry.item.id);
+    const entry=hitEntry(event);if(entry&&(editing||browsing||entry.item.device))select(entry.item.id);
   });
   let goal=null,request={mode:'angle',ids:[]},fit=true,initial=true,previous=null;
   let offsetX=0,offsetY=0,manual=false;
@@ -234,8 +271,8 @@ export function mountScene(root, machines, select, onMove) {
   camera.position.set(13,22,32);
   controls.maxDistance=180;
   controls.update();
-  const regions={header:'.top',overview:'.workshop-info',footer:'.bottom',drawer:'#detail',
-    toolbar:'#layout-toolbar',library:'#model-library',editor:'#layout-editor'};
+  const regions={header:'.top',overview:'.workshop-info',footer:'.bottom',drawer:'#detail',studioFooter:'#studio-footer',
+    toolbar:'#layout-toolbar,#studio-bar',library:'#model-library',editor:'#layout-editor'};
   const panels=Object.fromEntries(Object.entries(regions).map(([name,selector])=>[name,document.querySelector(selector)]));
   const showPanels={header:document.querySelector('.showcase-head'),footer:document.querySelector('.showcase-bottom')};
   const extras=[...document.querySelectorAll('.scene-settings,#results')];
@@ -253,13 +290,14 @@ export function mountScene(root, machines, select, onMove) {
     }
     obstacles=[...Object.values(rects),...extras.map(node=>node.getBoundingClientRect()).filter(r=>r.width&&r.height)];
     if(fit){
+      if(rects.studioFooter)rects.footer=rects.studioFooter;
       const items=entries.filter(e=>request.ids.includes(e.item.id)).map(e=>e.item);
       if(request.walk){
         const {yaw,pitch,z}=request.walk;
         const position=new T.Vector3(0,1.74,z);
         const target=position.clone().add(new T.Vector3(Math.sin(yaw),Math.tan(pitch),-Math.cos(yaw)).multiplyScalar(9));
         goal={target,position,offsetX:0,offsetY:0};
-      }else goal=frameWorkshop({width,height,fov:camera.fov,mode:request.mode,items,editing,walls:showWalls,regions:rects});
+      }else goal=frameWorkshop({width,height,fov:camera.fov,mode:request.mode,items,editing,walls:showWalls,regions:rects,room});
       fit=false;
     }
     refreshBounds=false;
@@ -421,28 +459,29 @@ export function mountScene(root, machines, select, onMove) {
       if(!entry.visual.moving||entry.previousState!==entry.visual.state)p.userData.importedAsset?.pose([0,0,0],0,entry.visual.state);
       entry.previousState=entry.visual.state;
       if(editing){
-        tag.textContent=item.id;
-        tag.title=item.id+' · '+item.name;
+        tag.textContent=item.label||item.id;
+        tag.title=(item.label||item.id)+' · '+item.name;
       }else{
         tag.removeAttribute('title');
         tag.innerHTML=data?.html??'';
       }
       entry.reason=tag.querySelector('.tag-reason')?.textContent;
-      tag.setAttribute('aria-label',[item.id,item.name,!editing&&data?.state,!editing&&data?.task,entry.reason].filter(Boolean).join(' · '));
+      tag.setAttribute('aria-label',[item.label||item.id,item.name,!editing&&data?.state,!editing&&data?.task,entry.reason].filter(Boolean).join(' · '));
       entry.priority=editing?(item.id===editSelected?4:item.device?1:0):
         item.id===selected?4:ids.includes(item.id)?3:
         entry.visual.alert?2:data?.task==='执行中'?1:0;
       tag.dataset.issue=entry.visual.alert&&data?.state!=='告警'?data.task:'';
       tag.dataset.state=data?.state??'';
       tag.dataset.active=String(editing?item.id===editSelected:ids.includes(item.id));
-      focus.visible=editing?item.id===editSelected:item.device&&ids.includes(item.id);
+      tag.dataset.invalid=String(!!item.invalid);
+      focus.visible=editing?item.id===editSelected||!!item.invalid:(item.device||browsing)&&ids.includes(item.id);
       outline.visible=editing&&item.id===editSelected;
-      accent.color.set(editing?'#63dfff':data?.state==='告警'||data?.task==='异常'?'#ff606c':
+      accent.color.set(editing?(item.invalid?'#ff4141':'#63dfff'):data?.state==='告警'||data?.task==='异常'?'#ff606c':
         data?.task==='待判定'?'#ffb75b':'#31d5ff');
     }
   }
   return {
-    view,restore,setLayout,present,endPresentation,update,
+    view,restore,setLayout,setRoom,present,endPresentation,update,
     onContextChange(listener){onContext=listener;},
     onCameraInput(orbit,turn){onOrbit=orbit;onTurn=turn;},
     setActive(value){
@@ -478,8 +517,9 @@ export function mountScene(root, machines, select, onMove) {
       const point=ray.ray.intersectPlane(plane,new T.Vector3());
       return point?[point.x,point.z]:null;
     },
-    setEditing(enabled,id){
-      editing=enabled;editSelected=id;
+    setEditing(enabled,id,browse=false){
+      editing=enabled;browsing=browse;editSelected=id;
+      if(editGrid)editGrid.visible=editing;
       if(lastStates)update(lastStates,lastIds,lastSelected,lastRoute);
     },
     setTheme(light){shell.theme(light);dirty=true;},

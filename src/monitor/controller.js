@@ -1,5 +1,6 @@
 import {openJournal,saveJournal,reviewCase,pendingCases,selectedCase,incidentFrame,resolveCase,addDemoFeedback} from './journal.js';
 import {icon} from '../components/icons.js';
+import {motionAt,duration} from '../demo-motion.js';
 import {monitorDefaults,monitorStatus,renderMonitor,renderMonitorBottom,updateMonitor,selectReplay,sampleMonitor} from '../monitor.js';
 
 export function mountMonitor(panel,machine,orders,tab){
@@ -92,7 +93,7 @@ export function mountMonitor(panel,machine,orders,tab){
     import('../monitor-scene.js').then(({mountMonitorModel})=>{
       if(disposed||!host.isConnected)return;
       host.replaceChildren();
-      model=mountMonitorModel(host,machine,id=>find('[data-action="monitor-part"][data-id="'+id+'"]')?.click(),unavailable);
+      model=mountMonitorModel(host,machine,id=>find('[data-action="monitor-part"][data-id="'+id+'"]')?.click(),unavailable,{simulation:{motionAt,duration}});
       panel.querySelectorAll('.monitor-camera button,.monitor-parts button').forEach(b=>b.disabled=false);
       model.mode(options.mode);
       model.trajectory(!!options.trajectory);

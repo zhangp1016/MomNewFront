@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from ..identity.tables import LoginSession, Workshop
 from .context import Action, Job
 from .fields import Code, Id, Name, ensure
-from .tables import Account, Area, AreaGrant, Asset, Factory, FileRevision, Station, Task
+from .tables import Account, Area, AreaGrant, Asset, Factory, FileRevision, LayoutRevision, Station, Task
 
 
 async def area_for(job: Job, requested: str | None = None) -> Area:
@@ -89,6 +89,10 @@ class AreaStatus(Action):
             station = station.where(Station.active)
             asset = asset.where(Asset.active)
         else:
+            ensure(
+                not await job.db.scalar(select(LayoutRevision.id).where(LayoutRevision.area_id == a.id)),
+                "area_history",
+            )
             ensure(
                 not await job.db.scalar(select(FileRevision.id).where(FileRevision.area_id == a.id)),
                 "area_history",

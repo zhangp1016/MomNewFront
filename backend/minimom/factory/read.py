@@ -17,6 +17,7 @@ from .access import area_order, runs_station
 from .context import iso
 from .fields import ensure
 from .fulfillment import Fulfillment
+from .layouts import layout_data
 from .library import Library
 from .roles import templates
 from .tables import Account, Area, AreaGrant, Change, Factory, Station, Workspace
@@ -105,6 +106,7 @@ class Book(Fulfillment, Library):
             if a.id in self.actor.areas or self.can("workshop.edit")
         ]
         if self.can("stations.read"):
+            data.update(await layout_data(self))
             data["stations"] = [
                 {
                     **station_item(s),

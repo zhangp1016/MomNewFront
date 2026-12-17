@@ -183,6 +183,33 @@ class ResourceModel(Owned, Base):
     validation: Mapped[str] = mapped_column(String(24), default="unverified")
 
 
+class SceneModel(Owned, Base):
+    """Reusable visual assets in the resource library, independent of physical inventory."""
+
+    __tablename__ = "scene_models"
+    __table_args__ = (UniqueConstraint("workshop_id", "code"),)
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(24))
+    width: Mapped[float]
+    depth: Mapped[float]
+    builtin: Mapped[bool] = mapped_column(default=False)
+    active: Mapped[bool] = mapped_column(default=True)
+    source_id: Mapped[str | None] = mapped_column(ForeignKey("resource_models.id"))
+
+
+class LayoutRevision(Owned, Base):
+    """Immutable per-area floor plan. Station coordinates remain live on the station."""
+
+    __tablename__ = "layout_revisions"
+    __table_args__ = (UniqueConstraint("area_id", "revision"),)
+    area_id: Mapped[str] = mapped_column(ForeignKey("workshop_areas.id"))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    actor: Mapped[str] = mapped_column(String(120))
+    plan: Mapped[dict] = mapped_column(JSON)
+
+
 class Version(Owned, Base):
     """Published routes retain exact revision IDs and immutable operation sequences."""
 

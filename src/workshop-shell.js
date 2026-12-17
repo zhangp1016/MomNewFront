@@ -171,20 +171,23 @@ function encloseAisle({graphite,panels,panes,trim,light,ochre,black}){
 }
 
 export function buildWorkshop(scene,renderer){
+  const room=new T.Group();
+  scene.add(room);
+  let sides=['left','back','right'];
   const deck=metal('#a4b4c3',.24,.41);
   deck.map=epoxy();
   deck.emissiveMap=overheadHighlights();deck.emissive.set('#ffffff');
   const graphite=metal('#292e39'),trim=metal('#56616e',.58,.36);
   function slab(mat,w,d,h,y){
     const mesh=new T.Mesh(new RoundedBoxGeometry(w,h,d,2,.075),mat);
-    mesh.position.y=y;mesh.receiveShadow=true;scene.add(mesh);
+    mesh.position.y=y;mesh.receiveShadow=true;room.add(mesh);
   }
   slab(graphite,24.36,22.36,.32,-.53);
   slab(trim,24.45,22.45,.16,-.31);
   slab(graphite,24.22,22.22,.24,-.13);
   const plane=new T.Mesh(new T.PlaneGeometry(24,22),deck);
-  plane.rotation.x=-Math.PI/2;plane.receiveShadow=true;scene.add(plane);
-  const markers=parts(scene),inset=paint('#3fdef5');
+  plane.rotation.x=-Math.PI/2;plane.receiveShadow=true;room.add(plane);
+  const markers=parts(room),inset=paint('#3fdef5');
   for(const x of [-10.4,-3.6,3.6,10.4]){
     markers.box(inset,x,-.28,11.238,.96,.063,.016);
     markers.box(inset,12.23,-.28,x,.01,.04,.68);
@@ -236,7 +239,7 @@ export function buildWorkshop(scene,renderer){
     group.name='wall-'+side+'-'+start;
     group.position.set(rear?0:left?-11.96:11.96,0,rear?-10.96:(start+end)/2);
     group.rotation.y=rear?0:left?Math.PI/2:-Math.PI/2;
-    scene.add(group);
+    room.add(group);
     groups.push({group,side,start,end});
     const {box,drum,finish}=parts(group);
     const length=end-start,half=length/2;
@@ -337,8 +340,9 @@ export function buildWorkshop(scene,renderer){
     }
     if(aisle)aisle.visible=enabled&&walking;
     grid.visible=!walking;
+    const eye=camera.position.clone().divide(room.scale),aim=target.clone().divide(room.scale);
     for(const {group,side,start,end} of groups){
-      const visible=visibleWall({side,start,end,eye:camera.position,target,wasVisible:group.visible,enabled,walking,editing});
+      const visible=sides.includes(side)&&visibleWall({side,start,end,eye,target:aim,wasVisible:group.visible,enabled,walking,editing});
       if(group.visible!==visible){group.visible=visible;renderer.shadowMap.needsUpdate=true;}
     }
   }
@@ -361,5 +365,13 @@ export function buildWorkshop(scene,renderer){
   function markings(visible){
     deck.map.dispose();deck.map=epoxy(visible);
   }
-  return {cutaway,theme,markings,setZone,setWalls(value){enabled=value;},sun,deck};
+  function setRoom({width,depth,walls}){
+    sides=walls;
+    room.scale.set(width/24,1,depth/22);
+    const size=Math.max(18,Math.hypot(width,depth)/2+1);
+    sun.position.set(9,21,9).multiplyScalar(size/18);
+    Object.assign(sun.shadow.camera,{left:-size,right:size,top:size,bottom:-size,far:size*3});
+    sun.shadow.camera.updateProjectionMatrix();
+  }
+  return {cutaway,theme,markings,setZone,setRoom,setWalls(value){enabled=value;},sun,deck};
 }

@@ -235,7 +235,13 @@ class Library:
                 specification=r.specification,
                 active=r.active,
                 models=[
-                    {**self.model(m), "fileId": m.file_id if self.actor.can_view_file(m.file_id) else None}
+                    {
+                        **self.model(m),
+                        "fileId": m.file_id if self.actor.can_view_file(m.file_id) else None,
+                        "fileName": self.files[m.file_id].name
+                        if self.actor.can_view_file(m.file_id)
+                        else None,
+                    }
                     for m in self.model_list[r.id]
                 ],
             )

@@ -1,6 +1,7 @@
-import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,group,hint,input,items,link,lookup,match,primary,row,section,select,stationTypes,table,tag,text,title,tools,when} from './ui.js';
+import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,group,hint,icon,input,items,link,lookup,match,primary,row,section,select,stationTypes,table,tag,text,title,tools,when} from './ui.js';
 import {rights} from '../services/access.js';
-import {areaFilter,areaName,activeAreas,currentArea,areaLabel,isPlant} from './areas.js';
+import {areaName,activeAreas} from './areas.js';
+import {roomPlan} from './floor-plan.js';
 
 const roleName=(d,k)=>lookup(d.roles,k)?.label||'管理员';
 const roleIds=p=>[...new Set([...p.roles,...p.assignments.flatMap(g=>g.roles)])];
@@ -88,26 +89,6 @@ function readPerson(form){
   if(!assignments.length)throw Error('请至少选择一个车间。');
   return {...record,assignments};
 }
-export function stations({d,s,can}){
-  const visible=d.stations.filter(a=>(!s.areaFilter||s.areaFilter===a.areaId)&&match(s.q,a.code,a.name,a.owner,areaName(d,a.areaId),stationTypes[a.type]));
-  const st=lookup(d.stations,s.id);
-  const machine=id=>(d.resources||[]).filter(r=>r.type==='machine').flatMap(r=>r.assets).find(a=>a.active&&a.stationId===id);
-  const pending=d.tasks?.filter(t=>t.stationId===s.id&&t.state!=='completed')||[];
-  return {
-    body:title('layout',can('layout.edit')?'工位管理':'工位台账',areaLabel(d)+' · '+visible.length+' 个工位',
-      bar(can('layout.edit')&&d.factory.areaFull&&primary('station.save','新增工位')))+
-      tools(find(s.q,'搜索工位、设备类型或负责人'),areaFilter(d,s))+
-      table(['工位 / 名称','类型','默认负责人','绑定设备','布局坐标','状态'],visible.map(a=>[a.id,text(a.code,a.name),isPlant(d)?text(stationTypes[a.type],areaName(d,a.areaId)):esc(stationTypes[a.type]),esc(a.owner||'未分配'),esc(machine(a.id)?.code||'—'),a.x+' , '+a.z, status(a)]),s.id,'暂无工位','按车间实际位置添加工位，然后在资源库绑定设备实物。'),
-    drawer:st&&{title:'工位详情',symbol:'machine',ref:st.code,body:
-      section('machine',st.name,st.active?'启用':'已停用',row('所属车间',areaName(d,st.areaId))+row('工位类型',stationTypes[st.type])+row('默认负责人',st.owner||'未分配')+
-        row('设备实物',machine(st.id)?.code)+row('坐标 / 朝向',`${st.x} , ${st.z} · ${st.angle}°`)+
-        row('采集',st.type==='qc'?'人工工位':'未接入')+bar(st.active&&can('people.manage')&&link('station.assign','分配负责人',st.id),
-          st.active&&link('locate','车间定位',st.id)))+
-      section('tasks','在制任务',pending.length+' 项',pending.map(t=>group(t.orderNo,t.product+' · '+t.name,
-        link('open-task','查看',t.id),row('已报工',t.done+' / '+t.quantity))).join('')||hint('当前无在制任务')),
-      actions:bar(can('layout.edit')&&primary('station.save','编辑工位',st.id,'edit'))}
-  };
-}
 export function audit({d,s}){
   const items=d.changes.filter(e=>match(s.q,e.actor,e.description));
   return {body:title('history','操作记录','按提交顺序展示最近 100 笔业务操作')+tools(find(s.q,'搜索操作人或记录内容'))+
@@ -141,16 +122,23 @@ export function directoryForm({d,p},kind,id){
     return fields('分配工位负责人',kind,select('personId','默认负责人',[['','未分配'],...items(ops)],station.ownerId,true,false)+
       hint('仅列出有此工位作业权限的人员。更改默认负责人不会转移在制任务。'),id,'确认分配',form=>({personId:data(form).personId||null}));
   }
-  if(kind==='station.save'){
-    const areaId=station?.areaId||currentArea(d)||activeAreas(d)[0].id;
-    const slots=[-6,6,0,-9,9].flatMap(x=>[0,-6,6,-3,3,9,-9].map(z=>[x,z]));
-    const [x,z]=slots.find(([x,z])=>d.stations.every(st=>st.areaId!==areaId||!st.active||Math.hypot(st.x-x,st.z-z)>=2))||[0,0];
-    return fields(id?'编辑工位':'新增工位',kind,(!station&&isPlant(d)?select('areaId','所属车间',items(activeAreas(d)),areaId,true):hint('所属车间 · '+areaName(d,areaId)))+input('code','工位编号',station?.code,'text','required maxlength="40" placeholder="如 MC-101"')+
-      input('name','工位名称',station?.name,'text','required maxlength="120" placeholder="立式加工中心"')+
-      select('type','设备结构',Object.entries(stationTypes),station?.type)+select('active','启用状态',[['true','启用'],['false','停用']],station?.active??true)+
-      input('x','横向 X · 米',station?.x??x,'number','required min="-10.5" max="10.5" step="0.1"')+
-      input('z','纵向 Z · 米',station?.z??z,'number','required min="-9.5" max="9.5" step="0.1"')+
-      input('angle','朝向 · 度',station?.angle??(x<0?30:-15),'number','required min="-360" max="360" step="1"')+
-      hint('以车间中心为原点，坐标用于三维展示。绑定实物请前往资源库。'),id,'保存工位',form=>({...data(form),active:data(form).active==='true'}));
+  if(kind==='station.save'&&station){
+    const {areaId,x,z,angle,active}=station;
+    const plan=roomPlan(d,areaId);
+    const maxX=plan?.revision?plan.room.width/2:10.5,maxZ=plan?.revision?plan.room.depth/2:9.5;
+    // Active stations move only on the plan. On reactivation the old footprint may be occupied.
+    const placement=active?'':input('x','横向 X · 米',x,'number',`required min="-${maxX}" max="${maxX}" step="any"`)+
+      input('z','纵向 Z · 米',z,'number',`required min="-${maxZ}" max="${maxZ}" step="any"`)+
+      input('angle','朝向 · 度',angle,'number','required min="-360" max="360" step="1"');
+    return fields('编辑工位',kind,hint('所属车间 · '+areaName(d,areaId))+
+      input('code','工位编号',station.code,'text','required maxlength="40"')+
+      input('name','工位名称',station.name,'text','required maxlength="120"')+
+      select('type','设备结构',Object.entries(stationTypes),station.type)+
+      select('active','启用状态',[['true','启用'],['false','停用']],active)+placement+
+      hint(active?'在布局中调整坐标和朝向。停用或更改结构前，请先处理未完成任务并解除实物绑定。':
+        '启用前请核对原位置是否仍可使用。'),id,'保存工位',form=>{
+        const values=data(form);
+        return {x,z,angle,...values,active:values.active==='true'};
+      });
   }
 }

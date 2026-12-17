@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from .context import Action, Job
 from .fields import Code, Count, Day, Id, Name, Note, ensure
-from .tables import Asset, Calibration, Resource, ResourceModel, Task, Usage
+from .tables import Asset, Calibration, Resource, ResourceModel, SceneModel, Task, Usage
 
 
 class SaveResource(Action):
@@ -28,6 +28,14 @@ class SaveResource(Action):
                     select(Asset.id).where(Asset.resource_id == spec.id, Asset.active)
                 )
                 ensure(not asset, "resource_in_use")
+                ensure(
+                    not await job.db.scalar(
+                        select(SceneModel.id)
+                        .join(ResourceModel)
+                        .where(SceneModel.active, ResourceModel.resource_id == spec.id)
+                    ),
+                    "scene_source_in_use",
+                )
         else:
             spec = Resource(workshop_id=job.shop, kind=self.type, unit=self.unit)
         spec.code = self.code
@@ -142,6 +150,12 @@ class RevokeModel(Action):
     async def execute(self, job: Job):
         model = await job.get(ResourceModel, self.id)
         ensure(model.validation != "revoked", "invalid_state")
+        ensure(
+            not await job.db.scalar(
+                select(SceneModel.id).where(SceneModel.source_id == model.id, SceneModel.active)
+            ),
+            "scene_source_in_use",
+        )
         model.validation = "revoked"
         return model.id, f"停用模型 {model.version} · {model.target}"
 
