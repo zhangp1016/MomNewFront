@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..identity.service import Actor
 from ..identity.tables import Membership, Person
+from .access import runs_station
 from .fields import Input, ensure, record
-from .tables import Account, Asset, Resource, ResourceModel, Station
+from .tables import Account, AreaGrant, Asset, Resource, ResourceModel, Station
 
 
 def iso(seconds: int) -> str:
@@ -42,21 +43,21 @@ class Job:
     async def get(self, table, item_id: str):
         row = await record(self.db, table, self.shop, item_id)
         if self.actor.stations is not None:
-            if table is Asset and row.station_id:
-                self.check_station(row.station_id)
+            if table is Asset:
+                ensure(self.actor.can_view_asset(row.area_id, row.station_id), "station_denied", 403)
             if table in (Resource, ResourceModel):
                 # Mirror the catalog: an unstocked spec is visible, but a spec held
                 # exclusively at other stations cannot be edited by guessing its ID.
                 spec_id = row.id if table is Resource else row.resource_id
                 assigned = (
-                    await self.db.scalars(
-                        select(Asset.station_id).where(
+                    await self.db.execute(
+                        select(Asset.area_id, Asset.station_id).where(
                             Asset.workshop_id == self.shop, Asset.resource_id == spec_id
                         )
                     )
                 ).all()
                 ensure(
-                    not assigned or any(not sid or self.actor.can_view_station(sid) for sid in assigned),
+                    not assigned or any(self.actor.can_view_asset(*placement) for placement in assigned),
                     "station_denied",
                     403,
                 )
@@ -83,11 +84,13 @@ class Job:
 
     async def operator(self, person_id: str, station_id: str):
         person, member, account = await self.employee(person_id)
+        station = await self.station(station_id)
+        grants = {
+            g.area_id: g
+            for g in await self.db.scalars(select(AreaGrant).where(AreaGrant.account_id == account.id))
+        }
         ensure(
-            person.active
-            and member.active
-            and ("operator" in account.roles or "admin" in account.roles)
-            and (member.station_ids is None or station_id in member.station_ids),
+            person.active and member.active and runs_station(account, member, grants, station),
             "operator_unavailable",
         )
         return person

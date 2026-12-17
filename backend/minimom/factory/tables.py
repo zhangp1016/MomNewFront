@@ -1,4 +1,4 @@
-"""One workshop is a consistency boundary. IDs remain stable when codes or names change."""
+"""V1 workshop_id is the durable factory namespace. Area IDs identify the actual workshops."""
 
 from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, LargeBinary, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, deferred, mapped_column
@@ -12,6 +12,28 @@ class Workspace(Base):
 
     workshop_id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class Factory(Base):
+    __tablename__ = "factories"
+    __table_args__ = (CheckConstraint("handoff_mode IN ('simple', 'strict')", name="factory_handoff_mode"),)
+    id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    handoff_mode: Mapped[str] = mapped_column(String(12), default="simple")
+
+
+class Area(Base):
+    __tablename__ = "workshop_areas"
+    __table_args__ = (
+        UniqueConstraint("factory_id", "code"),
+        UniqueConstraint("factory_id", "name"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=key)
+    factory_id: Mapped[str] = mapped_column(ForeignKey("factories.id"))
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(24))
+    active: Mapped[bool] = mapped_column(default=True)
 
 
 class Owned:
@@ -32,6 +54,17 @@ class Account(Owned, Base):
     roles: Mapped[list[str]] = mapped_column(JSON)
     failures: Mapped[int] = mapped_column(default=0)
     retry_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    last_area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
+
+
+class AreaGrant(Base):
+    """A role set and its station range form one inseparable grant in one workshop."""
+
+    __tablename__ = "area_grants"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    area_id: Mapped[str] = mapped_column(ForeignKey("workshop_areas.id"), primary_key=True)
+    roles: Mapped[list[str]] = mapped_column(JSON)
+    station_ids: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Change(Owned, Base):
@@ -59,6 +92,7 @@ class Station(Owned, Base):
     __tablename__ = "stations"
     __table_args__ = (UniqueConstraint("workshop_id", "code"),)
 
+    area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"), index=True)
     code: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(24))
@@ -87,6 +121,7 @@ class FileRevision(Owned, Base):
     __tablename__ = "file_revisions"
     __table_args__ = (UniqueConstraint("product_id", "kind", "name", "version"),)
     product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"))
+    area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
     kind: Mapped[str] = mapped_column(String(24))
     version: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(180))
@@ -117,6 +152,7 @@ class Asset(Owned, Base):
     code: Mapped[str] = mapped_column(String(40))
     resource_id: Mapped[str] = mapped_column(ForeignKey("resource_specs.id"))
     station_id: Mapped[str | None] = mapped_column(ForeignKey("stations.id"))
+    area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
     source: Mapped[str] = mapped_column(String(120))
     location: Mapped[str] = mapped_column(String(120))
     balance: Mapped[int]
@@ -229,6 +265,32 @@ class Task(Owned, Base):
     operator_id: Mapped[str | None] = mapped_column(ForeignKey("people.id"))
     done: Mapped[int] = mapped_column(default=0)
     requirements: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class Handoff(Owned, Base):
+    """A completed operation can send its full batch to exactly one next operation."""
+
+    __tablename__ = "handoffs"
+    __table_args__ = (
+        CheckConstraint("quantity > 0 AND (received IS NULL OR received >= 0)", name="handoff_quantity"),
+        CheckConstraint("source_area_id <> target_area_id", name="handoff_distinct_areas"),
+        CheckConstraint("mode IN ('simple','strict')", name="handoff_mode"),
+        CheckConstraint("state IN ('pending','transit','discrepancy','received')", name="handoff_state"),
+        CheckConstraint(
+            "state <> 'received' OR (received IS NOT NULL AND received=quantity)", name="handoff_balanced"
+        ),
+    )
+    batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"))
+    source_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), unique=True)
+    target_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), unique=True)
+    source_area_id: Mapped[str] = mapped_column(ForeignKey("workshop_areas.id"))
+    target_area_id: Mapped[str] = mapped_column(ForeignKey("workshop_areas.id"))
+    mode: Mapped[str] = mapped_column(String(12))
+    state: Mapped[str] = mapped_column(String(16))
+    quantity: Mapped[int]
+    received: Mapped[int | None]
+    created_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    events: Mapped[list[dict]] = mapped_column(JSON)
 
 
 class Usage(Owned, Base):

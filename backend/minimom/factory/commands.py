@@ -14,11 +14,13 @@ from ..config import API
 from ..errors import Problem
 from ..identity.api import Principal
 from ..identity.service import current
+from .areas import AreaStatus, SaveArea, SaveFactory
 from .context import Job
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
 from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
 from .fields import Input, ensure
 from .files import UploadFile, UploadModel
+from .handoffs import HandoffAction
 from .production import (
     AssignTask,
     ChangeVersion,
@@ -36,6 +38,9 @@ from .tables import Change, Task, Trace, Workspace
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
 Command = (
     SavePerson
+    | SaveFactory
+    | SaveArea
+    | AreaStatus
     | PersonStatus
     | RenameWorkshop
     | SaveStation
@@ -53,6 +58,7 @@ Command = (
     | AssignTask
     | UseAsset
     | Report
+    | HandoffAction
     | Disposition
     | SaveResource
     | SaveAsset
@@ -89,7 +95,8 @@ async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelo
         return
     command = data.command
     ensure(
-        data.revision < space.revision and isinstance(command, (TaskAction, AssignTask, UseAsset, Report)),
+        data.revision < space.revision
+        and isinstance(command, (TaskAction, AssignTask, UseAsset, Report, HandoffAction)),
         "revision_conflict",
     )
     non_task_change = await db.scalar(
@@ -97,12 +104,19 @@ async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelo
         .where(
             Change.workshop_id == space.workshop_id,
             Change.revision > data.revision,
-            Change.action.not_in(("task.act", "task.assign", "task.use", "task.report")),
+            Change.action.not_in(("task.act", "task.assign", "task.use", "task.report", "handoff.act")),
         )
         .limit(1)
     )
     ensure(non_task_change is None, "revision_conflict")
-    task = await db.get(Task, command.id)
+    task_id = command.id
+    if isinstance(command, HandoffAction):
+        from .tables import Handoff
+
+        row = await db.get(Handoff, command.id)
+        ensure(row and row.workshop_id == space.workshop_id, "revision_conflict")
+        task_id = row.target_id if command.action == "receive" else row.source_id
+    task = await db.get(Task, task_id)
     ensure(
         task and task.workshop_id == space.workshop_id and actor.can_view_station(task.station_id),
         "revision_conflict",
@@ -126,7 +140,10 @@ async def commit(request: Request, actor: Principal, workshop_id: str, data: Env
     ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
     state = request.app.state
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
-    fingerprint = hashlib.sha256(json.dumps(cmd.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    payload = cmd.model_dump(mode="json")
+    if actor.area_id:
+        payload["_scope"] = actor.area_id
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     async with state.database.transaction() as db:
         if db.get_bind().dialect.name == "sqlite":
             await db.execute(text("BEGIN IMMEDIATE"))

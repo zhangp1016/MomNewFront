@@ -16,10 +16,19 @@ class SnapshotError(ValueError):
     pass
 
 
+V080 = "0003_inspection"
+NEW_TABLES = {"factories", "workshop_areas", "area_grants", "handoffs"}
+
+
 def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-    if not set(Base.metadata.tables) <= tables:
+    expected_tables = set(Base.metadata.tables)
+    if head == V080:
+        expected_tables -= NEW_TABLES
+        if NEW_TABLES & tables:
+            raise SnapshotError("Unexpected multi-workshop tables in a V0.80 database.")
+    if not expected_tables <= tables:
         raise SnapshotError("Missing MiniMOM tables.")
     if copy.execute("SELECT version_num FROM alembic_version").fetchall() != [(head,)]:
         raise SnapshotError("Use the MiniMOM release that created this database.")
@@ -35,7 +44,7 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     return count
 
 
-def snapshot(db: Database, path: Path, *, restore: bool = False) -> str:
+def snapshot(db: Database, path: Path, *, restore: bool = False, from_v080: bool = False) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
         raise SnapshotError("Requires a local SQLite file. Use pg_dump and pg_restore for PostgreSQL.")
@@ -54,7 +63,8 @@ def snapshot(db: Database, path: Path, *, restore: bool = False) -> str:
         with closing(sqlite3.connect(tmp)) as copy:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
                 original.backup(copy)
-            verified = validate(copy, db.head)
+            revision = V080 if from_v080 else db.head
+            verified = validate(copy, revision)
             copy.execute("PRAGMA journal_mode = DELETE")
             # A backup must not allow old browsers or one-time tickets to sign back in.
             with copy:
@@ -63,4 +73,5 @@ def snapshot(db: Database, path: Path, *, restore: bool = False) -> str:
         with tmp.open("rb") as f:
             os.fsync(f.fileno())
         os.link(tmp, target)
-    return f"Verified {db.head}, {verified} file(s). Created {target}. Sign in again after restoring."
+    instruction = "Run migrate before serving." if from_v080 else "Sign in again after restoring."
+    return f"Verified {revision}, {verified} file(s). Created {target}. {instruction}"

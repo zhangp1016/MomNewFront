@@ -15,6 +15,7 @@ from sqlalchemy.orm import undefer
 from ..config import API
 from ..identity.api import Principal
 from ..identity.tables import Membership
+from .access import Scope
 from .context import Action, Job
 from .fields import Code, Id, Name, ensure
 from .tables import Account, Batch, FileRevision, Product, Resource, ResourceModel, Task, Version
@@ -23,36 +24,35 @@ router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["files"])
 MAX_FILE = 10 * 1024 * 1024
 
 
-async def allowed_files(db: AsyncSession, member: Membership) -> frozenset[str]:
-    if "documents.read" not in member.grants:
+async def allowed_files(db: AsyncSession, member: Membership, scope: Scope) -> frozenset[str]:
+    if "documents.read" not in scope.grants:
         return frozenset()
     account = await db.scalar(select(Account).where(Account.membership_id == member.id))
     ids = set(member.file_ids)
     if not account:
         return frozenset(ids)
     # Only technical/document roles with workshop-wide access may see the whole library.
-    if member.station_ids is None and "engineering.read" in member.grants:
+    if scope.stations is None and "engineering.read" in scope.grants:
         ids.update(
             await db.scalars(select(FileRevision.id).where(FileRevision.workshop_id == member.workshop_id))
         )
     else:
-        ids.update(
-            await db.scalars(
-                select(FileRevision.id).where(
-                    FileRevision.workshop_id == member.workshop_id,
-                    FileRevision.created_by == member.person_id,
-                )
-            )
+        local = select(FileRevision.id).where(
+            FileRevision.workshop_id == member.workshop_id,
+            FileRevision.area_id == scope.area_id,
         )
+        if not (scope.area_id and scope.area_full and "engineering.read" in scope.grants):
+            local = local.where(FileRevision.created_by == member.person_id)
+        ids.update(await db.scalars(local))
         query = (
             select(Version.file_ids)
             .join(Batch, Batch.version_id == Version.id)
             .join(Task, Task.batch_id == Batch.id)
             .where(Task.workshop_id == member.workshop_id)
         )
-        if member.station_ids is not None:
-            query = query.where(Task.station_id.in_(member.station_ids))
-        if "engineering.read" not in member.grants:
+        if scope.stations is not None:
+            query = query.where(Task.station_id.in_(scope.stations))
+        if "engineering.read" not in scope.grants:
             query = query.where(Task.operator_id == member.person_id, Task.state != "completed")
         for group in await db.scalars(query):
             ids.update(group)
@@ -78,6 +78,7 @@ class Original(Action):
         return await job.put(
             FileRevision(
                 workshop_id=job.shop,
+                area_id=job.actor.area_id,
                 product_id=product_id,
                 kind=kind,
                 name=self.name,

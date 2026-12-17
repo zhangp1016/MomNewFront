@@ -10,33 +10,10 @@ from ..identity.tables import now
 from .context import Action, Job
 from .engineering import validate_route
 from .fields import Code, Count, Day, Id, Input, Name, Note, ensure
+from .handoffs import after_completion, check_claim, require_execution
+from .records import trace
 from .resources import available
 from .tables import Asset, Batch, Customer, Line, Order, Product, Resource, Task, Trace, Usage, Version
-
-
-def trace(
-    job: Job,
-    batch: Batch,
-    action: str,
-    quantity: int,
-    note: str,
-    task: Task | None = None,
-    measurements: list[dict] | None = None,
-):
-    job.db.add(
-        Trace(
-            workshop_id=job.shop,
-            batch_id=batch.id,
-            task_id=task.id if task else None,
-            action=action,
-            quantity=quantity,
-            note=note,
-            measurements=measurements,
-            operator_id=job.actor.person_id,
-            operator_name=job.actor.name,
-            revision=job.revision,
-        )
-    )
 
 
 class Item(Input):
@@ -224,15 +201,18 @@ class AssignTask(Action):
 
 
 class TaskAction(Action):
-    right = "tasks.report"
+    right = "tasks.read"
     kind: Literal["task.act"]
+    received: Count | None = None
     action: Literal["claim", "block", "resume"]
     id: Id
     note: Note = ""
 
     async def execute(self, job: Job):
         task, batch = await scoped_task(job, self.id)
+        await require_execution(job, task)
         if self.action == "claim":
+            await check_claim(job, task, batch, self.received, self.note)
             ensure(task.state == "ready", "already_claimed")
             ensure(task.operator_id in (None, job.actor.person_id), "not_operator", 403)
             other = await job.db.scalar(
@@ -258,7 +238,7 @@ class TaskAction(Action):
 
 
 class UseAsset(Action):
-    right = "tasks.report"
+    right = "tasks.read"
     kind: Literal["task.use"]
     id: Id
     assetId: Id
@@ -267,6 +247,7 @@ class UseAsset(Action):
 
     async def execute(self, job: Job):
         task, batch = await scoped_task(job, self.id)
+        await require_execution(job, task)
         owns(job, task)
         ensure(task.state == "running", "invalid_state")
         asset = await job.get(Asset, self.assetId)
@@ -291,7 +272,7 @@ class UseAsset(Action):
 
 
 class Report(Action):
-    right = "tasks.report"
+    right = "tasks.read"
     kind: Literal["task.report"]
     id: Id
     quantity: Count
@@ -299,6 +280,7 @@ class Report(Action):
 
     async def execute(self, job: Job):
         task, batch = await scoped_task(job, self.id)
+        await require_execution(job, task)
         owns(job, task)
         ensure(task.state == "running", "invalid_state")
         ensure(self.quantity + task.done <= batch.quantity, "excess_report")
@@ -329,7 +311,7 @@ class Report(Action):
             )
             if following:
                 task.state = "completed"
-                following.state = "ready"
+                await after_completion(job, batch, task, following)
             else:
                 task.state = "pendingInspection"
         return task.id, f"报工 {batch.number} · {task.name} · {self.quantity} 件"
@@ -379,11 +361,14 @@ class Disposition(Action):
     async def execute(self, job: Job):
         batch = await job.get(Batch, self.id)
         line = await job.get(Line, batch.line_id)
-        await check_order(job, line.order_id)
+        if self.action == "ship":
+            await check_order(job, line.order_id)
         task = await job.db.scalar(
             select(Task).where(Task.batch_id == batch.id).order_by(Task.sequence.desc()).limit(1)
         )
-        await job.station(task.station_id)
+        # Completed work can still need a release, a hold or shipment after the
+        # physical station is retired. Its original area/permission still applies.
+        await job.station(task.station_id, active=self.action in ("pass", "rework"))
         n = self.quantity
         ensure(not self.measurements or self.action in ("pass", "rework"), "invalid_state", 422)
         measurements = [await m.capture(job, task, self.action == "pass") for m in self.measurements]

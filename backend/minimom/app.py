@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from .config import API, ROOT, Settings, preview_settings
+from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
 from .errors import Problem
@@ -54,7 +54,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.80.0",
+        version="0.86.0",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -129,6 +129,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
             schema["paths"][API + "/capabilities"]["get"]["security"] = [{"session": []}]
             if factory:
                 schema["paths"][API + "/account/password"]["post"]["security"] = [{"session": []}]
+                schema["paths"][API + "/account/scope"]["post"]["security"] = [{"session": []}]
             app.openapi_schema = schema
         return app.openapi_schema
 
@@ -139,7 +140,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
 
 def mount_ui(app: FastAPI) -> None:
-    build = ROOT / "dist-api"
+    build = app.state.settings.ui_build
     index = build / "index.html"
     if not index.is_file() or '<meta name="minimom-client" content="api">' not in index.read_text():
         raise RuntimeError("Build the API-only UI first: npm run build:api")

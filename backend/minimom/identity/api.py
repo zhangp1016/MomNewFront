@@ -23,7 +23,14 @@ async def authenticated(request: Request) -> Actor:
     async with state.database.sessions() as session:
         actor = await current(session, token, business_date=state.sample_date)
     # The browser can discard superseded snapshots without learning the file ACL.
-    material = json.dumps([actor.public(), sorted(actor.files)], sort_keys=True).encode()
+    identity = actor.public()
+    # A renamed area refreshes its display label with the workspace revision.
+    # Scope itself is bound to stable IDs and the current set of permissions.
+    identity["workshop"].pop("name")
+    material = json.dumps(
+        [identity, sorted(actor.files), actor.area_id, actor.roles, actor.factory_wide, actor.area_full],
+        sort_keys=True,
+    ).encode()
     revision = hmac.new(token.encode(), material, hashlib.sha256).hexdigest()
     request.state.scope_revision = revision
     expected = request.headers.get("X-MiniMOM-Scope")

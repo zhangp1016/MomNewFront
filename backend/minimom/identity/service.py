@@ -25,9 +25,19 @@ class Actor:
     grants: frozenset[str]
     stations: frozenset[str] | None
     files: frozenset[str]
+    area_id: str | None = None
+    areas: tuple[str, ...] = ()
+    factory_wide: bool = False
+    area_full: bool = False
+    roles: tuple[str, ...] = ()
 
     def can_view_station(self, station_id: str) -> bool:
         return self.stations is None or station_id in self.stations
+
+    def can_view_asset(self, area_id: str | None, station_id: str | None) -> bool:
+        return (not station_id or self.can_view_station(station_id)) and (
+            not area_id or area_id == self.area_id or (self.factory_wide and self.area_id is None)
+        )
 
     def can_view_file(self, file_id: str) -> bool:
         return "documents.read" in self.grants and file_id in self.files
@@ -85,7 +95,9 @@ async def redeem(session: AsyncSession, code: str) -> str | None:
     )
 
 
-async def new_session(session: AsyncSession, member_id: str | None, ttl: int, request_id: str) -> str | None:
+async def new_session(
+    session: AsyncSession, member_id: str | None, ttl: int, request_id: str, terminal: str | None = None
+) -> str | None:
     member = None
     if member_id:
         member = await session.scalar(
@@ -97,8 +109,15 @@ async def new_session(session: AsyncSession, member_id: str | None, ttl: int, re
     if not member:
         log_event(session, request_id, "session.rejected")
         return None
+    from ..factory.access import resolve
+
+    scope = await resolve(session, member, None, signing_in=True, terminal=terminal)
     token = secrets.token_urlsafe(32)
-    session.add(LoginSession(digest=digest(token), membership_id=member.id, expires_at=now() + ttl))
+    session.add(
+        LoginSession(
+            digest=digest(token), membership_id=member.id, expires_at=now() + ttl, area_id=scope.area_id
+        )
+    )
     log_event(session, request_id, "session.created", member)
     return token
 
@@ -115,7 +134,7 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         raise Problem(401, "session_required")
     query = (
-        select(Person, Workshop, Membership)
+        select(Person, Workshop, Membership, LoginSession.area_id)
         .select_from(LoginSession)
         .join(Membership, LoginSession.membership_id == Membership.id)
         .join(Person, Person.id == Membership.person_id)
@@ -134,18 +153,25 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
     ).one_or_none()
     if not record:
         raise Problem(401, "session_required")
-    person, shop, member = record
+    person, shop, member, selected = record
+    from ..factory.access import resolve
     from ..factory.files import allowed_files
 
     today = business_date or datetime.now(ZoneInfo(shop.timezone)).date().isoformat()
+    scope = await resolve(session, member, selected)
     return Actor(
         person.id,
         person.name,
         shop.id,
-        shop.name,
+        scope.display_name or shop.name,
         shop.timezone,
         today,
-        frozenset(member.grants),
-        None if member.station_ids is None else frozenset(member.station_ids),
-        await allowed_files(session, member),
+        scope.grants,
+        scope.stations,
+        await allowed_files(session, member, scope),
+        scope.area_id,
+        scope.areas,
+        scope.factory_wide,
+        scope.area_full,
+        scope.roles,
     )

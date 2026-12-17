@@ -31,7 +31,7 @@ class Pager:
             if k not in {"limit", "snapshotId", "cursor", "metric", "sort"}
         }
         op = "listOrders" if query.operation == "orderSummary" else query.operation
-        stamp = self._sign([actor.public(), sorted(actor.files), op, params])
+        stamp = self._sign([actor.public(), actor.area_id, sorted(actor.files), op, params])
         if query.params.get("snapshotId", stamp) != stamp:
             raise Problem(409, "snapshot_changed")
         return stamp

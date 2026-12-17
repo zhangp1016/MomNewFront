@@ -60,6 +60,7 @@ class LoginSession(Base):
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     membership_id: Mapped[str] = mapped_column(ForeignKey("memberships.id"), index=True)
     expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
+    area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
 
 
 class Audit(Base):

@@ -1,0 +1,54 @@
+import {areaLabel} from './areas.js';
+import {esc,icon,when} from './ui.js';
+
+// All unfiltered administration pages are reached from one disclosure.
+// A scoped administrator can return to the factory to manage areas or staff.
+export function accountMenu({d,p,s,can}){
+  const admin=d.factory.roles.includes('admin');
+  const plantHint=admin&&d.factory.areaId?'全厂':'';
+  const management=admin||can('people.manage')||can('layout.edit');
+  const item=(symbol,label,action,view='',note='')=>`<button type="button" data-do="${action}" data-id="${view}"${view&&s.view===view?' aria-current="page"':''}>
+    ${icon(symbol)}<span>${label}</span>${note?'<small>'+esc(note)+'</small>':''}</button>`;
+  const group=(label,...links)=>links.some(Boolean)?`<div class="fx-menu-group" role="group" aria-label="${label}">
+    <div class="fx-menu-heading" aria-hidden="true">${label}</div>${links.filter(Boolean).join('')}</div>`:'';
+  const controls=group(admin?'工厂管理':management?'车间管理':'业务查询',
+    admin&&item('building','工厂与车间','plant-settings','settings',plantHint),
+    (admin||can('people.manage'))&&item('users','人员与权限',can('people.manage')?'view':'plant-staff','staff',plantHint),
+    can('stations.read')&&item('layout',can('layout.edit')?'工位管理':'工位台账','view','stations'),
+    d.changes&&item('history','操作记录','view','audit'));
+  const active=['stations','staff','audit','settings'].includes(s.view);
+  return `<button type="button" data-do="account" title="个人与设置" aria-label="${esc(p.name)}，个人与设置"
+      aria-expanded="false" aria-controls="account-options" data-active="${active}">
+      ${icon('user')}<span>${esc(p.name)}</span>${icon('chevron')}</button>
+    <section class="fx-menu" id="account-options" aria-label="个人与设置" hidden>
+      <div class="fx-menu-identity"><strong>${esc(p.name)}</strong><small>${esc([...new Set([d.factory.name,areaLabel(d)])].join(' · '))}</small></div>
+      ${controls}
+      ${group('个人设置',can('stations.read')&&item('locate','本机工作区','terminal'),item('key','修改密码','password'))}
+      <div class="fx-menu-group">${item('reset','刷新数据','refresh','',when(d.asOf))}${item('signout','退出账号','exit')}</div>
+    </section>`;
+}
+
+// The header is re-rendered in place. Resolve the live trigger on every interaction.
+export function headerMenus(top){
+  const triggers=()=>top.querySelectorAll('[data-do=account],[data-do=work-area]');
+  function closeMenus(except,restore=false){
+    for(const button of triggers()){
+      const menu=top.querySelector('#'+button.getAttribute('aria-controls'));
+      if(!menu||menu.hidden||button.contains(except)||menu.contains(except))continue;
+      button.setAttribute('aria-expanded','false');
+      menu.hidden=true;
+      if(restore)button.focus();
+      return true;
+    }
+    return false;
+  }
+  function toggle(button){
+    closeMenus(button);
+    const menu=top.querySelector('#'+button.getAttribute('aria-controls'));
+    menu.hidden=!menu.hidden;
+    button.setAttribute('aria-expanded',String(!menu.hidden));
+  }
+  document.addEventListener('pointerdown',e=>closeMenus(e.target));
+  document.addEventListener('focusin',e=>closeMenus(e.target));
+  return {toggle,close:()=>closeMenus(null),escape:()=>closeMenus(null,true)};
+}

@@ -3,11 +3,17 @@ import {identity} from '../services/contracts.js';
 const errors={
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
   invalid_limits:'检验下限不能高于上限。',out_of_tolerance:'有实测值超差，请核对尺寸或登记返工。',not_a_gauge:'请选择有效的量具。',
-  session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'车间、账号或密码不正确，或账号已停用。',
+  session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'账号、工号或密码不正确，或账号已停用。',
+  area_required:'请选择操作所属车间。',area_denied:'没有该车间的权限，请核对当前工作区。',duplicate_area:'同一车间只能配置一组岗位和工位。',
+  last_area:'工厂至少需要保留一个启用的车间。',no_active_area:'没有可用车间，请联系管理员调整授权。',
+  area_busy:'车间仍有未完工工序，请先完成生产和交接。',area_staff:'请先在人员与权限中调整此车间的人员授权。',
+  area_history:'车间存在历史引用，请使用停用功能。',area_not_empty:'请先处理车间内的工位和实物。仅无关联的空车间可删除。',
+  station_area_fixed:'已有工位保留原车间归属。如需移机，请在资源库调整设备绑定。',wrong_area:'该实物属于其他车间，请先调整存放范围。',
+  transfer_count:'请按整批数量转出。',receipt_required:'请核对实收数量，数量不符时先登记差异。',handoff_required:'跨车间交接尚未完成，请先核对交接单。',
   scope_changed:'当前账号或授权已变化，正在重新读取。',try_later:'尝试次数过多，请一分钟后再试。',
   setup_closed:'初始化入口已关闭，请使用已有账号登录。',access_denied:'当前账号无此权限，请联系管理员。',
   invalid_roles:'请选择有效岗位。',password_required:'新建人员需要设置初始密码。',protected_account:'当前账号受保护。',
-  operator_unavailable:'该员工未启用、没有操作工资格或未获此工位授权。',handover_required:'该员工有在制任务，请先在现场任务中交接。',
+  operator_unavailable:'该员工未启用或没有此工位的作业权限。',handover_required:'该员工有在制任务，请先在现场任务中交接。',
   station_denied:'没有该工位的权限。',station_in_use:'请先完成在制任务并解除设备绑定。',station_busy:'工位已有运行或暂停中的任务。',
   inactive_station:'此工位已停用。',order_scope:'当前工位权限不足以操作整张订单。',order_closed:'已交付的订单不可修改。',
   duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
@@ -36,14 +42,14 @@ export class ServiceError extends Error{
 }
 const base='/api/v1';
 export const sitePath=person=>'/workshops/'+encodeURIComponent(person.workshop.id);
-export async function request(path,{method='GET',person,body,binary=false}={}){
+export async function request(path,{method='GET',person,body,binary=false,signal}={}){
   const headers={};
   if(person)headers['X-MiniMOM-Scope']=person.scopeRevision;
   if(body)headers['Content-Type']='application/json';
   let response;
   try{
     response=await fetch(base+path,{method,headers,credentials:'same-origin',cache:'no-store',
-      body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(16000)});
+      body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(16000)]):AbortSignal.timeout(16000)});
   }catch(error){throw new ServiceError(error.name==='TimeoutError'?'timeout':'offline');}
   if(!response.ok){
     const result=await response.json().catch(()=>null);
@@ -53,11 +59,26 @@ export async function request(path,{method='GET',person,body,binary=false}={}){
   return binary?response.blob():response.json();
 }
 export const enter=(data,setup)=>request('/account/'+(setup?'setup':'login'),{method:'POST',body:data});
+export const chooseArea=(person,areaId)=>request('/account/scope',{method:'POST',person,body:{areaId}});
+const terminalKey='minimom-terminal-v1';
+export function terminal(){
+  try{
+    const value=JSON.parse(localStorage.getItem(terminalKey));
+    if(value&&typeof value.areaId==='string'&&/^[a-f0-9]{32}$/.test(value.areaId))return value;
+  }catch{/* The browser may disallow device preferences. */}
+  return {};
+}
+export function saveTerminal(value){
+  try{
+    if(value.areaId)localStorage.setItem(terminalKey,JSON.stringify(value));
+    else localStorage.removeItem(terminalKey);
+  }catch{throw Error('浏览器未允许保存本机偏好。');}
+}
 export const logout=()=>request('/session',{method:'DELETE'});
 export const account=async()=>identity(await request('/me'));
 export const revision=p=>request(sitePath(p)+'/revision',{person:p});
-export async function readWorkspace(p){
-  const data=await request(sitePath(p)+'/workspace',{person:p});
+export async function readWorkspace(p,signal){
+  const data=await request(sitePath(p)+'/workspace',{person:p,signal});
   if(data.workshopId!==p.workshop.id||!Number.isSafeInteger(data.revision))throw new ServiceError('scope_changed');
   return data;
 }

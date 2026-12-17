@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     session_minutes: int = Field(default=480, ge=5, le=1440)
     ticket_minutes: int = Field(default=5, ge=1, le=15)
     serve_ui: bool = False
+    ui_build: Path = ROOT / "dist-api"
 
     @model_validator(mode="after")
     def validate_site(self):

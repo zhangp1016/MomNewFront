@@ -1,14 +1,33 @@
 from typing import Annotated, Literal
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import delete, func, or_, select
 
-from ..identity.tables import Workshop
+from ..identity.tables import Membership, Workshop
+from .access import qualified
 from .accounts import create_staff, encode, revoke
+from .areas import area_for
 from .context import Action, Job
-from .fields import Code, Id, Login, Name, Password, ensure
+from .fields import Code, Id, Input, Login, Name, Password, ensure
 from .roles import ROLES, grants_for
-from .tables import Asset, Station, Task
+from .tables import Account, Area, AreaGrant, Asset, Station, Task
+
+
+class AreaAccess(Input):
+    areaId: Id
+    roles: Annotated[list[Id], Field(min_length=1, max_length=9)]
+    stationIds: Annotated[list[Id], Field(min_length=1, max_length=200)] | None
+
+
+async def check_roles(job: Job, roles, stations, area_id=None):
+    ensure(roles and set(roles) <= ROLES.keys() and len(set(roles)) == len(roles), "invalid_roles", 422)
+    if area_id:
+        ensure(area_id in job.actor.areas, "area_denied", 403)
+    if stations is not None:
+        ensure(len(set(stations)) == len(stations), "duplicate_station", 422)
+        for sid in stations:
+            station = await job.station(sid)
+            ensure(not area_id or station.area_id == area_id, "station_denied", 403)
 
 
 class SavePerson(Action):
@@ -18,21 +37,35 @@ class SavePerson(Action):
     code: Code
     name: Name
     login: Login
-    roles: Annotated[list[Id], Field(min_length=1, max_length=9)]
-    stationIds: Annotated[list[Id], Field(max_length=200)] | None
+    roles: Annotated[list[Id], Field(max_length=9)] = []
+    stationIds: Annotated[list[Id], Field(max_length=200)] | None = None
+    assignments: Annotated[list[AreaAccess], Field(max_length=100)] = []
     password: Password | None = None
 
     async def execute(self, job: Job):
-        ensure(
-            set(self.roles) <= ROLES.keys() and len(set(self.roles)) == len(self.roles), "invalid_roles", 422
+        if self.assignments:
+            ensure(not self.roles and self.stationIds is None, "invalid_roles", 422)
+            ensure(len({x.areaId for x in self.assignments}) == len(self.assignments), "duplicate_area", 422)
+            for x in self.assignments:
+                await check_roles(job, x.roles, x.stationIds, x.areaId)
+        else:
+            ensure("stationIds" in self.model_fields_set, "invalid_roles", 422)
+            await check_roles(job, self.roles, self.stationIds)
+        aliases = (self.code.lower(), self.login)
+        duplicate = await job.db.scalar(
+            select(Account.id)
+            .join(Membership)
+            .where(
+                Account.workshop_id == job.shop,
+                Membership.person_id != self.id,
+                or_(func.lower(Account.code).in_(aliases), Account.login.in_(aliases)),
+            )
         )
-        if self.stationIds is not None:
-            ensure(len(set(self.stationIds)) == len(self.stationIds), "duplicate_station", 422)
-            for sid in self.stationIds:
-                await job.station(sid)
+        ensure(not duplicate, "duplicate_record")
+        stations = [] if self.assignments else self.stationIds
         if not self.id:
             ensure(self.password, "password_required", 422)
-            person, _, _ = await create_staff(
+            person, _, account = await create_staff(
                 job.db,
                 job.shop,
                 self.name,
@@ -40,44 +73,63 @@ class SavePerson(Action):
                 self.login,
                 await encode(self.password),
                 self.roles,
-                self.stationIds,
+                stations,
             )
-            return person.id, f"新增人员 {self.code} · {self.name}"
-        person, member, account = await job.employee(self.id)
-        ensure("admin" not in account.roles and person.id != job.actor.person_id, "protected_account", 403)
-        await check_assignments(job, person.id, self.roles, self.stationIds)
-        before = account.roles
-        person.name = self.name
-        account.code = self.code
-        account.login = self.login
-        account.roles = self.roles
-        if self.password:
-            account.password_hash = await encode(self.password)
-            account.failures = account.retry_at = 0
-        member.grants = grants_for(self.roles)
-        member.station_ids = self.stationIds
-        await revoke(job.db, member)
-        changed = "、".join(ROLES[r][0] for r in before) + " → " + "、".join(ROLES[r][0] for r in self.roles)
-        return person.id, f"更新 {self.code} · {self.name} · {changed}"
+        else:
+            person, member, account = await job.employee(self.id)
+            ensure(
+                "admin" not in account.roles and person.id != job.actor.person_id, "protected_account", 403
+            )
+            await check_assignments(job, person.id, self.roles, self.stationIds, self.assignments)
+            person.name = self.name
+            account.code = self.code
+            account.login = self.login
+            account.roles = self.roles
+            account.last_area_id = None
+            if self.password:
+                account.password_hash = await encode(self.password)
+                account.failures = account.retry_at = 0
+            member.grants = grants_for(self.roles)
+            member.station_ids = stations
+            await job.db.execute(delete(AreaGrant).where(AreaGrant.account_id == account.id))
+            await revoke(job.db, member)
+        for x in self.assignments:
+            job.db.add(
+                AreaGrant(account_id=account.id, area_id=x.areaId, roles=x.roles, station_ids=x.stationIds)
+            )
+        names = {a.id: a.name for a in await job.db.scalars(select(Area).where(Area.factory_id == job.shop))}
+        summary = "、".join(ROLES[r][0] for r in self.roles) or " / ".join(
+            names[x.areaId] + " · " + "、".join(ROLES[r][0] for r in x.roles) for x in self.assignments
+        )
+        return person.id, f"{'更新' if self.id else '新增'}人员 {self.code} · {self.name} · {summary}"
 
 
-async def check_assignments(job: Job, person_id: str, roles: list[str], stations: list[str] | None):
-    def removed(sid):
-        return "operator" not in roles or (stations is not None and sid not in stations)
+async def check_assignments(
+    job: Job, person_id: str, roles: list[str], stations: list[str] | None, assignments=()
+):
+    by_area = {x.areaId: x for x in assignments}
+
+    def retained(station):
+        if not by_area:
+            return qualified(station, roles, stations)
+        grant = by_area.get(station.area_id)
+        return grant and qualified(station, grant.roles, grant.stationIds)
 
     work = await job.db.scalars(
-        select(Task.station_id).where(
+        select(Station)
+        .join(Task, Task.station_id == Station.id)
+        .where(
             Task.workshop_id == job.shop,
             Task.operator_id == person_id,
             Task.state.in_(["ready", "running", "blocked"]),
         )
     )
-    ensure(not any(removed(sid) for sid in work), "handover_required")
+    ensure(all(retained(station) for station in work), "handover_required")
     rows = await job.db.scalars(
         select(Station).where(Station.workshop_id == job.shop, Station.owner_id == person_id)
     )
     for station in rows:
-        if removed(station.id):
+        if not retained(station):
             station.owner_id = None
 
 
@@ -103,6 +155,8 @@ class RenameWorkshop(Action):
     name: Name
 
     async def execute(self, job: Job):
+        area = await area_for(job)
+        area.name = self.name
         shop = await job.db.get(Workshop, job.shop)
         shop.name = self.name
         return job.shop, f"更新车间名称 · {self.name}"
@@ -112,6 +166,7 @@ class SaveStation(Action):
     right = "layout.edit"
     kind: Literal["station.save"]
     id: Id | None = None
+    areaId: Id | None = None
     name: Name
     code: Code
     type: Literal["mill", "lathe", "qc"]
@@ -123,6 +178,8 @@ class SaveStation(Action):
     async def execute(self, job: Job):
         if self.id:
             station = await job.station(self.id, active=False)
+            ensure(not self.areaId or station.area_id == self.areaId, "station_area_fixed")
+            await area_for(job, station.area_id)
             if not self.active or station.kind != self.type:
                 running = await job.db.scalar(
                     select(Task.id).where(Task.station_id == self.id, Task.state != "completed")
@@ -133,11 +190,14 @@ class SaveStation(Action):
                 ensure(not running and not machine, "station_in_use")
                 station.owner_id = None
         else:
-            ensure(job.actor.stations is None, "station_denied", 403)
-            station = Station(workshop_id=job.shop)
+            ensure(job.actor.area_full, "station_denied", 403)
+            area = await area_for(job, self.areaId)
+            station = Station(workshop_id=job.shop, area_id=area.id)
         if self.active:
             for other in await job.db.scalars(
-                select(Station).where(Station.workshop_id == job.shop, Station.active)
+                select(Station).where(
+                    Station.workshop_id == job.shop, Station.area_id == station.area_id, Station.active
+                )
             ):
                 if other.id != self.id:
                     ensure((other.x - self.x) ** 2 + (other.z - self.z) ** 2 >= 4, "position_occupied")
@@ -168,10 +228,13 @@ class AssignStation(Action):
 class StationTemplate(Action):
     right = "layout.edit"
     kind: Literal["station.template"]
+    areaId: Id | None = None
 
     async def execute(self, job: Job):
-        existing = await job.db.scalar(select(Station.id).where(Station.workshop_id == job.shop))
-        ensure(not existing and job.actor.stations is None, "invalid_state")
+        area = await area_for(job, self.areaId)
+        existing = await job.db.scalar(select(Station.id).where(Station.area_id == area.id))
+        ensure(not existing and job.actor.area_full, "invalid_state")
+        codes = set(await job.db.scalars(select(Station.code).where(Station.workshop_id == job.shop)))
         for index, (x, z, kind) in enumerate(
             [
                 (-6, 6, "mill"),
@@ -184,10 +247,13 @@ class StationTemplate(Action):
             1,
         ):
             code = f"CNC-{index:02d}" if kind != "qc" else "QC-01"
+            if code in codes:
+                code = f"{area.code[:32]}-{code}"
             name = {"mill": "立式加工中心", "lathe": "数控车床", "qc": "检验工位"}[kind]
             job.db.add(
                 Station(
                     workshop_id=job.shop,
+                    area_id=area.id,
                     name=name,
                     code=code,
                     kind=kind,
@@ -196,4 +262,4 @@ class StationTemplate(Action):
                     angle=0 if kind == "qc" else 30 if x < 0 else -12,
                 )
             )
-        return job.shop, "按机加工布局创建 6 个工位"
+        return area.id, f"{area.name} · 按机加工布局创建 6 个工位"

@@ -1,5 +1,5 @@
 import {icon,input,esc} from './ui.js';
-import {enter,request} from './api.js';
+import {enter,request,terminal} from './api.js';
 
 export const logo=`<span class="fx-logo">${icon('brand')} MiniMOM</span>`;
 
@@ -21,8 +21,8 @@ const blueprint=`<svg class="fx-print" viewBox="0 0 460 265" fill="none" stroke=
 export async function login(app,message=''){
   document.body.dataset.page='signin';
   document.querySelector('#world').hidden=true;
-  let setup;
-  try{({setup}=await request('/access'));}
+  let setup,needsFactory;
+  try{({setup,needsFactory}=await request('/access'));}
   catch(error){
     app.innerHTML=`<main class="fx-welcome"><section class="fx-start">${logo}<p role="alert">${esc(error.message)}</p>
       <button type="button" class="ui-secondary">重新连接</button></section></main>`;
@@ -30,18 +30,18 @@ export async function login(app,message=''){
     return;
   }
   app.innerHTML=`<main class="fx-welcome"><section class="fx-entry">
-    <div class="fx-blueprint">${logo}<div><h1>精密制造工作台</h1><p>从技术准备到生产交付</p></div>${blueprint}<div class="fx-caption">MANUFACTURING OPERATIONS <span>V0.80</span></div></div>
+    <div class="fx-blueprint">${logo}<div><h1>精密制造工作台</h1><p>从技术准备到生产交付</p></div>${blueprint}<div class="fx-caption">MANUFACTURING OPERATIONS <span>V0.86</span></div></div>
     <form class="fx-login">
-      <div>${icon(setup?'building':'key')}<h2>${setup?'初始化车间':'登录车间'}</h2>
-      <p>${setup?'首次使用，请创建车间和管理员账号。':'使用管理员分配的车间编号和个人账号。'}</p></div>
-      ${setup?input('name','车间名称','一号机加车间')+input('manager','管理员姓名','管理员')+input('workshop','车间编号','main','hidden','') :
-      input('workshop','车间编号','main','text','required autocomplete="organization"')}
-      ${input('login',setup?'管理员账号':'账号',setup?'admin':'','text','required minlength="2" maxlength="64" autocomplete="username"')}
+      <div>${icon(setup?'building':'key')}<h2>${setup?'初始化工厂':'登录 MiniMOM'}</h2>
+      <p>${setup?'创建管理员和首个车间，后续可继续添加。':needsFactory?'使用工厂标识和个人账号登录。':'使用个人账号或工号登录，系统将按权限进入工作区。'}</p></div>
+      ${setup?input('factoryName','工厂名称','精密制造厂')+input('name','首个车间','一号机加车间')+input('manager','管理员姓名','管理员'):
+      needsFactory?input('workshop','工厂标识','','text','required autocomplete="organization"'):''}
+      ${input('login',setup?'管理员账号':'账号或工号',setup?'admin':'','text','required maxlength="64" autocomplete="username"'+(setup?' minlength="2"':''))}
       ${input('password',setup?'设置密码 · 10–128 位':'密码','','password',setup?'required minlength="10" maxlength="128" autocomplete="new-password"':'required autocomplete="current-password"')}
       ${setup?input('repeat','再次输入密码','','password','required autocomplete="new-password"'):''}
       <div role="alert">${esc(message)}</div>
-      <button type="submit" class="ui-primary">${setup?'创建并进入车间':'登录'} ${icon('forward')}</button>
-      <small>${setup?'本机首次初始化 · 车间编号 main':'在共用终端上使用后请退出账号。'}</small>
+      <button type="submit" class="ui-primary">${setup?'创建并进入工厂':'登录'} ${icon('forward')}</button>
+      <small>${setup?'请妥善保管管理员账号。':'在共用终端上使用后请退出账号。'}</small>
     </form></section></main>`;
   const form=app.querySelector('form');
   form.addEventListener('submit',async event=>{
@@ -49,6 +49,7 @@ export async function login(app,message=''){
     const {repeat,...values}=Object.fromEntries(new FormData(form));
     const alert=form.querySelector('[role=alert]'),button=form.querySelector('button');
     if(setup&&values.password!==repeat){alert.textContent='两次输入的密码不一致。';return;}
+    if(!setup)values.terminalArea=terminal().areaId;
     alert.textContent='';button.disabled=true;
     try{await enter(values,setup);location.replace('/');}
     catch(error){button.disabled=false;alert.textContent=error.message;}

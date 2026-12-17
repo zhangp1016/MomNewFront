@@ -1,6 +1,6 @@
 # MiniMOM 后端运行说明
 
-适用于 V0.80.0。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。首次试用请从空库开始，预览、浏览器本机演示和业务数据库互相隔离。
+适用于 V0.86.0。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有 V0.80 库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
 
 ## 1　查看界面与联调样例
 
@@ -32,11 +32,11 @@ uv run --locked python -m minimom migrate
 uv run --locked python -m minimom serve --port 8100 --web
 ```
 
-打开[本机工作台](http://localhost:8100/)。仅在 `local` 且没有任何车间时显示初始化表单。车间编号 `main`，管理员账号可改，密码 10–128 位。完成后用右上角账号菜单维护人员、工位和密码。生产环境和已有库关闭网页初始化，在受信任的交互终端执行下列命令，按提示输入两次密码。
+打开[本机工作台](http://localhost:8100/)。仅在 `local` 且没有任何工作区时显示初始化表单。默认工厂标识为 `main`，首个车间编号为 `A01`，管理员账号可改，密码 10–128 位。后续用右上角账号菜单维护工厂、车间、人员、工位和密码。生产环境和已有库关闭网页初始化。在受信任的交互终端中初始化新工厂时按提示输入两次密码。同一工厂新增车间请使用「工厂与车间」，重复运行初始化命令会建立相互隔离的业务库范围。
 
 ```bash
 cd backend
-uv run --locked python -m minimom init-workshop --workshop main --workshop-name 一号机加车间 --login admin
+uv run --locked python -m minimom init-workshop --workshop main --factory-name 启航精密制造厂 --workshop-name 一号机加车间 --login admin
 ```
 
 早期 `0001` 身份库需要先备份。执行 `migrate` 后，使用原有车间 ID 和名称调用 `init-workshop` 并追加 `--use-existing`。此选项只能为尚无业务工作台的启用车间创建管理员，保留原有身份和授权。旧登录码成员不会自动成为有密码的员工，请先核对人员和历史工位 ID，再按实际情况录入。请勿在空业务库中先用 `create-member` 创建演示账号。
@@ -53,7 +53,7 @@ uv run --locked python -m minimom init-workshop --workshop main --workshop-name 
 | `revoke --user planner01 --workshop ws01` | 注销该绑定的所有会话和未用登录码，不删除用户。 |
 | `prune` | 清理已过期的登录码和会话。不会删除审计记录。 |
 
-常规服务默认注册 15 个业务读取操作和 25 类业务提交（含两种文件上传）。接口、数据范围和验收路径见 [V0.80 制造工作台](../docs/V0.80制造工作台.md)。通过代码显式注入 `readers=` 的测试应用继续按独立模块授权，未注册模块返回 503。
+常规服务默认注册 15 个业务读取操作和 29 类业务提交（含两种文件上传）。接口、数据范围和验收路径见 [V0.86 多车间协同](../docs/V0.86多车间协同.md) 和 [V0.80 制造工作台](../docs/V0.80制造工作台.md)。通过代码显式注入 `readers=` 的测试应用继续按独立模块授权，未注册模块返回 503。
 
 ## 3　配置与验证
 
@@ -66,6 +66,7 @@ uv run --locked python -m minimom init-workshop --workshop main --workshop-name 
 | `MINIMOM_DATABASE_URL` | 异步 SQLAlchemy 地址。开发用 `sqlite+aiosqlite`，部署用 `postgresql+asyncpg`。连接凭据由运行环境提供。 |
 | `MINIMOM_TICKET_MINUTES`、`MINIMOM_SESSION_MINUTES` | 默认 5 和 480，范围分别为 1–15 和 5–1440 分钟。 |
 | `MINIMOM_SERVE_UI` | 默认关闭，传 `--web` 也可显式开启。 |
+| `MINIMOM_UI_BUILD` | 默认使用项目下的 `dist-api`，可指定独立的纯接口构建目录进行升级预演。 |
 
 常规启动只在 127.0.0.1 提供 HTTP。生产部署使用专用系统账号和 PostgreSQL 数据库，通过受保护的服务环境文件设置上表变量。发布包保留 `backend/`、`dist-api/` 和 `docs/minimom-*.openapi.json` 的相对目录。上线前用同一配置执行数据库迁移、管理员初始化和就绪检查，按现场要求配置凭据、网关限流、日志保留和备份策略。不要复制开发机的 `.local`、`.venv` 或演示数据。
 
@@ -81,11 +82,11 @@ uv run --locked pytest -q
 uv run --locked alembic check
 ```
 
-`alembic check` 需要已迁移的目标库。普通测试用临时 SQLite，默认跳过 PostgreSQL 专项。完整测试请给 `MINIMOM_TEST_POSTGRES_URL` 和 `MINIMOM_TEST_FACTORY_URL` 分别配置两个全新独立空库的 `postgresql+asyncpg` 地址。库名以 `minimom_test_` 开头，使用回环地址或私有 Unix 套接字。每次复验均需新库，测试会建表并写入账号和业务记录。
+`alembic check` 需要已迁移的目标库。普通测试用临时 SQLite，默认跳过 PostgreSQL 专项。完整测试请给 `MINIMOM_TEST_POSTGRES_URL`、`MINIMOM_TEST_FACTORY_URL`、`MINIMOM_TEST_AREAS_URL` 和 `MINIMOM_TEST_MIGRATION_URL` 分别配置四个全新独立空库的 `postgresql+asyncpg` 地址。库名以 `minimom_test_` 开头，使用回环地址或私有 Unix 套接字。每次复验均需新库，测试会建表并写入账号和业务记录。
 
 从项目根目录执行 `npm run check:service` 可以用 Playwright 检查 8101 上的预览服务。需要本地可用的 Playwright 和 Chromium，也可通过 `PLAYWRIGHT_MODULE`、`PLAYWRIGHT_EXECUTABLE_PATH` 指向已有安装。`FRONTEND_SERVICE_URL` 可指定其他本机预览端口。测试限定在回环地址，使用独立浏览器上下文。
 
-构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory`。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 指向第三个全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
+构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory` 和 `npm run check:areas`，分别覆盖单车间、三车间协同。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
 
 ## 4　备份与恢复
 
@@ -101,7 +102,28 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/restored.sqlite3" \
   uv run --locked python -m minimom restore --input "$save"
 ```
 
-工具只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的会话和登录码。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
+工具默认只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的会话和登录码。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
+
+### V0.80 升级到 V0.86
+
+在受保护的目录预演。以下命令在 `backend/` 运行，假定原服务使用默认本机路径。`--from-v080` 明确要求源为 `0003_inspection`。先复制再迁移，原库保持不变。
+
+```bash
+set -eu
+umask 077
+suffix=$(date +%Y%m%d-%H%M%S)
+save="$PWD/.local/backups/v080-$suffix.sqlite3"
+trial="$PWD/.local/check-v086-$suffix.sqlite3"
+MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3" uv run --locked python -m minimom backup --from-v080 --output "$save"
+(
+  export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$trial"
+  uv run --locked python -m minimom restore --from-v080 --input "$save"
+  uv run --locked python -m minimom migrate
+  uv run --locked alembic check
+)
+```
+
+核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0005_handoffs`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
 
 ### 多人 PostgreSQL
 

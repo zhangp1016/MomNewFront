@@ -7,13 +7,18 @@ import '../styles/workshop.css';
 import '../order-cockpit.css';
 import '../assistant/surface.css';
 import './factory.css';
-import {account,readWorkspace,request,revision,commit,download,logout,ServiceError} from './api.js';
+import './areas.css';
+import {account,readWorkspace,request,revision,commit,download,logout,ServiceError,terminal,saveTerminal,chooseArea} from './api.js';
+import {isPlant,areaPicker,areaForm,settings,terminalStations} from './areas.js';
+import {accountMenu,headerMenus} from './navigation.js';
+import {overview as factory} from './overview.js';
+import {transfers,transferForm,queryTransfers} from './transfers.js';
 import {login,logo} from './entry.js';
 import {quickFind,searchBox} from './find.js';
-import {bar,btn,confirm,esc,hint,icon,link,lookup,when} from './ui.js';
-import {staff,stations,audit,directoryForm} from './staff.js';
+import {bar,btn,confirm,esc,hint,icon,link,lookup} from './ui.js';
+import {staff,stations,audit,directoryForm,changeDirectory} from './staff.js';
 import {appendRequirement,operation,libraryForm,products,resources} from './library.js';
-import {measurement,orders,orderDefaults,orderLine,productionForm,quality,tasks} from './orders.js';
+import {measurement,orders,orderDefaults,orderLine,productionForm,quality,tasks,batchList} from './orders.js';
 import {workshop,sceneController} from './workshop.js';
 import {launcher,mountAssistant} from '../assistant/surface.js';
 import {apiContext,askApi} from '../assistant/readonly.js';
@@ -21,7 +26,7 @@ import {createApiRepository} from '../services/api-repository.js';
 import {createReader} from '../services/http.js';
 import {updateSteps} from '../components/controls.js';
 
-const views={workshop,orders,products,resources,tasks,quality,staff,stations,audit};
+const views={workshop,orders,products,resources,tasks,quality,staff,stations,audit,factory,settings,transfers};
 const nav=[['workshop','车间','shop','stations.read'],['orders','订单','clipboard','orders.read'],['products','产品库','product','products.read'],
   ['resources','资源库','layers','resources.read'],['tasks','现场任务','tasks','tasks.read']];
 const $=selector=>document.querySelector(selector);
@@ -58,21 +63,27 @@ export async function mountFactory(){
     return;
   }
   const can=right=>p.grants.includes(right);
-  const tabs=nav.filter(([, , ,right])=>can(right));
-  const s={view:tabs[0]?.[0]||'workshop',id:'',filter:'',q:'',orders:orderDefaults(),pan:false,plan:false,camera:'angle',reset:0};
+  const availableTabs=()=>nav.filter(([, , ,right])=>can(right)).map(tab=>tab[0]==='workshop'&&isPlant(d)?['factory','全厂总览','building']:tab);
+  let tabs=availableTabs();
+  const initial=()=>({view:tabs[0]?.[0]||'workshop',id:'',filter:'',q:'',areaFilter:'',orders:orderDefaults(),pan:false,plan:false,camera:'angle',reset:0});
+  const s=initial();
+  const preferred=terminal(),pinned=lookup(d.stations,preferred.stationId);
+  if(s.view==='workshop'&&pinned?.active&&pinned.areaId===preferred.areaId)s.id=pinned.id;
   const ctx=()=>({d,p,s,can});
   let busy=false,loading=false,polling=false,toastTimer,editor,requestId,editorRevision,changed=false,offline=false;
   const scene=sceneController(id=>{s.id=id||'';render();},()=>{s.plan=true;render();toast('当前环境无法显示三维，已切换到平面图。');});
   const assistantContext=()=>{
     const order=s.view==='quality'?d.orders.find(o=>o.items?.some(line=>lookup(line.batches,s.id))):s.view==='orders'&&lookup(d.orders,s.id);
     return apiContext({person:p,view:s.view,source:'api',busy:loading||busy,stale:offline||changed,
+      hasTransfers:d.factory.multi||d.transfers?.length>0,
       active:order?{kind:'order',item:{id:order.id,order:{id:order.id,number:order.orderNo,name:order.productName}}}:null,
       page:{snapshotId:d.revision,items:s.view==='workshop'?[lookup(d.stations,s.id)||d.stations[0]]:[],total:0}});
   };
   const assistant=mountAssistant({context:assistantContext,resetSession:()=>location.reload(),
-    answer:(q,anchor,signal)=>askApi({person:p,api,view:s.view,options:s.orders,orderId:assistantContext().orderId},q,anchor,signal),
+    answer:(q,anchor,signal)=>askApi({person:p,api,view:s.view,options:s.orders,orderId:assistantContext().orderId,queryTransfers},q,anchor,signal),
     act:({kind,id})=>{
       if(kind==='order')return go('orders',id);
+      if(kind==='transfer')return go('transfers',id);
       if(kind==='exceptions')s.orders={...orderDefaults(),metric:'exception'};
       go(({operator:'tasks',process:'products'})[id]||id);
     }});
@@ -86,6 +97,7 @@ export async function mountFactory(){
     ${searchBox}
     <dialog class="fx-modal" aria-labelledby="fx-form-title"></dialog>`;
   const main=$('.fx-main'),drawer=$('.fx-drawer'),dialog=$('.fx-modal'),top=$('.fx-top');
+  const menus=headerMenus(top);
   const frame=$('.fx-workarea'),overview=$('.workshop-info'),bottom=$('.bottom');
   const openSearch=quickFind($('.fx-quick'),ctx,go);
   function toast(message,error=false){
@@ -100,25 +112,18 @@ export async function mountFactory(){
   }
   function header(){
     const light=document.documentElement.dataset.theme==='light';
-    const active=({stations:'workshop',quality:'orders'})[s.view]||s.view;
-    top.innerHTML=`<button class="fx-home" data-do="view" data-id="${tabs[0]?.[0]}">${logo}</button>
+    const active=({quality:'orders',transfers:'tasks'})[s.view]||s.view;
+    top.innerHTML=`<div class="fx-brand-block"><button class="fx-home" data-do="view" data-id="${tabs[0]?.[0]}">${logo}</button>${areaPicker(d)}</div>
       <nav aria-label="主导航">${tabs.map(([id,name,symbol])=>`<button data-do="view" data-id="${id}" aria-pressed="${active===id}">${icon(symbol)}${name}</button>`).join('')}</nav>
       <div class="fx-end"><button data-do="quick" title="搜索编号或名称" aria-label="搜索编号或名称" aria-keyshortcuts="Control+k Meta+k">
         ${icon('search')}<span>搜索编号或名称</span><kbd>Ctrl K</kbd></button>${launcher()}
         ${iconButton('theme',light?'moon':'sun','切换深浅主题')}
-        <button data-do="account" title="个人与设置" aria-expanded="false">${icon('user')}<span>${esc(p.name)}</span>${icon('chevron')}</button>
-        <section class="fx-menu" hidden>
-          <strong>${esc(p.name)}</strong><small>${esc(p.workshop.name)} · ${esc(p.workshop.id)}</small>
-          ${can('people.manage')?btn('view','人员与权限','staff','users'):''}
-          ${can('stations.read')?btn('view','工位管理','stations','layout'):''}
-          ${d.changes?btn('view','操作记录','audit','history'):''}
-          ${btn('password','修改密码','','key')}
-          ${btn('refresh','刷新数据 · '+when(d.asOf),'','reset')}
-          ${btn('exit','退出账号','','signout')}
-        </section>
+        ${accountMenu(ctx())}
       </div>`;
   }
   function render(reset=false){
+    tabs=availableTabs();
+    if(['factory','workshop'].includes(s.view)&&s.view!==tabs[0]?.[0]){s.view=tabs[0][0];s.id='';}
     const previous=main.scrollTop,left=main.querySelector('.cockpit-scroll')?.scrollLeft||0;
     const scroll=drawer.querySelector('.fx-scroll')?.scrollTop||0;
     const isWorld=s.view==='workshop';
@@ -148,12 +153,40 @@ export async function mountFactory(){
     scene.sync(ctx());
     notice();
   }
-  function go(view,id=''){
-    const collection=({workshop:'stations',quality:'orders',staff:'people',audit:'changes'})[view]||view;
-    if(!Object.hasOwn(views,view)||!d[collection])return toast('当前账号没有该页面的查看权限。',true);
-    if(id&&!lookup(d[collection],id))return toast('当前记录超出授权范围或已发生变更。',true);
-    Object.assign(s,{view,id,q:'',filter:view==='tasks'&&id?'all':''});
+  function go(view,id='',filter=''){
+    if(view==='workshop'&&isPlant(d)){
+      const st=lookup(d.stations,id);
+      if(st)return switchArea(st.areaId,'workshop',st.id);
+      view='factory';
+    }
+    const collection=({workshop:'stations',quality:'orders',staff:'people',audit:'changes',settings:'areas'})[view]||view;
+    if(!Object.hasOwn(views,view)||!d[collection]||(view==='settings'&&!can('workshop.edit')))return toast('当前账号没有该页面的查看权限。',true);
+    if(id&&!lookup(view==='quality'?batchList(d):d[collection],id))return toast('当前记录超出授权范围或已发生变更。',true);
+    Object.assign(s,{view,id,q:'',areaFilter:'',filter:id&&['tasks','transfers','quality'].includes(view)?'all':filter});
     render(true);
+  }
+  const scopeChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('minimom-scope'):null;
+  scopeChannel?.addEventListener('message',()=>{if(!busy&&!loading)poll();});
+  async function switchArea(areaId,view='',id=''){
+    const next=areaId||null;
+    if(next===d.factory.areaId)return go(view||tabs[0][0],id);
+    if(busy||loading)return;
+    busy=true;
+    let switched=false;
+    try{
+      await chooseArea(p,next);
+      switched=true;
+      scopeChannel?.postMessage('changed');
+      assistant.clear();
+      const fresh=await account(),data=await readWorkspace(fresh);
+      if(fresh.id!==p.id||fresh.workshop.id!==p.workshop.id||data.factory.areaId!==next)return loseSession();
+      p=fresh;d=data;changed=offline=false;tabs=availableTabs();
+      Object.assign(s,initial());
+      go(view||tabs[0][0],id);
+    }catch(e){
+      if(switched||e.code==='offline'||e.code==='timeout')return loseSession();
+      handle(e);
+    }finally{busy=false;}
   }
   function loseSession(){
     assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace('/');
@@ -163,8 +196,9 @@ export async function mountFactory(){
     if(error.code==='scope_changed'){
       // A changed file list also changes the scope revision. Keep the open form until
       // the user can compare it, but never carry it into a different signed-in account.
-      account().then(next=>{
+      account().then(async next=>{
         if(p.id!==next.id||p.workshop.id!==next.workshop.id){loseSession();return;}
+        if(dialog.open&&(await readWorkspace(next)).factory.areaId!==d.factory.areaId)return loseSession();
         if(dialog.open)handle(new ServiceError('revision_conflict',409));
         else location.reload();
       }).catch(problem=>{
@@ -190,6 +224,7 @@ export async function mountFactory(){
       const person=await account();
       if(person.id!==p.id||person.workshop.id!==p.workshop.id){loseSession();return;}
       const state=await readWorkspace(person);
+      if(state.factory.areaId!==d.factory.areaId)return loseSession();
       p=person;d=state;changed=offline=false;
       assistant.clear();render();
       if(success)toast(success);
@@ -215,7 +250,7 @@ export async function mountFactory(){
     if(action==='station.template'){
       editor=confirm('使用六工位布局',action,'','创建 6 个工位','创建三台立式加工中心、两台数控车床和一个检验工位的位置。稍后可修改编号和坐标。');
     }else{
-      editor=directoryForm(ctx(),action,id,extra)||libraryForm(ctx(),action,id,extra)||productionForm(ctx(),action,id,extra);
+      editor=areaForm(ctx(),action,id,extra)||transferForm(ctx(),action,id,extra)||directoryForm(ctx(),action,id,extra)||libraryForm(ctx(),action,id,extra)||productionForm(ctx(),action,id,extra);
     }
     if(!editor)return;
     requestId=crypto.randomUUID();editorRevision=d.revision;
@@ -248,6 +283,9 @@ export async function mountFactory(){
     form.querySelector('[role=alert]').textContent='';
     try{
       const values=editor.read(form);
+      if(editor.kind==='terminal'){
+        saveTerminal(values);dialog.close();toast('本机偏好已保存，下次登录时生效。');return;
+      }
       if(editor.kind==='password'){
         await request('/account/password',{method:'POST',person:p,body:values});
         loseSession();
@@ -259,11 +297,13 @@ export async function mountFactory(){
       const cmd={kind:editor.kind,...(editor.id?{id:editor.id}:{}),...values};
       const saved=await commit(p,editorRevision,requestId,cmd);
       dialog.close();
-      if(['person.save','product.save','resource.save','order.create','station.save'].includes(cmd.kind)){
+      if(['person.save','product.save','resource.save','order.create','station.save','area.save'].includes(cmd.kind)){
         s.id=saved.id;s.q=s.filter='';
         if(cmd.kind==='order.create')s.orders=orderDefaults();
       }
       if(s.view==='tasks'&&s.id)s.filter='all';
+      if(s.view==='transfers'&&s.id)s.filter='all';
+      if(cmd.kind==='area.status'&&cmd.action==='delete')s.id='';
       await refresh(saved.replay?'此操作已保存，未重复记账。':'已保存 · 修订 '+saved.revision);
     }catch(e){handle(e);}
     finally{submit.disabled=false;busy=false;}
@@ -286,10 +326,15 @@ export async function mountFactory(){
     const {do:action,id='',extra=''}=el.dataset;
     try{
       if(!action)return cockpit(el.dataset.action,id);
-      if(action==='account'){
-        const menu=$('.fx-menu');menu.hidden=!menu.hidden;el.setAttribute('aria-expanded',String(!menu.hidden));return;
-      }
-      $('.fx-menu').hidden=true;
+      if(action==='work-area'||action==='account')return menus.toggle(el);
+      menus.close();
+      if(action==='scope')return switchArea(id,extra);
+      if(action==='plant-settings'||action==='plant-staff')return switchArea(null,action==='plant-settings'?'settings':'staff');
+      if(action==='open-transfer')return go('transfers',id);
+      if(action==='all-transfers')return go('transfers','','all');
+      if(action==='open-quality')return go('quality',id);
+      if(action==='open-orders'){s.orders={...orderDefaults(),metric:'open'};return go('orders');}
+      if(action==='filter-tasks')return go('tasks','',id);
       if(action==='quick')return openSearch();
       if(action==='exit'){await logout();loseSession();return;}
       if(action==='theme'){
@@ -336,11 +381,19 @@ export async function mountFactory(){
   app.addEventListener('change',event=>{
     const el=event.target;
     if(dialog.contains(el)){
-      if(el.name==='all')dialog.querySelector('[data-stations]').hidden=el.checked;
+      if(editor.kind==='terminal'&&el.name==='areaId')dialog.querySelector('[name=stationId]').innerHTML=terminalStations(d,el.value);
+      if(editor.kind==='person.save')changeDirectory(el,dialog);
+      if(editor.kind==='asset.save'){
+        const area=dialog.querySelector('[name=areaId]'),station=dialog.querySelector('[name=stationId]');
+        const st=lookup(d.stations,station.value);
+        if(area&&st&&el===station)area.value=st.areaId;
+        if(area&&st&&el===area&&st.areaId!==area.value)station.value='';
+      }
       return;
     }
     const attr=({'cockpit-stage':'stageFilter','cockpit-state':'filter','cockpit-customer':'customer','order-sort':'orderSort'})[el.id];
     if(attr)s.orders[attr]=el.value;
+    else if(el.matches('[data-area-filter]'))s.areaFilter=el.value;
     else if(el.matches('[data-filter]'))s.filter=el.value;
     else return;
     s.id='';render();
@@ -354,22 +407,15 @@ export async function mountFactory(){
   }
   app.addEventListener('input',search);
   app.addEventListener('compositionend',search);
-  document.addEventListener('pointerdown',e=>{
-    if(!e.target.closest('.fx-end')){
-      $('.fx-menu').hidden=true;
-      $('[data-do=account]').setAttribute('aria-expanded','false');
-    }
-  });
   document.addEventListener('keydown',e=>{
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!e.isComposing&&!busy&&!$('dialog[open]')){
       e.preventDefault();
-      $('.fx-menu').hidden=true;
+      menus.close();
       openSearch();
       return;
     }
     if(e.key==='Escape'&&!$('dialog[open]')){
-      if(!$('.fx-menu').hidden)$('.fx-menu').hidden=true;
-      else if(s.id){s.id='';render();}
+      if(!menus.escape()&&s.id){s.id='';render();}
     }
   });
   render();

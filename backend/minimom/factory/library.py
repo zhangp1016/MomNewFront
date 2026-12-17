@@ -32,7 +32,7 @@ class Library:
         self.manifests = {m.id: m for m in await self.rows(Manifest) if m.version_id in self.allowed_versions}
         self.resources = {r.id: r for r in sorted(await self.rows(Resource), key=lambda r: r.code)}
         all_assets = sorted(await self.rows(Asset), key=lambda a: a.code)
-        self.assets = {a.id: a for a in all_assets if not a.station_id or a.station_id in self.stations}
+        self.assets = {a.id: a for a in all_assets if self.actor.can_view_asset(a.area_id, a.station_id)}
         self.by_spec = grouped(self.assets.values(), "resource_id")
         assigned = {a.resource_id for a in all_assets}
         self.resources = {k: r for k, r in self.resources.items() if self.by_spec[k] or k not in assigned}
@@ -205,6 +205,7 @@ class Library:
             }
             if live:
                 item.update(
+                    areaId=a.area_id,
                     active=a.active,
                     location=a.location,
                     balance=a.balance,

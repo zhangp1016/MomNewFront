@@ -483,6 +483,7 @@ export function mountScene(root, machines, select, onMove) {
       if(lastStates)update(lastStates,lastIds,lastSelected,lastRoute);
     },
     setTheme(light){shell.theme(light);dirty=true;},
+    setZone(code){shell.setZone(code);dirty=true;},
     setPan(enabled){
       controls.mouseButtons.LEFT=enabled?T.MOUSE.PAN:T.MOUSE.ROTATE;
       controls.touches.ONE=enabled?T.TOUCH.PAN:T.TOUCH.ROTATE;

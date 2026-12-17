@@ -1,4 +1,4 @@
-"""Server-owned account provisioning and password sign-in for configured workshops."""
+"""One login per employee and factory, with a separate work area on each terminal."""
 
 import asyncio
 import hashlib
@@ -8,18 +8,18 @@ from functools import lru_cache
 
 from fastapi import APIRouter, Request, Response
 from pydantic import SecretStr
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import API
 from ..errors import Problem
 from ..identity.api import Principal, clear_cookie, session_cookie
-from ..identity.service import current, end_session, log_event, new_session
+from ..identity.service import current, digest, end_session, log_event, new_session
 from ..identity.tables import LoginSession, LoginTicket, Membership, Person, Workshop, key, now
 from .fields import Code, Id, Input, Login, Name, Password, ensure
 from .roles import grants_for
-from .tables import Account, Workspace
+from .tables import Account, Area, Factory, Workspace
 
 router = APIRouter(prefix=API, tags=["accounts"])
 
@@ -44,13 +44,16 @@ async def encode(secret: SecretStr, salt: str | None = None) -> str:
 
 
 class Credentials(Input):
-    workshop: Id
-    login: Login
+    # "workshop" is the original deployment namespace, only needed for legacy multi-root installs.
+    workshop: Id | None = None
+    terminalArea: Id | None = None
+    login: Name
     password: SecretStr
 
 
 class Setup(Input):
-    workshop: Id
+    workshop: Id = "main"
+    factoryName: Name | None = None
     name: Name
     login: Login
     password: Password
@@ -105,6 +108,9 @@ async def initialize(db: AsyncSession, data: Setup, request_id: str, *, adopt: b
         db.add(Workshop(id=data.workshop, name=data.name, timezone="Asia/Shanghai"))
         await db.flush()
     db.add(Workspace(workshop_id=data.workshop))
+    db.add(Factory(id=data.workshop, name=data.factoryName or data.name))
+    await db.flush()
+    db.add(Area(factory_id=data.workshop, code="A01", name=data.name, kind="machining"))
     _, member, _ = await create_staff(
         db, data.workshop, data.manager, data.code, data.login, hashed, ["admin"], None
     )
@@ -120,15 +126,34 @@ async def empty_site(db: AsyncSession) -> bool:
 async def access(request: Request) -> dict:
     state = request.app.state
     async with state.database.sessions() as db:
-        return {"setup": state.settings.environment == "local" and await empty_site(db)}
+        factories = (await db.execute(select(Factory.id, Factory.name).limit(2))).all()
+        return {
+            "setup": state.settings.environment == "local" and await empty_site(db),
+            "factoryName": factories[0].name if len(factories) == 1 else None,
+            "needsFactory": len(factories) > 1,
+        }
 
 
 async def signin(db: AsyncSession, data: Credentials) -> str | None:
-    account = await db.scalar(
-        select(Account)
-        .where(Account.workshop_id == data.workshop, Account.login == data.login)
-        .with_for_update()
-    )
+    root = data.workshop
+    if not root:
+        roots = (await db.scalars(select(Factory.id).limit(2))).all()
+        root = roots[0] if len(roots) == 1 else None
+    username = data.login.lower()
+    matches = (
+        await db.scalars(
+            select(Account)
+            .where(
+                Account.workshop_id == root,
+                or_(Account.login == username, func.lower(Account.code) == username),
+            )
+            .order_by(Account.id)
+            .with_for_update()
+        )
+    ).all()
+    # Old sites could reuse another employee's login as a code. Keep the original
+    # login valid, never guess which password to try when a code is ambiguous.
+    account = matches[0] if len(matches) == 1 else next((a for a in matches if a.login == username), None)
     if account and account.retry_at > now():
         raise Problem(429, "try_later")
     stored = account.password_hash if account else "scrypt-v1$" + secrets.token_hex(16) + "$" + "0" * 64
@@ -163,7 +188,9 @@ async def enter(request: Request, data: Credentials | Setup) -> Response:
                 member_id = await initialize(db, data, request_id)
             else:
                 member_id = await signin(db, data)
-            token = await new_session(db, member_id, ttl, request_id)
+            token = await new_session(
+                db, member_id, ttl, request_id, data.terminalArea if isinstance(data, Credentials) else None
+            )
             previous = request.cookies.get(settings.cookie)
             if token and previous:
                 await end_session(db, previous, request_id)
@@ -182,6 +209,42 @@ async def login(request: Request, data: Credentials) -> Response:
 @router.post("/account/setup", status_code=204)
 async def setup(request: Request, data: Setup) -> Response:
     return await enter(request, data)
+
+
+class ChooseArea(Input):
+    areaId: Id | None
+
+
+@router.post("/account/scope", status_code=204)
+async def switch_area(request: Request, actor: Principal, data: ChooseArea) -> Response:
+    """Change only this authenticated session. A preference never confers access."""
+    state = request.app.state
+    ensure(not request.query_params, "invalid_query", 422)
+    ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
+    token = request.cookies.get(state.settings.cookie, "")
+    async with state.database.transaction() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            await db.execute(text("BEGIN IMMEDIATE"))
+        locked = await db.scalar(
+            select(Workspace).where(Workspace.workshop_id == actor.workshop_id).with_for_update()
+        )
+        ensure(locked, "module_not_connected", 503)
+        fresh = await current(db, token)
+        ensure(fresh == actor, "scope_changed", 403)
+        ensure((data.areaId is None and fresh.factory_wide) or data.areaId in fresh.areas, "area_denied", 403)
+        session = await db.get(LoginSession, digest(token))
+        account = await db.scalar(
+            select(Account).where(Account.membership_id == session.membership_id).with_for_update()
+        )
+        ensure(account, "access_denied", 403)
+        session.area_id = account.last_area_id = data.areaId
+        log_event(
+            db,
+            request.state.request_id,
+            "scope." + (data.areaId or "factory"),
+            await db.get(Membership, session.membership_id),
+        )
+    return Response(status_code=204)
 
 
 class PasswordChange(Input):

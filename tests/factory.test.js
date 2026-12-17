@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {matches} from '../src/factory/find.js';
-import {ledger,productionForm,quality,tasks} from '../src/factory/orders.js';
+import {areaPicker,settings} from '../src/factory/areas.js';
+import {accountMenu} from '../src/factory/navigation.js';
+import {factoryTotals} from '../src/factory/overview.js';
+import {ledger,productionForm,quality,tasks,orderFocus} from '../src/factory/orders.js';
 import {table} from '../src/factory/ui.js';
 
 const batch=(id,batchNo,hold)=>({
@@ -20,6 +23,58 @@ const d={
     ]
   }]
 };
+
+test('工作区只切换范围，管理页按权限集中到账号菜单并标记当前位置',()=>{
+  const data={factory:{name:'工厂',multi:true,areaId:'a',factoryWide:true,roles:['admin']},
+    areas:[{id:'a',name:'车削',code:'A',type:'machining',active:true}],asOf:'2026-12-17T12:00:00Z'};
+  const ctx={d:data,p:{name:'管理员'},s:{view:'stations'},can:k=>['stations.read','layout.edit'].includes(k)};
+  assert.doesNotMatch(areaPicker(data),/plant-settings|工厂与车间/);
+  const menu=accountMenu(ctx);
+  assert.equal(menu.match(/工厂与车间/g).length,1);
+  assert.match(menu,/data-do="plant-staff"/);
+  assert.match(menu,/data-id="stations" aria-current="page"/);
+  const limited=accountMenu({...ctx,d:{...data,factory:{...data.factory,roles:['operator'],factoryWide:false}},can:k=>k==='stations.read'});
+  assert.match(limited,/工位台账/);
+  assert.doesNotMatch(limited,/工厂管理|工厂与车间|人员与权限|工位管理|操作记录/);
+});
+
+test('车间名单包含全厂与旧版工位授权，只显示当前车间生效的岗位',()=>{
+  const data={factory:{name:'工厂'},areas:[{id:'a',name:'车削',code:'A',type:'machining',active:true}],
+    stations:[{id:'s1',code:'S1',areaId:'a',active:true},{id:'s2',code:'S2',areaId:'b',active:true}],
+    roles:[{id:'operator',label:'操作工'},{id:'lead',label:'主管'}],
+    people:[
+      {name:'管理员',active:true,stationIds:null,roles:['admin'],assignments:[]},
+      {name:'李工',active:true,stationIds:['s1'],roles:['operator'],assignments:[]},
+      {name:'陈师傅',active:true,assignments:[{areaId:'a',stationIds:null,roles:['operator']},{areaId:'b',stationIds:['s2'],roles:['lead']}]},
+      {name:'王工',active:true,stationIds:['s2'],roles:['operator'],assignments:[]},
+      {name:'已停用员工',active:false,stationIds:null,roles:['lead'],assignments:[]}
+    ]};
+  const page=settings({d:data,s:{id:'a',q:''}});
+  assert.match(page.body,/data-label="可访问人员">3</);
+  assert.match(page.drawer.body,/3 人/);
+  assert.match(page.drawer.body,/全厂授权/);
+  assert.match(page.drawer.body,/李工/);
+  assert.match(page.drawer.body,/陈师傅/);
+  assert.doesNotMatch(page.drawer.body,/王工|已停用员工|主管|data-do="view"/);
+});
+
+test('待检任务直达对应批次，当前交接单只提供一次操作并保留历史单入口',()=>{
+  const task={...d.orders[0].items[0].batches[1].tasks[0],batchId:'second',orderId:'order',orderNo:'PO-100',
+    done:3,quantity:3,requirements:[],files:[],records:[],uses:[]};
+  const ctx={d:{...d,tasks:[task]},s:{filter:'',q:'',id:task.id},can:()=>true,p:{id:'p'}};
+  const inspection=tasks(ctx).drawer;
+  assert.match(inspection.actions,/data-do="open-quality" data-id="second"/);
+  assert.doesNotMatch(inspection.actions,/data-do="open-order"/);
+  assert.match(inspection.body,/data-do="open-order" data-id="order"/);
+  task.state='waiting';
+  ctx.d.transfers=[{id:'old',batchId:'second',state:'received',sourceArea:'粗车',targetArea:'精车'},
+    {id:'move',batchId:'second',targetTaskId:task.id,state:'transit',sourceArea:'精车',targetArea:'终检'}];
+  const {body,actions}=tasks(ctx).drawer;
+  assert.match(body,/精车 → 终检/);
+  assert.match(body,/data-do="open-transfer" data-id="old"/);
+  assert.doesNotMatch(body,/data-do="open-transfer" data-id="move"/);
+  assert.match(actions,/data-do="open-transfer" data-id="move"/);
+});
 
 test('质量待办精确区分同一订单内的明细和批次',()=>{
   const ctx={d,can:k=>k==='quality.decide',s:{filter:'',id:'second',q:''}};
@@ -43,6 +98,38 @@ test('搜索仅在本次回读结果中查找，并支持批号和实物编号',
   assert.deepEqual(matches({},'admin'),[]);
 });
 
+test('全厂指标按订单和在制批次去重，待交接与差异归到当前处理方',()=>{
+  const data={
+    stations:[{id:'S',active:true,areaId:'A'},{id:'Q',active:false,areaId:'B'}],
+    areas:[{id:'A',active:true,name:'车削',code:'AA'},{id:'B',active:true,name:'检验',code:'BB'}],
+    orders:[{id:'1'},{id:'1'},{id:'2',deliveredOn:'2026-12-15'},{id:'3',stage:'delivered'}],
+    tasks:[
+      {id:'1',areaId:'A',batchId:'x',state:'completed',done:10},
+      {id:'2',areaId:'B',batchId:'x',state:'waiting'},
+      {id:'3',areaId:'A',batchId:'y',state:'completed',done:9},
+      {id:'4',areaId:'B',batchId:'y',state:'waiting'},
+      {id:'5',areaId:'A',batchId:'z',state:'running',done:3},
+      {id:'6',areaId:'B',batchId:'z',state:'waiting'},
+      {id:'7',areaId:'A',batchId:'u',state:'ready',step:1},
+      {id:'8',areaId:'B',batchId:'v',state:'ready',step:2}
+    ],
+    transfers:[
+      {batchId:'x',state:'transit',sourceTaskId:'1',targetTaskId:'2'},
+      {batchId:'y',state:'discrepancy',sourceTaskId:'3',targetTaskId:'4'},
+      {batchId:'old',state:'received'}
+    ]
+  };
+  const m=factoryTotals(data);
+  assert.equal(m.openOrders,1);
+  assert.deepEqual(m.wipIds,new Set(['x','y','z','v']));
+  assert.equal(m.running,1);
+  assert.equal(m.pending.length,2);
+  assert.equal(m.disputes.length,1);
+  assert.deepEqual(m.areas.map(a=>[a.stations.length,a.outgoing,a.incoming]),[[1,1,0],[0,0,1]]);
+  assert.equal(matches({areas:data.areas},'车削').length,0);
+  assert.equal(matches({areas:data.areas},'车削',right=>right==='workshop.edit')[0].view,'settings');
+});
+
 test('返工显示材料已扣减、器具已归还，受限工位不提供越权整单入口',()=>{
   const at='2026-12-17T00:00:00Z';
   const task={id:'op',state:'running',operatorId:'p',orderId:'outside',name:'终检',stationCode:'QC-01',
@@ -58,6 +145,22 @@ test('返工显示材料已扣减、器具已归还，受限工位不提供越�
   const limited=tasks(ctx);
   assert.match(limited.drawer.body,/整单权限/);
   assert.doesNotMatch(limited.drawer.body+limited.drawer.actions,/data-do="open-order"/);
+});
+
+test('订单定位跟随交接责任方和当前工序，排除其他订单与停用工位',()=>{
+  const tasks=[{id:'src',stationId:'S',state:'completed'},{id:'dst',stationId:'T',state:'waiting'}];
+  const order={items:[{batches:[{tasks}]}]};
+  const move={sourceTaskId:'src',targetTaskId:'dst',state:'pending'};
+  const data={stations:[{id:'S',active:true},{id:'T',active:true}],transfers:[{state:'discrepancy',sourceTaskId:'unrelated'},move]};
+  assert.equal(orderFocus(data,order).id,'S');
+  move.state='transit';
+  assert.equal(orderFocus(data,order).id,'T');
+  move.state='discrepancy';
+  assert.equal(orderFocus(data,order).id,'S');
+  move.state='received';tasks[1].state='running';
+  assert.equal(orderFocus(data,order).id,'T');
+  data.stations[1].active=false;
+  assert.equal(orderFocus(data,order).id,'S');
 });
 
 test('批次记录的数值保留小数位，名称和字段标签按纯文本处理',()=>{

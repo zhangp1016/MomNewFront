@@ -54,6 +54,10 @@ class Database:
 
     async def migrate(self) -> None:
         async with self.engine.begin() as conn:
+            # sqlite3's legacy mode does not start a transaction for DDL. Include
+            # the new tables, column changes and backfill in the same rollback.
+            if conn.dialect.name == "sqlite":
+                await conn.exec_driver_sql("BEGIN IMMEDIATE")
             await conn.run_sync(upgrade, self.settings)
 
     async def ready(self) -> bool:

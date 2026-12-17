@@ -34,7 +34,9 @@ const run=['-m','minimom'];
 const secret='ui-'+randomUUID();
 let service,browser,page;
 const errors=[];
-const snap=async name=>{if(process.env.FACTORY_SCREENSHOTS)await page.screenshot({path:resolve(shots,name+'.png')});};
+const snap=async name=>{if(process.env.FACTORY_SCREENSHOTS)await page.screenshot({
+  path:resolve(shots,name+'.png'),animations:'disabled',style:'.fx-toast{visibility:hidden}'
+});};
 async function verify(){
   execFileSync(python,[...run,'migrate'],{cwd,env});
   service=spawn(python,[...run,'serve','--port',String(port),'--web'],{cwd,env,stdio:['ignore','ignore','pipe']});
@@ -75,16 +77,28 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--areas')){
+    const {checkAreas}=await import('./check-areas.mjs');
+    await checkAreas({base,secret,newPage,getPage:()=>page,setPage:value=>{page=value;},q,view,click,fill,edit,snap});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: factory scope, layouts, employee code, independent roles, multi-area route, transfers, count discrepancy, quality, delivery and device preference.');
+    return;
+  }
   await snap('01-setup');
   await fill({password:secret,repeat:secret});
   await q('.fx-login [type=submit]').click();
   await click('station.template');await edit({});
   await q('.workshop-info').waitFor();
+  assert.equal(await q('.workshop-info [data-id=stations]').count(),0);
+  assert.equal(await q('[data-do=plant-settings]').count(),1);
+  assert.equal(await q('.fx-menu [data-do=plant-settings]').count(),1);
   await q('#world canvas, .fx-map').first().waitFor({timeout:25000});
   await delay(850);
   await snap('02-workshop');
   console.log('Workshop rendering:',await q('#world canvas:visible').count()?'WebGL':'plan',errors);
   await click('account');await click('view','.fx-menu','staff');
+  assert.equal(await q('.fx-main .fx-heading button').count(),1);
+  assert.equal(await q('.fx-menu [aria-current=page][data-id=staff]').count(),1);
   await click('person.save');
   await fill({name:'张师傅',code:'G008',login:'zhang',password:secret});
   await q('[name=roles][value=operator]').check();await q('[name=roles][value=quality]').check();
@@ -157,6 +171,9 @@ async function verify(){
   await click('task.report');await edit({quantity:5});
   await q('.fx-drawer').getByText('待判定').first().waitFor();
   await snap('07-tasks');
+  await click('open-quality','.fx-drawer');
+  await q('.fx-drawer').getByText('批次详情',{exact:true}).waitFor();
+  await view('orders');
   await click('view','.fx-main','quality');
   await q('.fx-records tr[data-do]').filter({hasText:'L-01'}).click();
   await q('.fx-drawer').getByText('批次详情',{exact:true}).waitFor();

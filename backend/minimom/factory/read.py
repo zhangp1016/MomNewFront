@@ -13,12 +13,13 @@ from ..identity.tables import Membership, Person
 from ..modules import Query
 from ..order_queries import order_rows
 from ..paging import Pager
+from .access import area_order, runs_station
 from .context import iso
 from .fields import ensure
 from .fulfillment import Fulfillment
 from .library import Library
 from .roles import templates
-from .tables import Account, Change, Station, Workspace
+from .tables import Account, Area, AreaGrant, Change, Factory, Station, Workspace
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
 
@@ -84,10 +85,30 @@ class Book(Fulfillment, Library):
 
     async def workbench(self):
         data = {**self.meta, "revision": self.revision}
+        plant = await self.db.get(Factory, self.shop)
+        directory = (
+            await self.db.scalars(select(Area).where(Area.factory_id == self.shop).order_by(*area_order()))
+        ).all()
+        data["factory"] = {
+            "id": self.shop,
+            "name": plant.name,
+            "handoffMode": plant.handoff_mode,
+            "areaId": self.actor.area_id,
+            "factoryWide": self.actor.factory_wide,
+            "areaFull": self.actor.area_full,
+            "roles": list(self.actor.roles),
+            "multi": len(directory) > 1 if self.actor.factory_wide else len(self.actor.areas) > 1,
+        }
+        data["areas"] = [
+            {"id": a.id, "name": a.name, "code": a.code, "type": a.kind, "active": a.active}
+            for a in directory
+            if a.id in self.actor.areas or self.can("workshop.edit")
+        ]
         if self.can("stations.read"):
             data["stations"] = [
                 {
                     **station_item(s),
+                    "areaId": s.area_id,
                     "type": s.kind,
                     "x": s.x,
                     "z": s.z,
@@ -99,6 +120,11 @@ class Book(Fulfillment, Library):
                 for s in sorted(self.stations.values(), key=lambda s: s.code)
             ]
         if self.can("people.manage") or self.can("tasks.assign"):
+            permissions = {}
+            for g in await self.db.scalars(
+                select(AreaGrant).join(Account).where(Account.workshop_id == self.shop)
+            ):
+                permissions.setdefault(g.account_id, {})[g.area_id] = g
             rows = (
                 await self.db.execute(
                     select(Person, Membership, Account)
@@ -117,9 +143,13 @@ class Book(Fulfillment, Library):
                         "name": p.name,
                         "code": a.code,
                         "login": a.login,
-                        "roles": a.roles,
+                        "roles": [] if a.id in permissions else a.roles,
+                        "assignments": [
+                            {"areaId": g.area_id, "roles": g.roles, "stationIds": g.station_ids}
+                            for g in permissions.get(a.id, {}).values()
+                        ],
                         "active": p.active and m.active,
-                        "stationIds": m.station_ids,
+                        "stationIds": [] if a.id in permissions else m.station_ids,
                     }
                     for p, m, a in rows
                 ]
@@ -128,15 +158,19 @@ class Book(Fulfillment, Library):
                     "id": p.id,
                     "name": p.name,
                     "code": a.code,
-                    "stationIds": [
-                        sid for sid in self.stations if m.station_ids is None or sid in m.station_ids
-                    ],
+                    "stationIds": permitted,
                 }
                 for p, m, a in rows
                 if p.active
                 and m.active
-                and "operator" in a.roles
-                and any(m.station_ids is None or sid in m.station_ids for sid in self.stations)
+                and "admin" not in a.roles
+                and (
+                    permitted := [
+                        st.id
+                        for st in self.stations.values()
+                        if st.active and runs_station(a, m, permissions.get(a.id, {}), st)
+                    ]
+                )
             ]
         if self.can("audit.read") and self.actor.stations is None:
             events = await self.db.scalars(

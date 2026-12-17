@@ -45,6 +45,7 @@ class SaveAsset(Action):
     resourceId: Id
     code: Code
     stationId: Id | None = None
+    areaId: Id | None = None
     source: Name
     location: Name
     quantity: Count = 1
@@ -55,6 +56,8 @@ class SaveAsset(Action):
         ensure(spec.active, "resource_disabled")
         if self.id:
             asset = await job.get(Asset, self.id)
+            if job.actor.area_id and job.actor.stations is not None:
+                ensure(asset.area_id == job.actor.area_id, "area_denied", 403)
             ensure(asset.resource_id == spec.id and asset.code == self.code, "resource_identity")
             busy = await job.db.scalar(
                 select(Usage.id).where(Usage.asset_id == asset.id, Usage.ended_at.is_(None))
@@ -74,8 +77,11 @@ class SaveAsset(Action):
         else:
             ensure(spec.kind == "material" or self.quantity == 1, "single_asset", 422)
             asset = Asset(workshop_id=job.shop, code=self.code, resource_id=spec.id, balance=self.quantity)
+        target = self.areaId
         if self.stationId:
-            await job.station(self.stationId)
+            station = await job.station(self.stationId)
+            ensure(not target or target == station.area_id, "wrong_station")
+            target = station.area_id
             if self.active and spec.kind == "machine":
                 other = await job.db.scalar(
                     select(Asset.id)
@@ -88,6 +94,13 @@ class SaveAsset(Action):
                     )
                 )
                 ensure(not other, "machine_bound")
+        elif "areaId" not in self.model_fields_set:
+            target = asset.area_id if self.id else job.actor.area_id
+        if job.actor.area_id and job.actor.stations is not None:
+            ensure(target == job.actor.area_id, "area_denied", 403)
+        if target:
+            ensure(target in job.actor.areas, "area_denied", 403)
+        asset.area_id = target
         asset.source = self.source
         asset.location = self.location
         asset.station_id = self.stationId
@@ -136,6 +149,9 @@ class RevokeModel(Action):
 async def available(job: Job, asset: Asset, spec: Resource, station_id: str, quantity: int):
     ensure(asset.resource_id == spec.id and spec.active and asset.active, "invalid_asset")
     ensure(asset.station_id in (None, station_id), "wrong_station")
+    if asset.area_id:
+        station = await job.station(station_id)
+        ensure(asset.area_id == station.area_id, "wrong_area")
     if spec.kind == "gauge":
         ensure(asset.valid_until and asset.valid_until >= job.actor.business_date, "gauge_overdue")
     if spec.kind == "material":

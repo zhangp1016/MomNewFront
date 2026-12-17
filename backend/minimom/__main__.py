@@ -53,9 +53,12 @@ def arguments() -> argparse.Namespace:
     backup.add_argument("--output", type=Path, required=True)
     restore = actions.add_parser("restore", help="restore into a new, unused SQLite database path")
     restore.add_argument("--input", type=Path, required=True)
-    setup = actions.add_parser("init-workshop", help="initialize a new workshop and its administrator")
-    setup.add_argument("--workshop", type=identifier, required=True)
-    setup.add_argument("--workshop-name", type=name, required=True)
+    for cmd in (backup, restore):
+        cmd.add_argument("--from-v080", action="store_true", help="verify a V0.80 database before migration")
+    setup = actions.add_parser("init-workshop", help="initialize a factory, first workshop and administrator")
+    setup.add_argument("--workshop", type=identifier, required=True, help="stable factory ID (v1 namespace)")
+    setup.add_argument("--factory-name", type=name, help="factory name, defaults to the first workshop name")
+    setup.add_argument("--workshop-name", type=name, required=True, help="first workshop name")
     setup.add_argument("--login", type=identifier, default="admin")
     setup.add_argument("--name", type=name, default="管理员")
     setup.add_argument(
@@ -83,7 +86,9 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
         restoring = args.command == "restore"
         path = args.input if restoring else args.output
         try:
-            return await asyncio.to_thread(snapshot, db, path, restore=restoring)
+            return await asyncio.to_thread(
+                snapshot, db, path, restore=restoring, from_v080=getattr(args, "from_v080", False)
+            )
         except SnapshotError as error:
             raise SystemExit(str(error)) from None
         except sqlite3.Error:
@@ -104,6 +109,7 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
             try:
                 data = Setup(
                     workshop=args.workshop,
+                    factoryName=getattr(args, "factory_name", None),
                     name=args.workshop_name,
                     manager=args.name,
                     login=args.login,

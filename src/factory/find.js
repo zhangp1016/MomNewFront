@@ -1,7 +1,7 @@
 import {esc,icon,tag,text} from './ui.js';
 
 // Search the current authorized projection only. No persistent index or cached query history.
-export function matches(d,query){
+export function matches(d,query,can=()=>false){
   const words=query.trim().toLowerCase().split(/\s+/);
   const found=[];
   const add=(view,kind,symbol,id,title,detail,...aliases)=>{
@@ -10,12 +10,15 @@ export function matches(d,query){
     const priority=values.includes(words[0])?0:values[0].startsWith(words[0])?1:2;
     found.push({view,kind,symbol,id,title,detail,priority});
   };
+  if(can('workshop.edit'))for(const a of d.areas||[])add('settings','车间','shop',a.id,a.name,a.code);
   for(const o of d.orders||[]){
     const lines=o.items||[];
     const batches=lines.flatMap(l=>l.batches.map(b=>b.batchNo));
     add('orders','订单','clipboard',o.id,o.orderNo,o.productName+' · '+o.customer.name,...batches,...lines.map(l=>l.productName));
   }
-  for(const a of d.stations||[])add(a.active?'workshop':'stations','工位','machine',a.id,a.code,a.name,a.owner);
+  for(const a of d.stations||[])add(a.active?'workshop':'stations','工位','machine',a.id,a.code,[d.areas?.find(x=>x.id===a.areaId)?.name,a.name].filter(Boolean).join(' · '),a.owner);
+  for(const x of d.transfers||[])add('transfers','交接','process',x.id,x.batchNo,x.sourceArea+' → '+x.targetArea,x.product,x.orderNo);
+  for(const x of d.inspections||[])add('quality','质检','shield',x.batch.id,x.batch.batchNo,x.productName,x.orderNo);
   for(const p of d.products||[])add('products','产品','product',p.id,p.code,p.name+' · '+p.drawingNo,p.customer,p.material,...(p.files||[]).map(f=>f.name));
   for(const r of d.resources||[])add('resources','资源','layers',r.id,r.code,r.name,...r.assets.flatMap(a=>[a.code,a.location]));
   for(const t of d.tasks||[])add('tasks','任务','tasks',t.id,t.batchNo+' · '+t.name,t.stationCode+' · '+t.product,t.orderNo,t.operator,t.batchNo);
@@ -41,10 +44,11 @@ export function quickFind(dialog,context,go){
   }
   function update(){
     const q=search.value.trim();
-    results=q?matches(context().d,q):[];
+    const {d,can}=context();
+    results=q?matches(d,q,can):[];
     list.innerHTML=results.map((item,i)=>`<button type="button" id="fx-item-${i}" tabindex="-1" data-index="${i}" role="option">
       ${icon(item.symbol)}<span>${text(item.title,item.detail)}</span>${tag(item.kind)}</button>`).join('');
-    dialog.querySelector('[role=status]').textContent=q?(results.length?'↑ ↓ 选择，回车打开':'没有找到符合条件的授权记录。'):'可按订单、批次、工位、产品、资源或人员查找。';
+    dialog.querySelector('[role=status]').textContent=q?(results.length?'↑ ↓ 选择，回车打开':'没有找到符合条件的授权记录。'):'可按订单、批次、工位、交接、产品、资源或人员查找。';
     mark(0);
   }
   list.addEventListener('click',e=>{
@@ -54,7 +58,9 @@ export function quickFind(dialog,context,go){
   search.addEventListener('input',e=>{if(!e.isComposing)update();});
   search.addEventListener('compositionend',update);
   search.addEventListener('keydown',e=>{
-    if(e.isComposing||!results.length)return;
+    if(e.isComposing)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dialog.close();return;}
+    if(!results.length)return;
     if(e.key==='Enter'){e.preventDefault();openSelected(index);}
     if(['ArrowUp','ArrowDown'].includes(e.key)){
       e.preventDefault();

@@ -3,9 +3,11 @@
 from collections import defaultdict
 from datetime import date
 
+from sqlalchemy import select
+
 from ..order_queries import visible
 from .context import iso
-from .tables import Batch, Customer, Line, Order, Task, Trace
+from .tables import Area, Batch, Customer, Handoff, Line, Order, Task, Trace
 
 
 def grouped(items, field):
@@ -29,10 +31,14 @@ class Fulfillment:
         self.orders = {}
         self.work = {}
         self.details = {}
+        self.quality_lots = []
+        self.transfers = []
         self.traces = defaultdict(list)
         self.package_batches = defaultdict(list)
         for order in sorted(await self.rows(Order), key=lambda o: (o.delivered is not None, o.due, o.number)):
             self.order_data(order)
+        if history and self.can("tasks.read"):
+            await self.load_transfers()
         if history and (self.can("orders.detail") or self.can("tasks.read")):
             for event in sorted(await self.rows(Trace), key=lambda e: e.revision, reverse=True):
                 if self.can("orders.detail") or event.task_id in self.work:
@@ -48,6 +54,37 @@ class Fulfillment:
                             "measurements": event.measurements or [],
                         }
                     )
+
+    async def load_transfers(self):
+        names = dict(
+            (await self.db.execute(select(Area.id, Area.name).where(Area.factory_id == self.shop))).all()
+        )
+        for x in sorted(await self.rows(Handoff), key=lambda r: r.events[-1]["revision"], reverse=True):
+            outgoing = self.work.get(x.source_id)
+            incoming = self.work.get(x.target_id)
+            if not outgoing and not incoming:
+                continue
+            visible = outgoing or incoming
+            _, batch, line = self.details[visible["id"]]
+            self.transfers.append(
+                {
+                    "id": x.id,
+                    "batchId": batch.id,
+                    "batchNo": batch.number,
+                    "orderNo": visible["orderNo"],
+                    "product": line.product_name,
+                    "mode": x.mode,
+                    "state": x.state,
+                    "quantity": x.quantity,
+                    "received": x.received,
+                    "events": x.events,
+                    "createdAt": iso(x.created_at),
+                    "sourceArea": names[x.source_area_id],
+                    "targetArea": names[x.target_area_id],
+                    "sourceTaskId": x.source_id if outgoing else None,
+                    "targetTaskId": x.target_id if incoming else None,
+                }
+            )
 
     def task_record(self, t, batch, order, line):
         if t.station_id not in self.stations:
@@ -112,6 +149,8 @@ class Fulfillment:
                 }
                 if self.can("packages.read"):
                     lot.update(packageId=v.package_id, packageCode=version, drawing=v.drawing)
+                if self.can("quality.decide") and tasks and tasks[-1].id in self.work:
+                    self.quality_lots.append((order, line, lot, tasks[-1].id))
                 refs.append(
                     (
                         v.package_id,
@@ -196,6 +235,22 @@ class Fulfillment:
 
     def live_orders(self):
         data = {}
+        if self.can("quality.decide"):
+            # Final-station inspection authority does not convey the full order,
+            # customer details, other stations' history, or authority to ship.
+            data["inspections"] = [
+                {
+                    "orderNo": o.number,
+                    "productName": line.product_name,
+                    "batch": {
+                        **lot,
+                        "tasks": lot["tasks"][-1:],
+                        "records": [e for e in self.traces[lot["id"]] if e["taskId"] == last_id],
+                    },
+                }
+                for o, line, lot, last_id in self.quality_lots
+                if o.id not in self.orders
+            ]
         if self.can("orders.read"):
             data["orders"] = []
             for oid, (public, items, note) in self.orders.items():
@@ -210,6 +265,7 @@ class Fulfillment:
                 else:
                     data["orders"].append(public)
         if self.can("tasks.read"):
+            data["transfers"] = self.transfers
             data["tasks"] = []
             for tid, row in self.work.items():
                 t, batch, line = self.details[tid]
@@ -217,6 +273,7 @@ class Fulfillment:
                 data["tasks"].append(
                     {
                         **row,
+                        "areaId": self.stations[t.station_id].area_id,
                         "operatorId": t.operator_id,
                         "product": line.product_name,
                         "version": v.version,

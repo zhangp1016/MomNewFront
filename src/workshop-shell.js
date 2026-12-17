@@ -216,7 +216,20 @@ export function buildWorkshop(scene,renderer){
     ctx.fillStyle=glow;ctx.fillRect(0,0,64,64);
   });
   const groups=[];
-  let zone;
+  let zone,zoneCode;
+  function setZone(code='A01'){
+    if(zoneCode===code)return;
+    zoneCode=code;
+    const texture=zone.material.map;
+    const ctx=texture.image.getContext('2d');
+    ctx.clearRect(0,0,768,320);
+    ctx.fillStyle='#e9e9e9';
+    ctx.font='bold 240px Arial, sans-serif';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(code.length>12?code.slice(0,11)+'…':code,376,176,700);
+    texture.needsUpdate=true;
+  }
   function wallSection(side,start,end){
     const rear=side==='back',left=side==='left';
     const group=new T.Group();
@@ -282,11 +295,9 @@ export function buildWorkshop(scene,renderer){
       bloom.rotation.x=Math.PI/5;
     }
     if(rear){
-      const sign=paintedTexture(768,320,ctx=>{
-        ctx.fillStyle='#e9e9e9';ctx.font='bold 240px Arial, sans-serif';
-        ctx.fillText('A01',35,255);
-      });
+      const sign=paintedTexture(768,320,()=>{});
       zone=decal(group,sign,0,2.72,.49,4.8,2);
+      setZone();
       box(black,-4.18,1.3,.21,1.52,2.6,.18);
       box(trim,-4.18,1.29,.308,1.38,2.54,.05);
       box(panes,-4.18,1.72,.348,1.08,.84,.05);
@@ -350,5 +361,5 @@ export function buildWorkshop(scene,renderer){
   function markings(visible){
     deck.map.dispose();deck.map=epoxy(visible);
   }
-  return {cutaway,theme,markings,setWalls(value){enabled=value;},sun,deck};
+  return {cutaway,theme,markings,setZone,setWalls(value){enabled=value;},sun,deck};
 }

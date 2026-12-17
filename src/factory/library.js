@@ -17,7 +17,7 @@ function versionCard(ctx,v){
   const route=v.operations.map((step,index)=>{
     const station=lookup(d.stations,step.stationId);
     const setup=d.manifests?.filter(m=>m.operationId===step.id)??[];
-    return group((index+1).toString().padStart(2,'0')+'　'+step.name,station?.code||'—',
+    return group((index+1).toString().padStart(2,'0')+'　'+step.name,station?stationLabel(d,station):'—',
       can('products.edit')&&v.state==='published'?link('setup.archive','归档装夹输入',v.id,step.id):'',
       step.requirements.map(r=>row(r.code,r.quantity+' '+(lookup(d.resources,r.resourceId)?.unit||''))).join('')+
       setup.map(m=>hint(m.target+' · '+purposes[m.purpose]+' · 待核验 · '+m.digest.slice(0,12))).join(''));
@@ -50,32 +50,35 @@ export function products(ctx){
     actions:bar(can('products.edit')&&btn('product.save','编辑档案',p.id,'edit'),p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id))}};
 }
 
+import {activeAreas,areaFilter,isPlant,placeLabel,stationLabel} from './areas.js';
+
 const assetState={available:'可用',inUse:'领用中',disabled:'停用或已耗尽',unconfirmed:'待校准'};
 const tone={available:'ok',inUse:'info',disabled:'neutral',unconfirmed:'warn'};
 function assetCard({d,can},r,a){
   const station=lookup(d.stations,a.stationId);
-  return group(a.code,[a.location,a.source].join(' · '),tag(assetState[a.state],tone[a.state]),
+  return group(a.code,[placeLabel(d,a),a.location,a.source].join(' · '),tag(assetState[a.state],tone[a.state]),
     (station?row('工位',station.code):'')+(r.type==='material'?row('库存',a.balance+' '+r.unit):'')+
     (r.type==='gauge'?row('校准有效期',a.validUntil)+a.calibrations.map(c=>row(c.certificate,c.actor+' · '+c.validUntil)).join(''):'')+
-    bar(can('assets.edit')&&link('asset.save','编辑实物',a.id,r.id),
+    bar(can('assets.edit')&&(!d.factory.areaId||a.areaId===d.factory.areaId)&&link('asset.save','编辑实物',a.id,r.id),
       r.type==='gauge'&&can('gauges.calibrate')&&a.active&&link('gauge.calibrate','登记校准',a.id),station&&link('locate','车间定位',station.id)));
 }
 
 export function resources(ctx){
   const {d,s,can}=ctx;
-  const list=d.resources.filter(r=>(!s.filter||r.type===s.filter)&&match(s.q,r.code,r.name,r.specification,...r.assets.flatMap(a=>[a.code,a.source,a.location])));
+  const pool=s.areaFilter?d.resources.map(r=>({...r,assets:r.assets.filter(a=>!a.areaId||a.areaId===s.areaFilter)})).filter(r=>r.assets.length):d.resources;
+  const list=pool.filter(r=>(!s.filter||r.type===s.filter)&&match(s.q,r.code,r.name,r.specification,...r.assets.flatMap(a=>[a.code,a.source,a.location,placeLabel(d,a)])));
   const rows=list.map(r=>{
     const available=r.assets.reduce((n,a)=>n+a.available,0);
     const check=r.assets.filter(a=>a.state==='unconfirmed').length;
     return [r.id,text(r.name,r.code),esc(resourceTypes[r.type]),tag(!r.active?'已停用':available+' '+r.unit+'可用',available?'ok':'neutral')+(check?' '+tag(check+' 待校准','warn'):''),
-      esc(r.assets.map(a=>lookup(d.stations,a.stationId)?.code||a.location).slice(0,3).join(' · ')||'—'),r.models.length+' 份'];
+      esc(r.assets.map(a=>[isPlant(d)&&placeLabel(d,a),lookup(d.stations,a.stationId)?.code||a.location].filter(Boolean).join(' · ')).slice(0,3).join(' / ')||'—'),r.models.length+' 份'];
   });
   const assets=d.resources.flatMap(r=>r.assets);
   const body=title('layers','制造资源库',`${d.resources.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`,
       bar(can('resources.edit')&&primary('resource.save','新增规格')))+
-    tools(find(s.q,'搜索规格、实物编号或批号'),filter('资源类别',[['','全部类别'],...Object.entries(resourceTypes)],s.filter))+
+    tools(find(s.q,'搜索规格、实物编号或批号'),areaFilter(d,s),filter('资源类别',[['','全部类别'],...Object.entries(resourceTypes)],s.filter))+
     table(['名称 / 编号','分类','可用情况','工位 / 位置','模型'],rows,s.id,'暂无符合条件的资源','先建规格，再登记该规格下的实物或材料批次。');
-  const r=lookup(d.resources,s.id);
+  const r=lookup(pool,s.id);
   if(!r)return {body};
   const uses=d.tasks?.flatMap(t=>t.uses.filter(u=>u.resourceId===r.id).map(u=>group(u.assetCode,t.batchNo+' · '+t.name,
     link('open-task','查看任务',t.id),row(u.endedAt?'已结束':'使用中',u.quantity+' '+u.unit))))||[];
@@ -96,7 +99,7 @@ function requirement(d,r){
   return `<div class="fx-line-edit" data-req>${select('spec','需求规格',items(specs),r?.resourceId)}${count('amount','数量',r?.quantity)}${removeRow()}</div>`;
 }
 export function operation(d,op){
-  return `<div class="fx-operation" data-op><div class="fx-line-edit">${input('step','工序名称',op?.name)}${select('station','执行工位',items(d.stations.filter(a=>a.active)),op?.stationId)}${removeRow()}</div>
+  return `<div class="fx-operation" data-op><div class="fx-line-edit">${input('step','工序名称',op?.name)}${select('station','执行工位',items(d.stations.filter(a=>a.active),st=>stationLabel(d,st)),op?.stationId)}${removeRow()}</div>
     <div data-requirements>${op?.requirements.map(r=>requirement(d,r)).join('')||''}</div>${d.resources?.some(r=>r.active)?link('add-req','＋ 资源需求'):''}</div>`;
 }
 export function appendRequirement(d,node){
@@ -145,8 +148,9 @@ export function libraryForm({d,can},kind,id,extra){
   if(kind==='asset.save'||kind==='asset.new'){
     const r=lookup(d.resources,extra||id),a=lookup(r.assets,id);
     return fields(a?'编辑实物':'登记实物或批次','asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
-      select('stationId','绑定工位',[['','不绑定'],...items(d.stations.filter(s=>s.active||s.id===a?.stationId))],a?.stationId,false,false)+
-      (!a&&r.type==='material'?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active),a?.id,'保存',form=>({...enabled(form),resourceId:r.id,stationId:data(form).stationId||null}));
+      (isPlant(d)?select('areaId','存放范围',[['','全厂共享'],...items(activeAreas(d))],a?.areaId||'',false,false):'')+
+      select('stationId','绑定工位',[['','不绑定'],...items(d.stations.filter(s=>s.active||s.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false)+
+      (!a&&r.type==='material'?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active),a?.id,'保存',form=>({...enabled(form),resourceId:r.id,areaId:lookup(d.stations,data(form).stationId)?.areaId||data(form).areaId||d.factory.areaId||null,stationId:data(form).stationId||null}));
   }
   if(kind==='gauge.calibrate')return fields('登记校准',kind,input('certificate','证书编号')+input('validUntil','有效期至','','date'),id,'登记校准');
   if(kind==='model.upload')return fields('上传模型',kind,versionField('')+select('purpose','用途',Object.entries(purposes))+
