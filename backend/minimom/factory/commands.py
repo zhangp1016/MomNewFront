@@ -1,11 +1,13 @@
 """Command IDs are unique per operator and workshop, including across browser restarts."""
 
+import base64
+import binascii
 import hashlib
 import json
 from typing import Annotated
 
 from fastapi import APIRouter, Request
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,23 +19,29 @@ from ..identity.service import current
 from .areas import AreaStatus, SaveArea, SaveFactory
 from .context import Job
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
+from .drawings import EffectiveDrawing, FileDrawing, ReceiveDrawing
 from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
 from .fields import Input, ensure
-from .files import UploadFile, UploadModel
+from .files import BinaryModel, UploadFile, UploadModel
 from .handoffs import HandoffAction
 from .layouts import SaveLayout, SaveSceneModel, SceneStatus
 from .production import (
     AssignTask,
     ChangeVersion,
+    CreateDelivery,
     CreateOrder,
+    DeleteDraft,
     Dispatch,
     Disposition,
     Report,
+    ReturnAsset,
+    SaveDraft,
     TaskAction,
+    TechnicalDecision,
     UpdateOrder,
     UseAsset,
 )
-from .resources import Calibrate, RevokeModel, SaveAsset, SaveResource
+from .resources import Calibrate, PreferModel, RevokeModel, SaveAsset, SaveResource
 from .tables import Change, Task, Trace, Workspace
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
@@ -51,16 +59,23 @@ Command = (
     | SaveLayout
     | AssignStation
     | SaveProduct
+    | FileDrawing
+    | EffectiveDrawing
+    | TechnicalDecision
     | SaveVersion
     | VersionDecision
     | ArchiveSetup
     | CreateOrder
+    | CreateDelivery
+    | SaveDraft
+    | DeleteDraft
     | UpdateOrder
     | Dispatch
     | ChangeVersion
     | TaskAction
     | AssignTask
     | UseAsset
+    | ReturnAsset
     | Report
     | HandoffAction
     | Disposition
@@ -68,6 +83,7 @@ Command = (
     | SaveAsset
     | Calibrate
     | RevokeModel
+    | PreferModel
 )
 
 
@@ -80,8 +96,12 @@ class Envelope(RequestFields):
     command: Annotated[Command, Field(discriminator="kind")]
 
 
+class ModelUpload(RequestFields):
+    command: BinaryModel
+
+
 class Upload(RequestFields):
-    command: Annotated[UploadFile | UploadModel, Field(discriminator="kind")]
+    command: Annotated[UploadFile | UploadModel | ReceiveDrawing, Field(discriminator="kind")]
 
 
 def receipt(event: Change, replay: bool = False):
@@ -137,7 +157,7 @@ async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelo
     ensure(change is None, "revision_conflict")
 
 
-async def commit(request: Request, actor: Principal, workshop_id: str, data: Envelope | Upload):
+async def commit(request: Request, actor: Principal, workshop_id: str, data: Envelope | Upload | ModelUpload):
     cmd = data.command
     actor.require(cmd.right, workshop_id)
     ensure(not request.query_params, "invalid_query", 422)
@@ -145,6 +165,8 @@ async def commit(request: Request, actor: Principal, workshop_id: str, data: Env
     state = request.app.state
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
+    if isinstance(cmd, BinaryModel):
+        payload["_sha256"] = hashlib.sha256(cmd.content).hexdigest()
     if actor.area_id:
         payload["_scope"] = actor.area_id
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -200,5 +222,24 @@ async def apply_command(request: Request, actor: Principal, workshop_id: str, da
 async def upload(request: Request, actor: Principal, workshop_id: str, data: Upload) -> dict:
     try:
         return await commit(request, actor, workshop_id, data)
+    except IntegrityError:
+        raise Problem(409, "duplicate_record") from None
+
+
+@router.post("/model-originals")
+async def store_model(request: Request, actor: Principal, workshop_id: str) -> dict:
+    """Send the original once, without a large JSON/base64 copy. Metadata carries no credentials."""
+    actor.require("resources.edit", workshop_id)
+    raw = request.headers.get("X-MiniMOM-Model", "")
+    ensure(0 < len(raw) <= 7000, "invalid_file", 422)
+    try:
+        metadata = json.loads(base64.b64decode(raw, validate=True))
+        ensure(isinstance(metadata, dict) and isinstance(metadata.get("command"), dict), "invalid_file", 422)
+        ensure("content" not in metadata["command"], "invalid_file", 422)
+        metadata["command"]["content"] = await request.body()
+        data = ModelUpload.model_validate(metadata)
+        return await commit(request, actor, workshop_id, data)
+    except (ValueError, ValidationError, binascii.Error, RecursionError):
+        raise Problem(422, "invalid_file") from None
     except IntegrityError:
         raise Problem(409, "duplicate_record") from None

@@ -13,9 +13,11 @@ export function binding(d,stationId){
 }
 
 const priority={running:0,blocked:1,pendingInspection:2,ready:3,queued:4,waiting:5};
+// A technical hold suspends active work without rewriting the stored execution history.
+export const stateOf=t=>t?.technicalHold&&t.state!=='completed'?'blocked':t?.state;
 // The workspace returns task records in descending revision order.
-export const pauseReason=t=>t?.state==='blocked'?t.records?.find(r=>r.kind==='block')?.note:'';
-export const workStatus=t=>t?.state==='blocked'?'已暂停':taskStates[t?.state];
+export const pauseReason=t=>t?.technicalHold&&t?.state!=='completed'?'批次处于技术暂停，需确认换版影响。':t?.state==='blocked'?t.records?.find(r=>r.kind==='block')?.note:'';
+export const workStatus=t=>t?.technicalHold&&t?.state!=='completed'?'技术暂停':t?.state==='blocked'?'已暂停':taskStates[t?.state];
 export function stationWork(d,id){
   return (d.tasks||[]).filter(t=>t.stationId===id&&t.state!=='completed')
     .sort((a,b)=>(priority[a.state]??9)-(priority[b.state]??9));
@@ -37,7 +39,10 @@ export function stationInfo({d,can},station,taskId){
   const past=can('tasks.read')?(d.tasks||[]).filter(t=>t.stationId===station.id&&t.state==='completed')
     .sort((a,b)=>lastActivity(b).localeCompare(lastActivity(a))):[];
   // Without work in progress the last completed operation is labelled as history.
-  const task=lookup(work,taskId)||work[0]||past[0];
+  const requested=taskId&&(lookup(work,taskId)||lookup(past,taskId));
+  const missing=!!taskId&&!requested;
+  const task=requested||work[0]||past[0];
+  const occupied=work.find(t=>['running','blocked'].includes(t.state)&&t!==task);
   const transfer=task&&d.transfers?.find(x=>x.targetTaskId===task.id&&x.state!=='received');
   const allowed=!!task&&can('orders.detail');
   const order=allowed&&relatedOrder(d,task.orderId);
@@ -46,10 +51,10 @@ export function stationInfo({d,can},station,taskId){
   const model=pose&&modelOf(d,pose.modelId);
   const {asset,spec}=can('resources.read')?binding(d,station.id):{};
   const manual=station.type==='qc';
-  const stage=transfer?({pending:'待转出',transit:'待接收',discrepancy:'数量差异'})[transfer.state]:
+  const stage=transfer&&!task.technicalHold?({pending:'待转出',transit:'待接收',discrepancy:'数量差异'})[transfer.state]:
     workStatus(task);
-  const issues=work.filter(t=>['blocked','pendingInspection'].includes(t.state));
-  return {station,manual,asset,spec,pose,model,work,past,task,order,plantOrder,stage,transfer,issues};
+  const issues=work.filter(t=>t.technicalHold||['blocked','pendingInspection'].includes(t.state));
+  return {station,manual,asset,spec,pose,model,work,past,task,order,plantOrder,stage,transfer,issues,missing,occupied};
 }
 
 export function bindingForm(d,stationId){

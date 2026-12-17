@@ -47,7 +47,7 @@ const shippedCount=order=>order.shipped??deliveryStatus(order).reduce((sum,line)
 function moreOrders(total,limit){
   return total>limit?`<button class="more-orders ui-secondary" data-action="more-orders" data-id="${limit}">显示更多 · 还有 ${total-limit} 单</button>`:'';
 }
-function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilter,limit,remote}){
+function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilter,limit,remote,locate}){
   return `<div class="cockpit-scroll" tabindex="0" role="region" aria-label="订单阶段"><div class="cockpit-board" aria-label="履约看板">${stages
     .filter(stage=>stageFilter==='all'||stage.id===stageFilter)
     .map(stage=>{
@@ -65,12 +65,12 @@ function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilte
               ${shippedCount(order)?`<small>已交付 ${shippedCount(order)} / ${order.quantity} 件</small>`:''}
               ${risks.length?`<span class="cockpit-risks">${riskLabels(risks)}</span>`:''}
             </button>
-            ${linked(order).length?`<div class="cockpit-card-foot"><small>${esc(linked(order).join(' · '))}</small>${remote?'':button(icon('locate')+'车间定位','locate',esc(order.id))}</div>`:''}
+            ${linked(order).length?`<div class="cockpit-card-foot"><small>${esc(linked(order).join(' · '))}</small>${remote?locate?.(order)||'':button(icon('locate')+'车间定位','locate',esc(order.id))}</div>`:''}
           </article>`).join('')||'<p class="cockpit-no-cards">暂无订单</p>'}${moreOrders(stageRows.length,limit)}</div></section>`;
     }).join('')}</div></div>`;
 }
 
-function orderTable(rows,{selected,progress,orderLabel,badge,button,linked,remote}){
+function orderTable(rows,{selected,progress,orderLabel,badge,button,linked,remote,locate}){
   return `<div class="table-wrap cockpit-scroll"><table class="cockpit-table data-table"><thead><tr>
     <th>订单 / 产品</th><th>客户</th><th>要求交期</th><th>履约阶段 / 状态</th><th>技术准备</th><th>合格进度</th><th>风险</th><th>关联工位</th><th>操作</th>
     </tr></thead><tbody>${rows.map(({order,stage,risks})=>`<tr data-selected="${selected===order.id}" data-action="order" data-id="${esc(order.id)}">
@@ -80,7 +80,7 @@ function orderTable(rows,{selected,progress,orderLabel,badge,button,linked,remot
       <td class="table-progress">${orderLabel(order)}${progress(order)}${shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}</td>
       <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div></td>
       <td>${esc(linked(order).join(' · ')||'待分配')}</td>
-      <td class="row-actions">${button('查看详情','order',esc(order.id))}${!remote&&linked(order).length?button('车间定位','locate',esc(order.id)):''}</td>
+      <td class="row-actions">${button('查看详情','order',esc(order.id))}${remote?locate?.(order)||'':linked(order).length?button('车间定位','locate',esc(order.id)):''}</td>
     </tr>`).join('')}</tbody></table></div>`;
 }
 

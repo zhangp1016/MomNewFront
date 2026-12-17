@@ -56,7 +56,7 @@ export function createApiRepository(read=createReader()){
         const query={};
         if(view==='resources'){
           if(options?.type){ensure(Object.hasOwn(resourceTypes,options.type));query.type=options.type;}
-          if(options?.purpose){ensure(['cam','nc-simulation','display'].includes(options.purpose));query.purpose=options.purpose;}
+          if(options?.purpose){ensure(['cam','nc-simulation','display','engineering'].includes(options.purpose));query.purpose=options.purpose;}
           if(options?.target){ensure(typeof options.target==='string');query.target=options.target;}
         }
         return pageOf(person,view,endpoint,query,parser,signal,previous);

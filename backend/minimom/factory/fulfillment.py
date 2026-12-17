@@ -1,13 +1,15 @@
 """Project list, detail, quality and task views from the same set of immutable IDs."""
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from ..order_queries import visible
 from .context import iso
-from .tables import Area, Batch, Customer, Handoff, Line, Order, Task, Trace
+from .documents import common_ids, task_files
+from .tables import Area, Batch, Customer, Delivery, Handoff, Line, Order, Task, Trace
 
 
 def grouped(items, field):
@@ -29,10 +31,17 @@ class Fulfillment:
         self.batches = grouped(sorted(await self.rows(Batch), key=lambda b: b.number), "line_id")
         self.tasks = grouped(sorted(await self.rows(Task), key=lambda t: t.sequence), "batch_id")
         self.orders = {}
+        self.plans = {}
+        self.lot_rows = {}
         self.work = {}
         self.details = {}
         self.quality_lots = []
         self.transfers = []
+        self.deliveries = (
+            grouped(sorted(await self.rows(Delivery), key=lambda x: x.recorded_at, reverse=True), "line_id")
+            if history and self.can("orders.detail")
+            else {}
+        )
         self.traces = defaultdict(list)
         self.package_batches = defaultdict(list)
         for order in sorted(await self.rows(Order), key=lambda o: (o.delivered is not None, o.due, o.number)):
@@ -45,6 +54,8 @@ class Fulfillment:
                     self.traces[event.batch_id].append(
                         {
                             "id": event.id,
+                            "revision": event.revision,
+                            "detail": event.detail,
                             "taskId": event.task_id,
                             "kind": event.action,
                             "quantity": event.quantity,
@@ -122,6 +133,7 @@ class Fulfillment:
         for line in self.lines[order.id]:
             lots = []
             for batch in self.batches[line.id]:
+                self.lot_rows[batch.id] = batch
                 v = self.versions[batch.version_id]
                 version = v.version
                 versions.add(version)
@@ -145,7 +157,7 @@ class Fulfillment:
                     "frozen": batch.frozen,
                     "released": batch.released,
                     "shipped": batch.shipped,
-                    "available": batch.released - batch.shipped,
+                    "available": 0 if batch.technical_hold else batch.released - batch.shipped,
                 }
                 if self.can("packages.read"):
                     lot.update(packageId=v.package_id, packageCode=version, drawing=v.drawing)
@@ -181,6 +193,9 @@ class Fulfillment:
         quantity = sum(line["quantity"] for line in items)
         summary = totals(items, quantity)
         risks = []
+        paused = any(self.lot_rows[b["id"]].technical_hold for line in items for b in line["batches"])
+        if paused:
+            risks.append({"code": "blocked", "label": "技术暂停"})
         if "blocked" in states:
             risks.append({"code": "blocked", "label": "工序暂停"})
         if summary["frozen"]:
@@ -188,6 +203,14 @@ class Fulfillment:
         if summary["hold"]:
             risks.append({"code": "review", "label": "待检验"})
         if not order.delivered:
+            if order.forecast and order.forecast > order.due:
+                late = (date.fromisoformat(order.forecast) - date.fromisoformat(order.due)).days
+                risks.append(
+                    {
+                        "code": "late",
+                        "label": f"预计晚 {late} 天",
+                    }
+                )
             days = (date.fromisoformat(order.due) - date.fromisoformat(self.actor.business_date)).days
             if days < 0:
                 risks.append({"code": "overdue", "label": f"逾期 {-days} 天"})
@@ -195,7 +218,7 @@ class Fulfillment:
                 risks.append({"code": "dueSoon", "label": "今日交期" if not days else f"距交期 {days} 天"})
         if order.delivered:
             stage, state = "delivered", "delivered"
-        elif "blocked" in states or summary["frozen"]:
+        elif "blocked" in states or summary["frozen"] or paused:
             stage, state = "production", "blocked"
         elif summary["good"] == quantity:
             stage, state = "complete", "completed"
@@ -228,6 +251,30 @@ class Fulfillment:
         if len(versions) == 1:
             public["processVersion"] = next(iter(versions))
         self.orders[order.id] = (public, items, order.note)
+        self.plans[order.id] = order
+
+    def schedule(self, order, items, complete):
+        records = [e for line in items for batch in line["batches"] for e in self.traces[batch["id"]]]
+        tz = ZoneInfo(self.actor.timezone)
+
+        def dates(kind):
+            return [
+                datetime.fromisoformat(e["at"]).astimezone(tz).date().isoformat()
+                for e in records
+                if e["kind"] == kind
+            ]
+
+        return {
+            key: value
+            for key, value in {
+                "planStart": order.plan_start,
+                "planEnd": order.plan_end,
+                "forecast": order.forecast,
+                "actualStart": min(dates("claim"), default=None),
+                "actualEnd": max(dates("report"), default=None) if complete else None,
+            }.items()
+            if value
+        }
 
     def detail(self, order_id):
         public, items, _ = self.orders[order_id]
@@ -244,6 +291,7 @@ class Fulfillment:
                     "productName": line.product_name,
                     "batch": {
                         **lot,
+                        "technicalHold": self.lot_rows[lot["id"]].technical_hold,
                         "tasks": lot["tasks"][-1:],
                         "records": [e for e in self.traces[lot["id"]] if e["taskId"] == last_id],
                     },
@@ -256,9 +304,43 @@ class Fulfillment:
             for oid, (public, items, note) in self.orders.items():
                 if self.can("orders.detail"):
                     row = self.detail(oid)
+                    plan = self.plans[oid]
+                    row.update(
+                        reference=plan.reference,
+                        planner=plan.planner,
+                        schedule=self.schedule(plan, items, row["quantity"] == row["good"]),
+                    )
                     row["note"] = note
+                    row["deliveries"] = [
+                        {
+                            "id": doc.id,
+                            "lineId": line["id"],
+                            "product": line["productName"],
+                            "number": doc.number,
+                            "drawing": doc.drawing,
+                            "shippedOn": doc.shipped_on,
+                            "quantity": sum(x["quantity"] for x in doc.allocations),
+                            "allocations": doc.allocations,
+                            "actor": doc.actor,
+                            "at": iso(doc.recorded_at),
+                            "note": doc.note,
+                        }
+                        for line in items
+                        for doc in self.deliveries.get(line["id"], [])
+                    ]
                     row["items"] = [
-                        {**line, "batches": [{**b, "records": self.traces[b["id"]]} for b in line["batches"]]}
+                        {
+                            **line,
+                            "batches": [
+                                {
+                                    **b,
+                                    "versionId": self.lot_rows[b["id"]].version_id,
+                                    "technicalHold": self.lot_rows[b["id"]].technical_hold,
+                                    "records": self.traces[b["id"]],
+                                }
+                                for b in line["batches"]
+                            ],
+                        }
                         for line in items
                     ]
                     data["orders"].append(row)
@@ -279,13 +361,25 @@ class Fulfillment:
                         "version": v.version,
                         "drawing": v.drawing,
                         "step": t.sequence + 1,
+                        "stepCount": len(v.operations),
+                        "operationId": t.operation_id,
+                        "technicalHold": batch.technical_hold,
                         "requirements": t.requirements,
                         "uses": self.usage(tid)["uses"] if self.can("snapshots.read") else [],
                         "files": [
                             self.file_info(self.files[fid])
-                            for fid in v.file_ids
+                            for fid in task_files(v, t.operation_id, self.program_ids)
                             if self.actor.can_view_file(fid)
+                            and (
+                                self.can("engineering.read")
+                                or (t.operator_id == self.actor.person_id and t.state != "completed")
+                            )
                         ],
+                        "legacyPrograms": bool(self.program_ids.intersection(common_ids(v))),
+                        "requiredTypes": next(
+                            (s.get("requiredTypes", []) for s in v.operations if s["id"] == t.operation_id),
+                            [],
+                        ),
                         "records": [event for event in self.traces[batch.id] if event["taskId"] == tid],
                     }
                 )

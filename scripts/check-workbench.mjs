@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
+  const action=(kind,choice)=>q(`[data-do="${kind}"][data-extra="${choice}"]`).filter({visible:true}).first().click();
+  const attachment=(name,body)=>q('.fx-modal [name=file]').setInputFiles({name,mimeType:'application/octet-stream',buffer:Buffer.from(body)});
+  const ask=async prompt=>{
+    await q('.ask-launch').click();
+    await q('#mom-assistant textarea').fill(prompt);
+    await q('#mom-assistant [type=submit]').click();
+    await q('.ask-card h3').waitFor();
+    return q('.ask-card').innerText();
+  };
+  const fit=async (name,width,height=900)=>{
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>document.fonts.ready);
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.fx-main,.fx-drawer,.fx-fields,.fx-book,.fx-sheet')]
+      .filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+2).map(el=>[el.className,el.scrollWidth,el.clientWidth]));
+    await snap(name);
+    assert.deepEqual(overflow,[],name+' overflow '+JSON.stringify(overflow));
+  };
+  const tabs=async()=>{
+    const ids=await q('.fx-book-tabs [data-do]').evaluateAll(tabs=>tabs.map(e=>e.dataset.id));
+    assert.equal(ids.length,7);
+    for(const id of ids){
+      await click('book-tab','.fx-book-tabs',id);
+      await q('.fx-book-page[data-section="'+id+'"]').waitFor();
+    }
+  };
+  await fill({password:secret,repeat:secret});
+  await q('.fx-login [type=submit]').click();
+  await click('station.template');await edit({});
+  await click('account');await click('view','.fx-menu','staff');
+  await click('person.save');
+  await fill({code:'F09',name:'陈师傅',login:'chen',password:secret});
+  await q('[name=roles][value=operator]').check();
+  assert.match(await q('[data-effective]:visible').innerText(),/不能下载/);
+  await q('[name=roles][value=technician]').check();
+  assert.match(await q('[data-effective]:visible').innerText(),/下载文件/);
+  await q('[name=stations]').first().check();
+  await edit({});
+  assert.match(await q('.fx-drawer').innerText(),/有效权限/);
+  await snap('90-access');
+  await view('resources');
+  const samples=[['machine','VMC-850','立式加工中心','台','VMC-850.step'],['fixture','FX-18','精密平口钳','副','FX-18.zip'],
+    ['material','AL-23','铝合金毛坯','件','AL-23.step'],['toolAssembly','D20-06','面铣刀总成','套','D20-06.stp']];
+  for(const [type,code,name,unit] of samples){
+    await click('resource.save');
+    await q('.fx-modal [name=type]').selectOption(type);
+    assert.equal(await q('.fx-modal [name=consumable]').isVisible(),type==='toolAssembly');
+    await edit({code,name,unit});
+    if(type==='machine'){
+      await click('asset.new');
+      const station=q('.fx-modal [name=stationId]');
+      await station.selectOption(await station.locator('option').filter({hasText:'CNC-01'}).getAttribute('value'));
+      await edit({code:'EQ-01',source:'工厂自有',location:'机加区'});
+    }
+  }
+  await click('resource-tab','','engineering');
+  for(const [,code,,,file] of samples){
+    await click('model.upload','.fx-main');
+    const select=q('.fx-modal [name=resourceId]');
+    await select.selectOption(await select.locator('option').filter({hasText:code}).getAttribute('value'));
+    await attachment(file,'sample '+code);
+    await q('.fx-modal [name=preferred]').check();
+    await edit({version:'R1',license:'公司内部使用',source:'工艺科',notes:'基准在端面中心，依据图纸核对'});
+    await q('.fx-drawer').getByText(file,{exact:true}).first().waitFor();
+  }
+  const raw=page.waitForEvent('download');
+  await click('download','.fx-drawer');
+  assert.equal(await readFile(await (await raw).path(),'utf8'),'sample D20-06');
+  await q('.fx-main .fx-records [data-do=model-select]').first().click();
+  await q('.fx-main .fx-records [data-do=model-select]').last().click();
+  await fit('91-models',1520);
+  const bundle=page.waitForEvent('download');
+  await click('model-bundle');
+  const packed=await readFile(await (await bundle).path());
+  assert.equal(packed.toString('ascii',0,2),'PK');
+  assert.ok(packed.includes('manifest.json'));
+  await view('orders');
+  await page.keyboard.press('Control+k');
+  await q('.fx-quick input').fill('VMC-850.step');
+  await q('.fx-quick [role=option]').getByText('工程模型').waitFor();
+  await page.keyboard.press('Enter');
+  await q('.fx-drawer').getByText('VMC-850.step',{exact:true}).first().waitFor();
+  assert.match(await ask('有哪些推荐刀具模型？'),/D20-06/);
+  await q('.ask-card [data-link]').first().click();
+  assert.match(await q('.fx-drawer').innerText(),/D20-06/);
+  await fit('92-catalog-mobile',390,810);
+  await click('close','.fx-drawer');await fit('92-model-list-mobile',390,810);
+  await page.setViewportSize({width:1440,height:940});
+  await view('products');await click('open-book','','receipts');
+  await click('drawing.upload');await attachment('PL-10.txt','图纸 PL-10 B');
+  await edit({customer:'精工厂',drawingNo:'DW-01',version:'B',note:'客户提供'});
+  await click('preview-file');await q('.fx-preview pre').getByText('图纸 PL-10 B').waitFor();await click('end-preview');
+  await click('product.from-drawing');
+  await edit({code:'PL-10',name:'安装连接板',category:'连接件',material:'6061',partNo:'J-10'});
+  await action('drawing.decide','file');await edit({note:'依据图号与客户核实'});
+  await click('book-close');
+  await q('.fx-records tr[data-do]').filter({hasText:'PL-10'}).click();
+  await click('file.upload');
+  await q('.fx-modal [name=type]').selectOption('part');
+  await attachment('PL-10-B.step','sample part');
+  await edit({version:'B'});
+  await click('version.new');
+  for(const file of await q('[name=files]').all())await file.check();
+  const target=q('.fx-modal [name=station]');
+  await target.selectOption(await target.locator('option').filter({hasText:'CNC-01'}).getAttribute('value'));
+  await q('[name=requiresSign]').check();
+  await edit({version:'B1',drawing:'B',step:'精铣'});
+  for(const a of ['submit','sign','approve','publish']){
+    if(a==='sign')assert.equal(await q('[data-do="version.decide"][data-extra=approve]').count(),0);
+    await action('version.decide',a);await edit(a==='sign'?{note:'确认尺寸与检验方法'}:{});
+  }
+  await click('setup.archive');
+  await q('.fx-modal [name=tool]').check();
+  await q('.fx-modal [name=fixture]').check();
+  await edit({datum:'底面为基准，左端定位'});
+  const assembly=page.waitForEvent('download');
+  await click('model-bundle','.fx-drawer');
+  const pack=await readFile(await (await assembly).path());
+  for(const [,code] of samples)assert.ok(pack.includes('sample '+code));
+  await click('open-book','','product');
+  await fit('93-product',1440);
+  await tabs();
+  await action('order.create','product');
+  assert.equal(await q('.fx-modal [name=customer]').inputValue(),'精工厂');
+  assert.match(await q('.fx-modal [name=product] option:checked').innerText(),/PL-10/);
+  await click('cancel','.fx-modal');await click('book-close');
+  await click('open-book','','approval');await q('.fx-book h1').getByText('工艺审批工作台').waitFor();
+  await view('orders');
+  const prompt='预填订单，客户精工厂，产品 PL-10，数量 20，交期 2027-12-31';
+  assert.match(await ask(prompt),/尚未保存/);
+  await q('.ask-card [data-link]').first().click();
+  assert.equal(await q('.fx-modal [name=customer]').inputValue(),'精工厂');
+  assert.equal(await q('.fx-modal [name=quantity]').inputValue(),'20');
+  assert.equal(await q('.fx-modal [name=due]').inputValue(),'2027-12-31');
+  await click('cancel','.fx-modal');
+  assert.equal(await q('[data-id=drafts]').count(),0);
+  await click('order.create');await fill({number:'SO-UNSAVED'});
+  await page.keyboard.press('Escape');await click('resume-edit','.fx-modal');
+  assert.equal(await q('.fx-modal [name=number]').inputValue(),'SO-UNSAVED');
+  await click('cancel','.fx-modal');await click('discard','.fx-modal');
+  await ask(prompt);
+  await q('.ask-card [data-link]').first().click();await fill({number:'SO-099'});
+  await q('[data-save-draft]').click();await q('.fx-toast').getByText(/已暂存/).waitFor();
+  await page.reload();await view('orders');await click('open-book','','drafts');
+  await action('order.create','draft');
+  assert.equal(await q('.fx-modal [name=number]').inputValue(),'SO-099');
+  await edit({planStart:'2027-02-22',planEnd:'2027-03-05',forecast:'2027-03-07'});
+  await click('batch.dispatch');await edit({number:'B-01'});
+  await click('open-book','','order');
+  await fit('94-order',1440);await tabs();
+  await click('book-tab','.fx-book-tabs','plan');
+  await fit('95-plan-mobile',390,810);
+  await page.setViewportSize({width:1440,height:900});
+  await click('book-close');
+  await click('open-task','.fx-drawer');
+  await click('close','.fx-drawer');await click('task-layout');
+  await fit('95-tasks-mobile',390,810);
+  await q('.fx-task-card').filter({hasText:'B-01'}).click();
+  await click('task.act');await edit({});
+  await click('preview-file','.fx-drawer');
+  await q('.fx-preview pre').waitFor();await click('end-preview');
+  await click('task.report');await fill({quantity:20});
+  await click('preview-file','.fx-modal');
+  await q('.fx-preview pre').waitFor();await click('end-preview');
+  assert.equal(await q('.fx-modal [name=quantity]').inputValue(),'20');
+  await fit('95-report-mobile',390,810);
+  await edit({});
+  await page.setViewportSize({width:1440,height:900});
+  await click('open-quality','.fx-drawer');
+  for(const a of ['pass','release']){
+    await action('batch.decide',a);await edit({quantity:20});
+  }
+  assert.match(await ask('SO-099 B 图能交付 21 件吗？'),/缺 1 件/);
+  await q('.ask-card [data-link]').first().click();
+  await click('delivery.create');await edit({quantity:12,number:'OUT-099'});
+  await q('.fx-book-page').getByText('OUT-099',{exact:true}).waitFor();
+  assert.match(await q('.fx-book-page').innerText(),/可交 8 件/);
+  await q('.fx-history summary').filter({hasText:'B-01'}).click();
+  assert.match(await q('.fx-book-page').innerText(),/PL-10.txt/);
+  await fit('96-delivery',1440);
+  await fit('97-delivery-mobile',390,810);
+  await page.setViewportSize({width:1440,height:900});
+  await view('products');await q('.fx-records tr[data-do]').filter({hasText:'PL-10'}).click();
+  assert.match(await ask('当前产品哪些批次受到换版影响？'),/B-01/);
+  await q('.ask-card [data-link]').first().click();
+  await q('.fx-book-page[data-section=change]').waitFor();
+  assert.equal(await q('[data-do="batch.change"]').count(),0);
+  await click('book-tab','.fx-book-tabs','route');
+  await q('.fx-book [data-do=model-card]').last().click();
+  await q('.fx-drawer').getByText('装夹引用').click();
+  await q('.fx-drawer').getByText('底面为基准，左端定位').waitFor();
+  await click('model.upload','.fx-drawer');
+  const binary=Buffer.alloc(10*1024*1024+128,65);
+  await attachment('fixture-R2.step',binary);
+  await q('.fx-modal [name=preferred]').check();
+  await edit({version:'R2'});
+  await q('.fx-drawer').getByText('fixture-R2.step',{exact:true}).first().waitFor();
+  const large=page.waitForEvent('download');
+  await click('download','.fx-drawer');
+  assert.ok(binary.equals(await readFile(await (await large).path())));
+  await q('.fx-drawer').getByText('查看此版').first().click();
+  assert.equal(await q('.fx-drawer [data-do="model.prefer"][data-extra=on]').count(),1);
+  await click('model.revoke','.fx-drawer');await edit({});
+  await q('.fx-main [data-catalog=modelState]').selectOption('revoked');
+  await q('.fx-records tr[data-do]').filter({hasText:'FX-18.zip'}).click();
+  assert.equal(await q('.fx-drawer [data-do=download]').count(),0);
+  await q('.fx-drawer').getByText('装夹引用').click();
+  await q('.fx-drawer').getByText('底面为基准，左端定位').waitFor();
+  await snap('98-model-history');
+}

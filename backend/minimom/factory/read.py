@@ -13,14 +13,14 @@ from ..identity.tables import Membership, Person
 from ..modules import Query
 from ..order_queries import order_rows
 from ..paging import Pager
-from .access import area_order, runs_station
+from .access import FACTORY_RIGHTS, area_order, area_rights, runs_station
 from .context import iso
 from .fields import ensure
 from .fulfillment import Fulfillment
 from .layouts import layout_data
 from .library import Library
 from .roles import templates
-from .tables import Account, Area, AreaGrant, Change, Factory, Station, Workspace
+from .tables import Account, Area, AreaGrant, Change, Factory, OrderDraft, Station, Workspace
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
 
@@ -139,6 +139,8 @@ class Book(Fulfillment, Library):
             ).all()
             if self.can("people.manage"):
                 data["roles"] = templates()
+                data["factoryRights"] = sorted(FACTORY_RIGHTS)
+                enabled = {a.id for a in directory if a.active}
                 data["people"] = [
                     {
                         "id": p.id,
@@ -146,8 +148,18 @@ class Book(Fulfillment, Library):
                         "code": a.code,
                         "login": a.login,
                         "roles": [] if a.id in permissions else a.roles,
+                        "effective": sorted(m.grants)
+                        if p.active and m.active and a.id not in permissions
+                        else [],
                         "assignments": [
-                            {"areaId": g.area_id, "roles": g.roles, "stationIds": g.station_ids}
+                            {
+                                "areaId": g.area_id,
+                                "roles": g.roles,
+                                "stationIds": g.station_ids,
+                                "effective": sorted(area_rights(g, a, m))
+                                if p.active and m.active and g.area_id in enabled
+                                else [],
+                            }
                             for g in permissions.get(a.id, {}).values()
                         ],
                         "active": p.active and m.active,
@@ -172,6 +184,15 @@ class Book(Fulfillment, Library):
                         for st in self.stations.values()
                         if st.active and runs_station(a, m, permissions.get(a.id, {}), st)
                     ]
+                )
+            ]
+        if self.can("orders.plan") and self.actor.stations is None:
+            data["drafts"] = [
+                {**item.payload, "id": item.id, "savedAt": iso(item.saved_at)}
+                for item in await self.db.scalars(
+                    select(OrderDraft)
+                    .where(OrderDraft.workshop_id == self.shop, OrderDraft.author_id == self.actor.person_id)
+                    .order_by(OrderDraft.saved_at.desc())
                 )
             ]
         if self.can("audit.read") and self.actor.stations is None:

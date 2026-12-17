@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from ..identity.tables import key, now
 from .context import Action, Job, iso
+from .documents import check_documents, task_files
 from .fields import Code, Count, Id, Input, Name, Note, ensure
 from .tables import Asset, FileRevision, Manifest, Product, Resource, ResourceModel, Version
 
@@ -22,11 +23,24 @@ class SaveProduct(Action):
     category: Name
     material: Name
     drawingNo: Name
+    partNo: Name | None = None
+    derivedFrom: Id | None = None
     customer: Name
     active: bool = True
 
     async def execute(self, job: Job):
         product = await job.get(Product, self.id) if self.id else Product(workshop_id=job.shop)
+        if self.derivedFrom:
+            ensure(not self.id, "invalid_state")
+            product.derived_from = (await job.get(Product, self.derivedFrom)).id
+        if "partNo" in self.model_fields_set:
+            product.part_no = self.partNo
+        if self.id and (product.customer, product.drawing_no) != (self.customer, self.drawingNo):
+            ensure(
+                not await job.db.scalar(select(FileRevision.id).where(FileRevision.product_id == product.id))
+                and not await job.db.scalar(select(Version.id).where(Version.product_id == product.id)),
+                "product_identity_locked",
+            )
         product.code = self.code
         product.name = self.name
         product.category = self.category
@@ -41,12 +55,18 @@ class SaveProduct(Action):
 class Requirement(Input):
     resourceId: Id
     quantity: Count = 1
+    perPiece: bool = False
 
 
 class Operation(Input):
     name: Name
     stationId: Id
     requirements: Annotated[list[Requirement], Field(max_length=30)] = []
+    fileIds: Annotated[list[Id], Field(max_length=80)] = []
+    requiredTypes: Annotated[
+        list[Literal["drawing", "program", "route", "fixture", "inspection", "process", "part"]],
+        Field(max_length=7),
+    ] = []
 
 
 async def validate_route(job: Job, operations: list[dict]):
@@ -74,6 +94,7 @@ class SaveVersion(Action):
     productId: Id
     version: Code
     drawing: Name
+    requiresSign: bool = False
     operations: Annotated[list[Operation], Field(min_length=1, max_length=50)]
     fileIds: Annotated[list[Id], Field(max_length=80)] = []
 
@@ -91,9 +112,21 @@ class SaveVersion(Action):
         else:
             version = Version(workshop_id=job.shop, product_id=product.id, decisions=[])
         ensure(len(set(self.fileIds)) == len(self.fileIds), "duplicate_file", 422)
-        for fid in self.fileIds:
+        selected = list(self.fileIds)
+        for step in self.operations:
+            ensure(
+                len(step.fileIds) == len(set(step.fileIds))
+                and not set(step.fileIds).intersection(self.fileIds),
+                "duplicate_file",
+                422,
+            )
+            selected.extend(step.fileIds)
+        selected = list(dict.fromkeys(selected))
+        ensure(len(selected) <= 80, "too_many_files", 422)
+        for fid in selected:
             doc = await job.get(FileRevision, fid)
             ensure(doc.product_id == product.id and job.actor.can_view_file(fid), "file_denied", 403)
+            ensure(doc.kind != "program" or fid not in self.fileIds, "program_scope")
         route = []
         for step in self.operations:
             await job.station(step.stationId)
@@ -102,17 +135,35 @@ class SaveVersion(Action):
             for req in step.requirements:
                 spec = await job.get(Resource, req.resourceId)
                 ensure(spec.active and spec.id not in seen, "invalid_requirement")
-                ensure(spec.kind == "material" or req.quantity == 1, "single_asset", 422)
+                ensure(
+                    spec.kind == "material" or spec.consumable or (req.quantity == 1 and not req.perPiece),
+                    "single_asset",
+                    422,
+                )
                 seen.add(spec.id)
                 requirements.append(
-                    {"id": key(), "resourceId": spec.id, "code": spec.code, "quantity": req.quantity}
+                    {
+                        "id": key(),
+                        "resourceId": spec.id,
+                        "code": spec.code,
+                        "quantity": req.quantity,
+                        "perPiece": req.perPiece,
+                    }
                 )
             route.append(
-                {"id": key(), "name": step.name, "stationId": step.stationId, "requirements": requirements}
+                {
+                    "id": key(),
+                    "name": step.name,
+                    "stationId": step.stationId,
+                    "requirements": requirements,
+                    "fileIds": step.fileIds,
+                    "requiredTypes": list(dict.fromkeys(step.requiredTypes)),
+                }
             )
         version.version = self.version
         version.drawing = self.drawing
-        version.file_ids = self.fileIds
+        version.requires_sign = self.requiresSign
+        version.file_ids = selected
         version.operations = route
         version.state = "draft"
         version.author_id = job.actor.person_id
@@ -122,6 +173,7 @@ class SaveVersion(Action):
 
 
 TRANSITIONS = {
+    "sign": ("submitted", "submitted", "quality.decide", "质量会签"),
     "submit": ("draft", "submitted", "products.edit", "提交审核"),
     "approve": ("submitted", "approved", "versions.review", "审核通过"),
     "return": ("submitted", "returned", "versions.review", "退回修改"),
@@ -134,7 +186,7 @@ class VersionDecision(Action):
     # The precise permission is selected from a closed server-side transition table.
     kind: Literal["version.decide"]
     id: Id
-    action: Literal["submit", "approve", "return", "publish", "archive"]
+    action: Literal["submit", "approve", "return", "publish", "archive", "sign"]
     note: Note = ""
 
     @property
@@ -145,13 +197,18 @@ class VersionDecision(Action):
         version = await job.get(Version, self.id)
         old, new, _, label = TRANSITIONS[self.action]
         ensure(version.state == old, "invalid_state")
+        if self.action == "sign":
+            ensure(version.requires_sign and version.decisions[-1]["action"] == "submit", "invalid_state")
+            ensure(self.note, "reason_required", 422)
+        if self.action == "approve" and version.requires_sign:
+            ensure(version.decisions[-1]["action"] == "sign", "signature_required")
         for op in version.operations:
             job.check_station(op["stationId"])
         if self.action in ("return", "archive"):
             ensure(self.note, "reason_required", 422)
         else:
             await validate_route(job, version.operations)
-            ensure(all(job.actor.can_view_file(fid) for fid in version.file_ids), "file_denied", 403)
+            await check_documents(job, version)
         if self.action == "publish":
             product = await job.get(Product, version.product_id)
             ensure(product.active, "product_disabled")
@@ -172,6 +229,9 @@ class ArchiveSetup(Action):
     modelId: Id
     partFileId: Id
     stockModelId: Id
+    toolModelIds: Annotated[list[Id], Field(max_length=20)] = []
+    fixtureModelIds: Annotated[list[Id], Field(max_length=12)] = []
+    datum: Note = ""
 
     async def execute(self, job: Job):
         version = await job.get(Version, self.versionId)
@@ -183,7 +243,9 @@ class ArchiveSetup(Action):
         station = await job.station(step["stationId"])
         doc = await job.get(FileRevision, self.partFileId)
         ensure(
-            doc.id in version.file_ids and job.actor.can_view_file(doc.id) and doc.kind == "part",
+            doc.id in task_files(version, step["id"], set())
+            and job.actor.can_view_file(doc.id)
+            and doc.kind == "part",
             "part_required",
         )
         model = await job.get(ResourceModel, self.modelId)
@@ -193,8 +255,10 @@ class ArchiveSetup(Action):
                 Asset.station_id == station.id, Asset.resource_id == model.resource_id, Asset.active
             )
         )
-        ensure(asset and (await job.get(Resource, asset.resource_id)).kind == "machine", "machine_required")
-        ensure((await job.get(Resource, stock.resource_id)).kind == "material", "stock_required")
+        machine = await job.get(Resource, model.resource_id)
+        ensure(asset and machine.active and machine.kind == "machine", "machine_required")
+        material = await job.get(Resource, stock.resource_id)
+        ensure(material.active and material.kind == "material", "stock_required")
         ensure(
             model.purpose != "display"
             and model.validation != "revoked"
@@ -203,12 +267,37 @@ class ArchiveSetup(Action):
             and model.target == stock.target,
             "model_mismatch",
         )
+        tools = []
+        fixtures = []
+        for ids, kind in ((self.toolModelIds, "toolAssembly"), (self.fixtureModelIds, "fixture")):
+            ensure(len(set(ids)) == len(ids), "model_mismatch")
+            for mid in ids:
+                selected = await job.get(ResourceModel, mid)
+                spec = await job.get(Resource, selected.resource_id)
+                ensure(
+                    spec.active
+                    and spec.kind == kind
+                    and selected.validation != "revoked"
+                    and selected.purpose == model.purpose
+                    and selected.target == model.target,
+                    "model_mismatch",
+                )
+                ensure(job.actor.can_view_file(selected.file_id), "file_denied", 403)
+                if kind == "fixture":
+                    fixtures.append({"id": key(), "modelVersionId": mid})
+                else:
+                    tools.append({"id": key(), "assemblyVersionId": mid})
+        ensure(
+            job.actor.can_view_file(model.file_id) and job.actor.can_view_file(stock.file_id),
+            "file_denied",
+            403,
+        )
         inputs = {
             "id": key(),
             "setupRevisionId": key(),
             "operationId": step["id"],
             "processVersionId": version.id,
-            "purpose": model.purpose,
+            "purpose": "engineering" if model.purpose == "nc-simulation" else model.purpose,
             "target": model.target,
             "machine": {
                 "stationId": station.id,
@@ -218,10 +307,11 @@ class ArchiveSetup(Action):
             },
             "stockVersionId": stock.id,
             "partVersionId": doc.id,
-            "tools": [],
-            "fixtures": [],
+            "tools": tools,
+            "fixtures": fixtures,
+            "datum": self.datum,
             "validation": "unverified",
-            "reason": "仅归档输入，刀具、夹具及工程适用性待外部核验",
+            "reason": "仅记录选用的模型版本与装夹说明，未做加工验证",
         }
         inputs["digest"] = hashlib.sha256(
             json.dumps([inputs, version.file_ids, step], sort_keys=True).encode()

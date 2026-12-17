@@ -71,6 +71,8 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   await edit({version:'V1.0'});
   await click('version.new');
   for(const file of await q('[name=files]').all())await file.check();
+  await q('[data-op] label').filter({hasText:'B-008-OP10.NC'}).locator('[name=stepFiles]').check();
+  await q('[data-op] [name=requires][value=program]').check();
   await click('add-op','.fx-modal');
   for(const [i,name,code] of [[0,'精铣','CNC-02'],[1,'终检','QC-01']]){
     const op=q('[data-op]').nth(i);
@@ -93,7 +95,15 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   await q('.fx-drawer').getByText(/6 \/ 16 件/).waitFor();
   await choose('.fx-drawer [data-station-task]','LOT-09');
   await q('.fx-drawer').getByText(/0 \/ 8 件/).waitFor();
+  assert.match(await q('.fx-drawer').innerText(),/正在加工 LOT-08/);
   await choose('.fx-drawer [data-station-task]','LOT-08');
+  await q('.fx-batch-route summary').click();
+  assert.match(await q('.fx-batch-route').innerText(),/终检.*QC-01/);
+  await click('route-toggle');
+  await click('route-step');
+  await q('.fx-drawer [data-do=monitor]').getByText('检验工位全景').waitFor();
+  await click('route-step');
+  await q('.fx-drawer').getByText(/6 \/ 16 件/).waitFor();
   await page.setViewportSize({width:1440,height:1050});
   assert.equal(await q('.fx-drawer .detail-card').count(),3);
   assert.equal(await q('.fx-drawer .detail-card[open]').count(),2);
@@ -101,6 +111,14 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   // Re-open through the actual 3D machine label, not only a deep link.
   await click('close','.fx-drawer');
   assert.equal(await q('#overview-body').isVisible(),true);
+  await q('[data-do=shop-filter][data-id=running]').click();
+  assert.equal(await q('.machine-directory [data-do=locate]').count(),1);
+  await q('[data-do=shop-filter][data-id=running]').click();
+  await click('display-settings');
+  await q('[data-layer=fixtures]').uncheck();
+  await click('reset-display');
+  assert.equal(await q('[data-layer=fixtures]').isChecked(),true);
+  await click('display-settings');
   await q('.machine-tag[aria-label^="CNC-02"]').click();
   await q('.info-drawer[data-type=machine] .panel-foot [data-do=monitor]').waitFor();
   assert.deepEqual(await q('.fx-drawer [data-section]').evaluateAll(ns=>ns.map(n=>n.dataset.section)),['overview','production','orders']);
@@ -131,6 +149,9 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   assert.ok(await control('replay-play').isDisabled());
   assert.ok(await control('trajectory').isDisabled());
   await q('#monitor-pending [data-action=monitor-link]').click();
+  await eq('eq-filter','batch');
+  assert.match(await q('.fx-batch-line').innerText(),/精铣/);
+  assert.ok(await q('.fx-batch-line [data-kind=report]').count());
   await eq('eq-filter','tasks');
   await eq('eq-list','history');
   await q('#monitor-bottom-content').getByText('暂无对应工序。').waitFor();
@@ -235,6 +256,24 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
     assert.match(await pageText(),/更换装夹后待复核/);
   }
   await page.keyboard.press('Escape');await q('.fx-drawer [data-do=monitor]').waitFor();
+  // Starting from a second order must keep its batch even while LOT-08 occupies CNC-02.
+  await view('orders');await click('order.create');
+  await edit({number:'SO-018',customer:'启航精密',due:'2027-02-09',quantity:9});
+  await click('batch.dispatch');await edit({number:'LOT-10',quantity:9});
+  await click('locate','.fx-drawer');
+  await q('.fx-drawer').getByText('工序进度 · 0 / 9 件',{exact:true}).waitFor();
+  assert.match(await q('.fx-drawer').innerText(),/已暂停 LOT-08/);
+  await click('monitor');await model();
+  assert.match(await q('#monitor-batch option:checked').innerText(),/LOT-10/);
+  await eq('return-workshop');await click('business-back','.fx-drawer');
+  assert.match(await q('.fx-drawer').innerText(),/SO-018/);
+  await view('tasks');await q('.fx-records tr[data-do]').filter({hasText:'LOT-10'}).filter({hasText:'精铣'}).click();
+  assert.match(await q('.fx-drawer').innerText(),/LOT-08 占用/);
+  assert.equal(await q('.fx-drawer [data-do="task.act"][data-extra=claim]').count(),0);
+  await click('locate','.fx-drawer');
+  assert.match(await q('.fx-drawer [data-station-task] option:checked').innerText(),/LOT-10/);
+  await click('business-back','.fx-drawer');
+  assert.match(await q('.fx-drawer').innerText(),/LOT-10/);
   await page.addInitScript(()=>{
     const get=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,...args){return type.startsWith('webgl')?null:get.call(this,type,...args);};

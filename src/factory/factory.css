@@ -5,6 +5,10 @@
 .fx h2 { font-size:17px; }
 .fx :is(h1,h2,b,small,.detail-name) { overflow-wrap:anywhere; }
 .fx button:disabled { cursor:wait; opacity:.6; }
+.fx .order-filter-toggle.ui-secondary { display:none; }
+@container orders (width < 730px) {
+  .fx .order-filter-toggle.ui-secondary { display:flex; }
+}
 .fx :is(.ui-secondary,.ui-primary,.ui-link,.fx-camera,.fx-top button,.fx-close) { display:inline-flex; align-items:center; justify-content:center; gap:7px; font-size:14px; white-space:nowrap; }
 .fx .ui-icon { width:18px; height:18px; }
 .fx .ui-link { padding:4px 0; color:var(--icon-accent); font-size:13px; }
@@ -141,6 +145,10 @@
 .fx-modal::backdrop { background:var(--scrim); }
 .fx-modal form { display:flex; flex-direction:column; max-height:92dvh; }
 .fx-modal footer { justify-content:flex-end; }
+.fx-modal footer[hidden] { display:none; }
+.fx-unsaved { display:flex; gap:12px; justify-content:space-between; align-items:center; flex-wrap:wrap; padding:16px; background:var(--panel-inset); border-top:1px solid var(--panel-rule); }
+.fx-unsaved b { color:var(--status-warn-text); }
+.fx-fields[inert] { opacity:.65; }
 .fx-modal [role=alert] { padding:10px 22px; background:var(--status-danger-bg); }
 .fx-fields { padding:22px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; overflow:auto; scrollbar-width:thin; }
 .fx-fields>.fx-hint,.fx-wide { grid-column:1/-1; }
@@ -173,7 +181,7 @@
 .fx-start .fx-hint { font-size:12px; }
 .fx[data-page=workshop] .fx-workarea { pointer-events:none; }
 .fx[data-page=workshop] .fx-main { background:none; border:0; box-shadow:none; pointer-events:none; }
-.fx[data-page=workshop] .fx-drawer { pointer-events:auto; align-self:flex-start; max-height:calc(100% - 75px); box-shadow:var(--shadow-drawer); margin-left:auto; }
+.fx[data-page=workshop] .fx-drawer { pointer-events:auto; position:relative; inset:auto; align-self:flex-start; max-height:calc(100% - 82px); box-shadow:var(--shadow-drawer); margin-left:auto; }
 .fx .workshop-info { width:282px; max-width:calc(100% - 2 * var(--fx-gap)); background:var(--panel-surface); z-index:3; }
 .fx .workshop-info .workshop-heading { font-size:15px; overflow-wrap:anywhere; }
 .fx .workshop-info summary { border-top:1px solid var(--panel-rule); }
@@ -194,7 +202,9 @@
   .fx-top nav { width:100%; order:3; overflow:auto; padding:3px; }
   .fx-top nav button { flex:1; min-height:34px; }
   .fx-menu { top:48px; }
-  .fx-workarea[data-open=true] .fx-main,.fx:has(.fx-workarea[data-open=true]) .workshop-info { display:none; }
+  .fx[data-page=workshop] .fx-workarea[data-open=true] .fx-drawer { max-height:100%; width:100%; }
+  .fx-workarea[data-open=true] ~ .bottom,
+  .fx-workarea[data-open=true] .fx-main:is(#fx-page,#orders),.fx:has(.fx-workarea[data-open=true]) .workshop-info { display:none; }
   .fx-workarea .fx-drawer { width:100%; height:100%; }
   .fx-map { margin:155px auto 88px; }
   .fx .workshop-info { width:calc(100% - var(--fx-gap)*2); max-height:32vh; }

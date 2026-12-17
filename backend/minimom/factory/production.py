@@ -11,9 +11,23 @@ from .context import Action, Job
 from .engineering import validate_route
 from .fields import Code, Count, Day, Id, Input, Name, Note, ensure
 from .handoffs import after_completion, check_claim, require_execution
-from .records import trace
+from .records import inspection_sources, trace
 from .resources import available
-from .tables import Asset, Batch, Customer, Line, Order, Product, Resource, Task, Trace, Usage, Version
+from .shipping import issue_note
+from .tables import (
+    Asset,
+    Batch,
+    Customer,
+    Line,
+    Order,
+    OrderDraft,
+    Product,
+    Resource,
+    Task,
+    Trace,
+    Usage,
+    Version,
+)
 
 
 class Item(Input):
@@ -21,7 +35,75 @@ class Item(Input):
     quantity: Count
 
 
-class CreateOrder(Action):
+class Plan(Action):
+    reference: Name | None = None
+    planStart: Day | None = None
+    planEnd: Day | None = None
+    forecast: Day | None = None
+
+    def apply_plan(self, order, actor):
+        for key, field in (
+            ("reference", "reference"),
+            ("planStart", "plan_start"),
+            ("planEnd", "plan_end"),
+            ("forecast", "forecast"),
+        ):
+            if key in self.model_fields_set:
+                setattr(order, field, getattr(self, key))
+        if order.plan_start and order.plan_end:
+            ensure(order.plan_start <= order.plan_end, "invalid_plan")
+        order.planner = actor.name
+
+
+async def private_draft(job, key):
+    ensure(job.actor.stations is None, "order_scope", 403)
+    draft = await job.get(OrderDraft, key)
+    ensure(draft.author_id == job.actor.person_id, "not_found", 404)
+    return draft
+
+
+class DraftItem(Input):
+    productId: Id | None = None
+    quantity: Count | None = None
+
+
+class SaveDraft(Plan):
+    right = "orders.plan"
+    kind: Literal["order.draft"]
+    draftId: Id | None = None
+    number: Code | None = None
+    customer: Name | None = None
+    due: Day | None = None
+    note: Note = ""
+    items: Annotated[list[DraftItem], Field(max_length=50)]
+
+    async def execute(self, job):
+        ensure(job.actor.stations is None, "order_scope", 403)
+        draft = (
+            await private_draft(job, self.draftId)
+            if self.draftId
+            else OrderDraft(workshop_id=job.shop, author_id=job.actor.person_id)
+        )
+        for item in self.items:
+            if item.productId:
+                await job.get(Product, item.productId)
+        draft.saved_at = now()
+        draft.payload = self.model_dump(exclude={"kind", "draftId"})
+        await job.put(draft)
+        return draft.id, "暂存个人订单草稿"
+
+
+class DeleteDraft(Action):
+    right = "orders.plan"
+    kind: Literal["order.discard"]
+    id: Id
+
+    async def execute(self, job):
+        await job.db.delete(await private_draft(job, self.id))
+        return self.id, "删除个人订单草稿"
+
+
+class CreateOrder(Plan):
     right = "orders.plan"
     kind: Literal["order.create"]
     number: Code
@@ -29,9 +111,12 @@ class CreateOrder(Action):
     due: Day
     note: Note = ""
     items: Annotated[list[Item], Field(min_length=1, max_length=50)]
+    draftId: Id | None = None
 
     async def execute(self, job: Job):
         ensure(job.actor.stations is None, "order_scope", 403)
+        if self.draftId:
+            await job.db.delete(await private_draft(job, self.draftId))
         customer = await job.db.scalar(
             select(Customer).where(Customer.workshop_id == job.shop, Customer.name == self.customer)
         )
@@ -47,6 +132,7 @@ class CreateOrder(Action):
                 note=self.note,
             )
         )
+        self.apply_plan(order, job.actor)
         for index, item in enumerate(self.items):
             product = await job.get(Product, item.productId)
             ensure(product.active, "product_disabled")
@@ -72,7 +158,7 @@ async def check_order(job: Job, order_id: str):
     ensure(stations and all(job.actor.can_view_station(sid) for sid in stations), "order_scope", 403)
 
 
-class UpdateOrder(Action):
+class UpdateOrder(Plan):
     right = "orders.plan"
     kind: Literal["order.update"]
     id: Id
@@ -85,11 +171,17 @@ class UpdateOrder(Action):
         ensure(not order.delivered, "order_closed")
         order.due = self.due
         order.note = self.note
+        self.apply_plan(order, job.actor)
         return order.id, f"{order.number} · 更新交期 {self.due}"
 
 
 async def steps(job: Job, batch: Batch, version: Version):
     for index, step in enumerate(version.operations):
+        requirements = []
+        for req in step["requirements"]:
+            amount = req["quantity"] * (batch.quantity if req.get("perPiece") else 1)
+            ensure(amount <= 10000000, "requirement_limit")
+            requirements.append({**req, "quantity": amount})
         job.db.add(
             Task(
                 workshop_id=job.shop,
@@ -99,7 +191,7 @@ async def steps(job: Job, batch: Batch, version: Version):
                 operation_id=step["id"],
                 station_id=step["stationId"],
                 state="waiting" if index else "ready",
-                requirements=step["requirements"],
+                requirements=requirements,
             )
         )
 
@@ -107,7 +199,23 @@ async def steps(job: Job, batch: Batch, version: Version):
 async def published(job: Job, line: Line, version_id: str):
     version = await job.get(Version, version_id)
     ensure(version.product_id == line.product_id and version.state == "published", "version_required")
-    ensure((await job.get(Product, line.product_id)).active, "product_disabled")
+    product = await job.get(Product, line.product_id)
+    ensure(product.active, "product_disabled")
+    if product.current_drawing:
+        from .tables import FileRevision
+
+        ensure(
+            product.current_drawing == version.drawing
+            and await job.db.scalar(
+                select(FileRevision.id).where(
+                    FileRevision.product_id == product.id,
+                    FileRevision.id.in_(version.file_ids),
+                    FileRevision.kind == "drawing",
+                    FileRevision.version == product.current_drawing,
+                )
+            ),
+            "drawing_outdated",
+        )
     await validate_route(job, version.operations)
     return version
 
@@ -170,10 +278,39 @@ class ChangeVersion(Action):
         return batch.id, f"换版 {batch.number} · {old.version} → {version.version}"
 
 
-async def scoped_task(job: Job, task_id: str):
+class TechnicalDecision(Action):
+    right = "changes.manage"
+    kind: Literal["batch.technical"]
+    id: Id
+    action: Literal["hold", "retain", "release"]
+    note: Name
+
+    async def execute(self, job):
+        batch = await job.get(Batch, self.id)
+        line = await job.get(Line, batch.line_id)
+        await check_order(job, line.order_id)
+        ensure(
+            batch.shipped < batch.quantity and bool(batch.technical_hold) == (self.action == "release"),
+            "invalid_state",
+        )
+        batch.technical_hold = self.note if self.action == "hold" else None
+        label = {"hold": "技术暂停", "release": "解除技术暂停", "retain": "维持原版"}[self.action]
+        version = await job.get(Version, batch.version_id)
+        trace(
+            job,
+            batch,
+            "technical." + self.action,
+            batch.quantity - batch.shipped,
+            f"图版 {version.drawing} · {self.note}"[:240],
+        )
+        return batch.id, f"{batch.number} · {label} · {self.note}"
+
+
+async def scoped_task(job: Job, task_id: str, allow_hold=False):
     task = await job.get(Task, task_id)
     await job.station(task.station_id)
     batch = await job.get(Batch, task.batch_id)
+    ensure(allow_hold or not batch.technical_hold, "technical_hold")
     return task, batch
 
 
@@ -209,7 +346,7 @@ class TaskAction(Action):
     note: Note = ""
 
     async def execute(self, job: Job):
-        task, batch = await scoped_task(job, self.id)
+        task, batch = await scoped_task(job, self.id, allow_hold=self.action == "block")
         await require_execution(job, task)
         if self.action == "claim":
             await check_claim(job, task, batch, self.received, self.note)
@@ -253,7 +390,7 @@ class UseAsset(Action):
         asset = await job.get(Asset, self.assetId)
         spec = await job.get(Resource, asset.resource_id)
         await available(job, asset, spec, task.station_id, self.quantity)
-        if spec.kind == "material":
+        if spec.kind == "material" or spec.consumable:
             asset.balance -= self.quantity
         job.db.add(
             Usage(
@@ -269,6 +406,47 @@ class UseAsset(Action):
         )
         trace(job, batch, "use", self.quantity, asset.code + " · " + spec.name, task)
         return task.id, f"领用 {asset.code} · {self.quantity} {spec.unit}"
+
+
+class ReturnAsset(Action):
+    right = "tasks.read"
+    kind: Literal["task.return"]
+    id: Id
+    usageId: Id
+    replacementId: Id | None = None
+    note: Name
+
+    async def execute(self, job):
+        task, batch = await scoped_task(job, self.id, allow_hold=not self.replacementId)
+        await require_execution(job, task)
+        owns(job, task)
+        ensure(task.state in ("running", "blocked"), "invalid_state")
+        use = await job.get(Usage, self.usageId)
+        ensure(use.task_id == task.id and not use.ended_at, "invalid_asset")
+        old = await job.get(Asset, use.asset_id)
+        spec = await job.get(Resource, old.resource_id)
+        ensure(spec.kind != "material" and not spec.consumable, "stock_consumed")
+        action, description = "return", "归还 " + old.code
+        if self.replacementId:
+            new = await job.get(Asset, self.replacementId)
+            ensure(new.id != old.id, "invalid_asset")
+            await available(job, new, spec, task.station_id, 1)
+            job.db.add(
+                Usage(
+                    workshop_id=job.shop,
+                    task_id=task.id,
+                    asset_id=new.id,
+                    asset_code=new.code,
+                    source=new.source,
+                    quantity=1,
+                    unit=spec.unit,
+                    reason=f"换用 {old.code} → {new.code} · {self.note}",
+                )
+            )
+            action, description = "replace", f"换用 {old.code} → {new.code}"
+        use.ended_at = now()
+        trace(job, batch, action, 1, f"{description} · {self.note}", task)
+        return task.id, f"{batch.number} · {description} · {self.note}"
 
 
 class Report(Action):
@@ -292,14 +470,22 @@ class Report(Action):
             .join(Resource, Resource.id == Asset.resource_id)
             # Stock remains consumed for this operation during rework. Returned
             # gauges, machines and tools must be checked out again.
-            .where(Usage.task_id == task.id, Usage.ended_at.is_(None) | (Resource.kind == "material"))
+            .where(
+                Usage.task_id == task.id,
+                Usage.ended_at.is_(None) | (Resource.kind == "material") | Resource.consumable,
+            )
         )
         for asset, use, spec in rows:
             if spec.kind == "gauge":
                 ensure(asset.valid_until and asset.valid_until >= job.actor.business_date, "gauge_overdue")
             amounts[spec.id] = amounts.get(spec.id, 0) + use.quantity
         for req in task.requirements:
-            ensure(amounts.get(req["resourceId"], 0) >= req["quantity"], "missing_resources")
+            required = req["quantity"]
+            if req.get("perPiece"):
+                # Dispatch snapshots the whole lot; partial reports need only the
+                # cumulative quantity. Existing issues still count after rework.
+                required = required // batch.quantity * (task.done + self.quantity)
+            ensure(amounts.get(req["resourceId"], 0) >= required, "missing_resources")
         task.done += self.quantity
         trace(job, batch, "report", self.quantity, self.note, task)
         if task.done == batch.quantity:
@@ -346,10 +532,29 @@ class Measurement(Input):
         return record
 
 
+class CreateDelivery(Action):
+    right = "deliveries.create"
+    kind: Literal["delivery.create"]
+    number: Code | None = None
+    lineId: Id
+    drawing: Name
+    quantity: Count
+    shippedOn: Day | None = None
+    note: Note = ""
+
+    async def execute(self, job):
+        line = await job.get(Line, self.lineId)
+        await check_order(job, line.order_id)
+        doc = await issue_note(job, line, self.drawing, self.quantity, self.number, self.shippedOn, self.note)
+        return doc.id, f"交付单 {doc.number} · 图版 {self.drawing} · {self.quantity} 件"
+
+
 class Disposition(Action):
     kind: Literal["batch.decide"]
     id: Id
     action: Literal["pass", "rework", "freeze", "unfreeze", "release", "ship"]
+    number: Code | None = None
+    shippedOn: Day | None = None
     measurements: Annotated[list[Measurement], Field(max_length=30)] = Field(default_factory=list)
     quantity: Count
     note: Note = ""
@@ -360,6 +565,7 @@ class Disposition(Action):
 
     async def execute(self, job: Job):
         batch = await job.get(Batch, self.id)
+        ensure(not batch.technical_hold or self.action == "freeze", "technical_hold")
         line = await job.get(Line, batch.line_id)
         if self.action == "ship":
             await check_order(job, line.order_id)
@@ -372,8 +578,11 @@ class Disposition(Action):
         n = self.quantity
         ensure(not self.measurements or self.action in ("pass", "rework"), "invalid_state", 422)
         measurements = [await m.capture(job, task, self.action == "pass") for m in self.measurements]
+        ensure(self.action == "ship" or not (self.number or self.shippedOn), "invalid_state", 422)
+        detail = None
         if self.action in ("pass", "rework"):
             ensure(task.state == "pendingInspection" and n <= task.done - batch.good, "excess_inspection")
+            detail = await inspection_sources(job, task, n)
             if self.action == "pass":
                 batch.good += n
                 if batch.good == batch.quantity:
@@ -396,17 +605,12 @@ class Disposition(Action):
             ensure(n <= batch.good - batch.frozen - batch.released, "excess_release")
             batch.released += n
         else:
-            ensure(n <= batch.released - batch.shipped, "excess_delivery")
-            batch.shipped += n
-            await job.db.flush()
-            total = await job.db.scalar(select(func.sum(Line.quantity)).where(Line.order_id == line.order_id))
-            shipped = await job.db.scalar(
-                select(func.sum(Batch.shipped)).join(Line).where(Line.order_id == line.order_id)
+            version = await job.get(Version, batch.version_id)
+            doc = await issue_note(
+                job, line, version.drawing, n, self.number, self.shippedOn, self.note, only=batch
             )
-            if shipped == total:
-                order = await job.get(Order, line.order_id)
-                order.delivered = job.actor.business_date
-        trace(job, batch, self.action, n, self.note, task, measurements or None)
+            return batch.id, f"交付单 {doc.number} · {batch.number} · {n} 件"
+        trace(job, batch, self.action, n, self.note, task, measurements or None, detail)
         label = {
             "pass": "检验合格",
             "rework": "返工",

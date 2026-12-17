@@ -19,6 +19,22 @@ const actions={created:'完工待转出',send:'转出',receive:'接收',differen
 export const transferStatus=x=>tag(labels[x.state],({pending:'warn',transit:'info',discrepancy:'danger',received:'ok'})[x.state]);
 export const canExecute=({d,can},t)=>Boolean(t&&(can('tasks.report')||can('quality.decide')&&lookup(d.stations,t.stationId)?.type==='qc'));
 export const pendingTransfer=(d,id)=>d.transfers?.find(x=>x.targetTaskId===id&&x.state!=='received');
+export const occupant=(d,t)=>(d.tasks||[]).find(other=>other.stationId===t.stationId&&other.id!==t.id&&['running','blocked'].includes(other.state));
+export function claimable(ctx,t){
+  if(!t||t.technicalHold||!canExecute(ctx,t)||t.operatorId&&t.operatorId!==ctx.p.id||occupant(ctx.d,t))return false;
+  const x=pendingTransfer(ctx.d,t.id);
+  return x?x.mode==='simple'&&x.state==='transit':t.state==='ready';
+}
+export function waitingFor(d,t){
+  if(t.state==='completed')return '';
+  if(t.technicalHold)return '技术暂停 · '+t.technicalHold;
+  const transfer=pendingTransfer(d,t.id);
+  if(transfer&&transfer.state!=='transit')return transfer.state==='discrepancy'?'交接数量有差异，等待转出方复核。':'等待前道车间转出。';
+  if(t.state==='waiting'&&!transfer)return '等待前道工序整批完工。';
+  const active=occupant(d,t);
+  if(active)return '工位由 '+active.batchNo+' 占用，等待释放。';
+  return transfer?'请完成车间交接后再开工。':'';
+}
 export const pendingCount=d=>d.transfers?.filter(x=>x.state!=='received').length||0;
 export function transferLink(d,id,actionId){
   const links=d.transfers?.filter(x=>x.batchId===id)||[];
@@ -33,7 +49,7 @@ export function transferLink(d,id,actionId){
 function canHandle(ctx,x){
   if(x.state==='received')return false;
   const task=lookup(ctx.d.tasks,x.state==='transit'?x.targetTaskId:x.sourceTaskId);
-  return task&&(ctx.can('tasks.assign')||canExecute(ctx,task));
+  return task&&!task.technicalHold&&(ctx.can('tasks.assign')||canExecute(ctx,task));
 }
 function drawer(ctx,x){
   if(!x)return;
@@ -47,14 +63,16 @@ function drawer(ctx,x){
     discrepancy:'双方数量不一致，下道工序已锁定。发出方核对并补齐后重发，由收方再次清点。',
     received:'交接已完成，接收记录已计入批次追溯。'
   }[x.state];
-  const claim=x.mode==='simple'&&x.state==='transit'&&canExecute(ctx,to);
+  const claim=x.mode==='simple'&&x.state==='transit'&&claimable(ctx,to);
+  const hold=to?.technicalHold||from?.technicalHold;
   return {title:'交接详情',symbol:'process',ref:x.batchNo,
     body:section('layers',x.product,x.orderNo,
         `<div class="fx-pair">${transferStatus(x)}<small>${x.mode==='simple'?'简易交接':'严格交接'}</small></div>`+
         row('转出车间',x.sourceArea)+(from?bar(link('open-task',from.stationCode+' · '+from.name,from.id)):'')+
         row('接收车间',x.targetArea)+(to?(x.state==='received'?row('接收工序',to.stationCode+' · '+to.name):bar(link('open-task',to.stationCode+' · '+to.name,to.id))):'')+
         row('应交数量',x.quantity+' 件')+row('实收数量',x.received==null?'尚未确认':x.received+' 件')+
-        (x.state==='discrepancy'?row('差异',Math.abs(x.quantity-x.received)+' 件 · '+(x.received<x.quantity?'少收':'多收')):'')+hint(advice))+
+        (x.state==='discrepancy'?row('差异',Math.abs(x.quantity-x.received)+' 件 · '+(x.received<x.quantity?'少收':'多收')):'')+
+        hint(hold&&x.state!=='received'?'技术暂停，暂不能交接。'+hold:advice))+
       section('history','交接记录',x.events.length+' 条',x.events.slice().reverse().map(e=>
         group(actions[e.action]+' · '+e.quantity+' 件',e.actor+' · '+when(e.at),tag('#'+e.revision),e.note?hint(e.note):'')).join('')),
     actions:bar(claim&&btn('task.act','接收并领取',to.id,'check','ui-secondary','claim'),

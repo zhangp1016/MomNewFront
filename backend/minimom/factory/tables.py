@@ -111,6 +111,9 @@ class Product(Owned, Base):
     category: Mapped[str] = mapped_column(String(120))
     material: Mapped[str] = mapped_column(String(120))
     drawing_no: Mapped[str] = mapped_column(String(120))
+    part_no: Mapped[str | None] = mapped_column(String(120))
+    derived_from: Mapped[str | None] = mapped_column(String(32))
+    current_drawing: Mapped[str | None] = mapped_column(String(40))
     customer: Mapped[str] = mapped_column(String(120))
     active: Mapped[bool] = mapped_column(default=True)
 
@@ -140,6 +143,7 @@ class Resource(Owned, Base):
     kind: Mapped[str] = mapped_column(String(24))
     unit: Mapped[str] = mapped_column(String(16))
     specification: Mapped[str] = mapped_column(String(240))
+    consumable: Mapped[bool] = mapped_column(default=False, server_default="0")
     active: Mapped[bool] = mapped_column(default=True)
 
 
@@ -181,6 +185,8 @@ class ResourceModel(Owned, Base):
     source: Mapped[str] = mapped_column(String(120))
     license: Mapped[str] = mapped_column(String(120))
     validation: Mapped[str] = mapped_column(String(24), default="unverified")
+    preferred: Mapped[bool] = mapped_column(default=False, server_default="0")
+    notes: Mapped[str | None] = mapped_column(String(240))
 
 
 class SceneModel(Owned, Base):
@@ -219,6 +225,7 @@ class Version(Owned, Base):
     version: Mapped[str] = mapped_column(String(40))
     state: Mapped[str] = mapped_column(String(24), default="draft")
     drawing: Mapped[str] = mapped_column(String(120))
+    requires_sign: Mapped[bool] = mapped_column(default=False, server_default="0")
     operations: Mapped[list[dict]] = mapped_column(JSON)
     file_ids: Mapped[list[str]] = mapped_column(JSON)
     decisions: Mapped[list[dict]] = mapped_column(JSON)
@@ -246,6 +253,11 @@ class Order(Owned, Base):
     number: Mapped[str] = mapped_column(String(40))
     customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"))
     due: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str | None] = mapped_column(String(120))
+    plan_start: Mapped[str | None] = mapped_column(String(10))
+    plan_end: Mapped[str | None] = mapped_column(String(10))
+    forecast: Mapped[str | None] = mapped_column(String(10))
+    planner: Mapped[str | None] = mapped_column(String(120))
     registered: Mapped[str] = mapped_column(String(10))
     note: Mapped[str] = mapped_column(String(240))
     delivered: Mapped[str | None] = mapped_column(String(10))
@@ -275,6 +287,7 @@ class Batch(Owned, Base):
     frozen: Mapped[int] = mapped_column(default=0)
     released: Mapped[int] = mapped_column(default=0)
     shipped: Mapped[int] = mapped_column(default=0)
+    technical_hold: Mapped[str | None] = mapped_column(String(240))
 
 
 class Task(Owned, Base):
@@ -341,9 +354,39 @@ class Trace(Owned, Base):
     task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id"))
     action: Mapped[str] = mapped_column(String(32))
     measurements: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
+    detail: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     quantity: Mapped[int]
     note: Mapped[str] = mapped_column(String(240))
     operator_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
     operator_name: Mapped[str] = mapped_column(String(120))
     recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
     revision: Mapped[int] = mapped_column(BigInteger)
+
+
+class OrderDraft(Owned, Base):
+    __tablename__ = "order_drafts"
+    author_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    saved_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class DrawingReceipt(Owned, Base):
+    __tablename__ = "drawing_receipts"
+    file_id: Mapped[str] = mapped_column(ForeignKey("file_revisions.id"), unique=True)
+    customer: Mapped[str] = mapped_column(String(120))
+    drawing_no: Mapped[str] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(24), default="pending")
+    events: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class Delivery(Owned, Base):
+    __tablename__ = "delivery_notes"
+    __table_args__ = (UniqueConstraint("workshop_id", "number"),)
+    number: Mapped[str] = mapped_column(String(80))
+    line_id: Mapped[str] = mapped_column(ForeignKey("order_lines.id"))
+    drawing: Mapped[str] = mapped_column(String(120))
+    shipped_on: Mapped[str] = mapped_column(String(10))
+    allocations: Mapped[list[dict]] = mapped_column(JSON)
+    actor: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str] = mapped_column(String(240))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)

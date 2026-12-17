@@ -1,8 +1,9 @@
 import {areaTypes,activeAreas} from './areas.js';
 import {btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
 import {transferStatus} from './transfers.js';
+import {stateOf} from './station-data.js';
 
-const count=(rows,state)=>rows.filter(t=>t.state===state).length;
+const count=(rows,state)=>rows.filter(t=>stateOf(t)===state).length;
 export function factoryTotals(d){
   const tasks=d.tasks||[],transfers=d.transfers||[],orders=d.orders||[];
   const pending=transfers.filter(x=>x.state!=='received');
@@ -19,7 +20,7 @@ export function factoryTotals(d){
     if(area)area[sending?'outgoing':'incoming']++;
   }
   return {areas:[...byArea.values()],wipIds:wip,openOrders:new Set(orders.filter(o=>!o.deliveredOn&&o.stage!=='delivered').map(o=>o.id)).size,
-    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>t.state==='blocked'),hold:tasks.filter(t=>t.state==='pendingInspection'),
+    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>stateOf(t)==='blocked'),hold:tasks.filter(t=>stateOf(t)==='pendingInspection'),
     pending,disputes:pending.filter(x=>x.state==='discrepancy')};
 }
 
@@ -53,7 +54,7 @@ export function overview({d,can}){
   const active=m.pending.slice().sort((a,b)=>Number(b.state==='discrepancy')-Number(a.state==='discrepancy'));
   const todo=[...m.blocked,...m.hold];
   const issue=(t)=>`<button class="fx-activity" data-do="open-task" data-id="${t.id}">
-    ${tag(t.state==='blocked'?'暂停':'待检验',t.state==='blocked'?'danger':'warn')}
+    ${tag(t.technicalHold?'技术暂停':t.state==='blocked'?'暂停':'待检验',stateOf(t)==='blocked'?'danger':'warn')}
     <div>${text(t.product+' · '+t.name,t.batchNo+' · '+lookup(d.areas,t.areaId)?.name)}</div>
     <span>${esc(t.stationCode)}</span>${icon('arrow')}</button>`;
   const transfer=x=>`<button class="fx-activity" data-do="open-transfer" data-id="${x.id}">

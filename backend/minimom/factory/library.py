@@ -1,11 +1,13 @@
 """Project only authorized technical evidence. No document bytes enter JSON responses."""
 
 from .context import iso
+from .documents import common_ids, task_files
 from .fields import ensure
 from .fulfillment import grouped
 from .tables import (
     Asset,
     Calibration,
+    DrawingReceipt,
     FileRevision,
     Manifest,
     Product,
@@ -26,8 +28,10 @@ class Library:
             if all(step["stationId"] in self.stations for step in v.operations)
         }
         self.routes = grouped(self.allowed_versions.values(), "product_id")
-        self.prepared = {v.product_id for v in self.allowed_versions.values() if v.state == "published"}
         self.files = {f.id: f for f in await self.rows(FileRevision)}
+        self.receipts = await self.rows(DrawingReceipt) if self.can("engineering.read") else []
+        self.prepared = {v.product_id for v in self.allowed_versions.values() if self.effective(v)}
+        self.program_ids = {fid for fid, f in self.files.items() if f.kind == "program"}
         self.originals = grouped(self.files.values(), "product_id")
         self.manifests = {m.id: m for m in await self.rows(Manifest) if m.version_id in self.allowed_versions}
         self.resources = {r.id: r for r in sorted(await self.rows(Resource), key=lambda r: r.code)}
@@ -49,6 +53,18 @@ class Library:
         self.busy = {u.asset_id for u in usage if not u.ended_at}
         self.uses = grouped(sorted(usage, key=lambda u: u.started_at), "task_id")
         self.used_specs = {a.id: a.resource_id for a in all_assets}
+
+    def effective(self, v):
+        product = self.products[v.product_id]
+        if not product.active or v.state != "published":
+            return False
+        return not product.current_drawing or (
+            product.current_drawing == v.drawing
+            and any(
+                self.files[fid].kind == "drawing" and self.files[fid].version == v.drawing
+                for fid in v.file_ids
+            )
+        )
 
     @staticmethod
     def file_info(doc):
@@ -118,7 +134,9 @@ class Library:
     def evidence(self, p):
         return {
             "id": p.id,
-            "relations": [{"id": p.id, "customer": p.customer, "drawingNo": p.drawing_no, "partNo": p.code}],
+            "relations": [
+                {"id": p.id, "customer": p.customer, "drawingNo": p.drawing_no, "partNo": p.part_no or p.code}
+            ],
             "packages": [
                 self.package_info(v) for v in self.routes[p.id] if v.package_id and self.can("packages.read")
             ],
@@ -148,7 +166,11 @@ class Library:
                     "name": step["name"],
                     "version": v.version,
                     "validation": m.payload["validation"],
-                    "camTarget" if m.payload["purpose"] == "cam" else "simulationTarget": m.payload["target"],
+                    {
+                        "cam": "camTarget",
+                        "nc-simulation": "simulationTarget",
+                        "engineering": "engineeringTarget",
+                    }[m.payload["purpose"]]: m.payload["target"],
                     "reason": m.payload["reason"],
                 }
                 for m in self.manifests.values()
@@ -158,7 +180,8 @@ class Library:
 
     def manifest(self, m):
         v = self.allowed_versions[m.version_id]
-        return {**m.payload, "revisions": [self.revision_info(fid) for fid in v.file_ids]}
+        selected = task_files(v, m.payload["operationId"], self.program_ids)
+        return {**m.payload, "revisions": [self.revision_info(fid) for fid in selected]}
 
     def asset_state(self, a):
         if not a.active or not self.resources[a.resource_id].active:
@@ -167,7 +190,11 @@ class Library:
             not a.valid_until or a.valid_until < self.actor.business_date
         ):
             return "unconfirmed"
-        if a.id in self.busy and self.resources[a.resource_id].kind != "material":
+        if (
+            a.id in self.busy
+            and self.resources[a.resource_id].kind != "material"
+            and not self.resources[a.resource_id].consumable
+        ):
             return "inUse"
         return "available" if a.balance else "disabled"
 
@@ -233,10 +260,16 @@ class Library:
         if live:
             data.update(
                 specification=r.specification,
+                consumable=r.consumable,
                 active=r.active,
                 models=[
                     {
                         **self.model(m),
+                        "preferred": m.preferred,
+                        "notes": m.notes,
+                        "size": self.files[m.file_id].size,
+                        "registered": iso(self.files[m.file_id].created_at),
+                        "author": self.people.get(self.files[m.file_id].created_by),
                         "fileId": m.file_id if self.actor.can_view_file(m.file_id) else None,
                         "fileName": self.files[m.file_id].name
                         if self.actor.can_view_file(m.file_id)
@@ -274,6 +307,19 @@ class Library:
 
     def library_data(self):
         data = {}
+        if self.can("engineering.read") and self.can("documents.read"):
+            data["receipts"] = [
+                {
+                    "id": r.id,
+                    "customer": r.customer,
+                    "drawingNo": r.drawing_no,
+                    "state": r.state,
+                    "events": r.events,
+                    "file": self.file_info(self.files[r.file_id]),
+                }
+                for r in sorted(self.receipts, key=lambda r: self.files[r.file_id].created_at, reverse=True)
+                if self.actor.can_view_file(r.file_id)
+            ]
         if self.can("products.read"):
             data["products"] = [
                 {
@@ -281,6 +327,9 @@ class Library:
                     "customer": p.customer,
                     "category": p.category,
                     "drawingNo": p.drawing_no,
+                    "partNo": p.part_no,
+                    "derivedFrom": p.derived_from,
+                    "currentDrawing": p.current_drawing,
                     "active": p.active,
                     "files": [
                         self.file_info(f) for f in self.originals[p.id] if self.actor.can_view_file(f.id)
@@ -292,9 +341,23 @@ class Library:
             data["versions"] = [
                 {
                     **self.version(v),
-                    "operations": v.operations,
+                    "operations": [
+                        {
+                            **step,
+                            "fileIds": [
+                                fid for fid in step.get("fileIds", []) if self.actor.can_view_file(fid)
+                            ],
+                        }
+                        for step in v.operations
+                    ],
+                    "commonFileIds": [fid for fid in common_ids(v) if self.actor.can_view_file(fid)],
+                    "legacyPrograms": any(
+                        fid in self.program_ids for fid in common_ids(v) if self.actor.can_view_file(fid)
+                    ),
                     "restrictedFiles": any(not self.actor.can_view_file(fid) for fid in v.file_ids),
                     "drawing": v.drawing,
+                    "effective": self.effective(v),
+                    "requiresSign": v.requires_sign,
                     "decisions": v.decisions,
                     "packageId": v.package_id,
                     "publishedAt": iso(v.published_at) if v.published_at else None,

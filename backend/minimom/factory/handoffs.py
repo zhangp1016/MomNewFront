@@ -121,6 +121,7 @@ class HandoffAction(Action):
         task = await job.get(Task, row.target_id if incoming else row.source_id)
         await require_execution(job, task, handoff=True)
         batch = await job.get(Batch, row.batch_id)
+        ensure(not batch.technical_hold, "technical_hold")
         ensure(task.batch_id == batch.id and batch.quantity == row.quantity, "invalid_state")
         action = self.action
         if incoming:

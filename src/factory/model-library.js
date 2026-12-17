@@ -37,7 +37,7 @@ export function modelSymbol(type){
 }
 export function resourceTabs({s,can}){
   if(!can('models.read'))return '';
-  return `<div class="fx-segment" role="group" aria-label="资源视图">${[['stock','资源台账','list'],['models','车间模型','product']].map(([key,label,symbol])=>
+  return `<div class="fx-segment" role="group" aria-label="资源视图">${[['stock','资源台账','list'],['engineering','工程模型','layers'],['models','车间模型','product']].map(([key,label,symbol])=>
     `<button type="button" data-do="resource-tab" data-id="${key}" aria-pressed="${(s.resourceTab||'stock')===key}">${icon(symbol)}${label}</button>`).join('')}</div>`;
 }
 export function modelLibrary(ctx){

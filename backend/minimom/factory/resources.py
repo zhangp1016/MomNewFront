@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .context import Action, Job
 from .fields import Code, Count, Day, Id, Name, Note, ensure
@@ -18,11 +18,16 @@ class SaveResource(Action):
     unit: Annotated[Name, Field(max_length=16)]
     specification: Note = ""
     active: bool = True
+    consumable: bool = False
 
     async def execute(self, job: Job):
         if self.id:
             spec = await job.get(Resource, self.id)
             ensure(spec.kind == self.type and spec.unit == self.unit, "resource_identity")
+            ensure(
+                "consumable" not in self.model_fields_set or spec.consumable == self.consumable,
+                "resource_identity",
+            )
             if not self.active:
                 asset = await job.db.scalar(
                     select(Asset.id).where(Asset.resource_id == spec.id, Asset.active)
@@ -37,7 +42,8 @@ class SaveResource(Action):
                     "scene_source_in_use",
                 )
         else:
-            spec = Resource(workshop_id=job.shop, kind=self.type, unit=self.unit)
+            ensure(not self.consumable or self.type == "toolAssembly", "resource_identity")
+            spec = Resource(workshop_id=job.shop, kind=self.type, unit=self.unit, consumable=self.consumable)
         spec.code = self.code
         spec.name = self.name
         spec.specification = self.specification
@@ -83,7 +89,7 @@ class SaveAsset(Action):
                 )
                 ensure(not pending, "station_in_use")
         else:
-            ensure(spec.kind == "material" or self.quantity == 1, "single_asset", 422)
+            ensure(spec.kind == "material" or spec.consumable or self.quantity == 1, "single_asset", 422)
             asset = Asset(workshop_id=job.shop, code=self.code, resource_id=spec.id, balance=self.quantity)
         target = self.areaId
         if self.stationId:
@@ -149,6 +155,7 @@ class RevokeModel(Action):
 
     async def execute(self, job: Job):
         model = await job.get(ResourceModel, self.id)
+        ensure(job.actor.can_view_file(model.file_id), "not_found", 404)
         ensure(model.validation != "revoked", "invalid_state")
         ensure(
             not await job.db.scalar(
@@ -157,7 +164,43 @@ class RevokeModel(Action):
             "scene_source_in_use",
         )
         model.validation = "revoked"
+        model.preferred = False
         return model.id, f"停用模型 {model.version} · {model.target}"
+
+
+async def clear_preference(job, rid, purpose, target):
+    await job.db.execute(
+        update(ResourceModel)
+        .where(
+            ResourceModel.workshop_id == job.shop,
+            ResourceModel.resource_id == rid,
+            ResourceModel.purpose == purpose,
+            ResourceModel.target == target,
+            ResourceModel.preferred,
+        )
+        .values(preferred=False)
+    )
+
+
+class PreferModel(Action):
+    right = "resources.edit"
+    kind: Literal["model.prefer"]
+    id: Id
+    preferred: bool = True
+
+    async def execute(self, job):
+        model = await job.get(ResourceModel, self.id)
+        ensure(job.actor.can_view_file(model.file_id), "not_found", 404)
+        resource = await job.get(Resource, model.resource_id)
+        ensure(resource.active and model.validation != "revoked", "invalid_state")
+        if self.preferred:
+            await clear_preference(job, resource.id, model.purpose, model.target)
+        model.preferred = self.preferred
+        label = "设为推荐" if self.preferred else "取消推荐"
+        return (
+            model.id,
+            f"{resource.code} · {model.target} · {model.version} · {label}",
+        )
 
 
 async def available(job: Job, asset: Asset, spec: Resource, station_id: str, quantity: int):
@@ -168,7 +211,7 @@ async def available(job: Job, asset: Asset, spec: Resource, station_id: str, qua
         ensure(asset.area_id == station.area_id, "wrong_area")
     if spec.kind == "gauge":
         ensure(asset.valid_until and asset.valid_until >= job.actor.business_date, "gauge_overdue")
-    if spec.kind == "material":
+    if spec.kind == "material" or spec.consumable:
         ensure(asset.balance >= quantity, "stock_shortage")
     else:
         busy = await job.db.scalar(

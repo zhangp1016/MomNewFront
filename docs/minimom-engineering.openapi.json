@@ -16,7 +16,7 @@
           {"in":"query","name":"cursor","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
           {"in":"query","name":"snapshotId","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
           {"in":"query","name":"type","required":false,"schema":{"type":"string","enum":["machine","fixture","toolAssembly","gauge","material"]}},
-          {"in":"query","name":"purpose","required":false,"schema":{"type":"string","enum":["cam","nc-simulation","display"]}},
+          {"in":"query","name":"purpose","required":false,"schema":{"type":"string","enum":["cam","nc-simulation","display","engineering"]}},
           {"in":"query","name":"target","required":false,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
         ],
         "responses": {
@@ -160,7 +160,7 @@
         "parameters": [
           {"in":"path","name":"workshopId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
           {"in":"path","name":"setupRevisionId","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}},
-          {"in":"query","name":"purpose","required":true,"schema":{"type":"string","enum":["cam","nc-simulation"]}},
+          {"in":"query","name":"purpose","required":true,"schema":{"type":"string","enum":["cam","nc-simulation","engineering"]}},
           {"in":"query","name":"target","required":true,"schema":{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"}}
         ],
         "responses": {
@@ -270,7 +270,7 @@
         "properties": {
           "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "version": {"type":"string","minLength":1},
-          "purpose": {"type":"string","enum":["cam","nc-simulation","display"]},
+          "purpose": {"type":"string","enum":["cam","nc-simulation","display","engineering"]},
           "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
           "target": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
         }
@@ -281,7 +281,7 @@
         "properties": {
           "id": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "version": {"type":"string","minLength":1},
-          "purpose": {"type":"string","enum":["cam","nc-simulation","display"]},
+          "purpose": {"type":"string","enum":["cam","nc-simulation","display","engineering"]},
           "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
           "target": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
           "resourceId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
@@ -389,6 +389,7 @@
                 "name": {"type":"string","minLength":1},
                 "version": {"type":"string","minLength":1},
                 "camTarget": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
+                "engineeringTarget": {"type":"string","minLength":1},
                 "simulationTarget": {"anyOf":[{"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},{"type":"null"}]},
                 "validation": {"type":"string","enum":["verified","unverified","failed","stale","revoked"]},
                 "reason": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
@@ -420,7 +421,7 @@
           "setupRevisionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "operationId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "processVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
-          "purpose": {"type":"string","enum":["cam","nc-simulation"]},
+          "purpose": {"type":"string","enum":["cam","nc-simulation","engineering"]},
           "target": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "digest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
           "machine": {
@@ -434,6 +435,7 @@
             }
           },
           "stockVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
+          "datum": {"type":"string","maxLength":240},
           "partVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "programRevisionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},
           "controllerProfileVersionId": {"type":"string","minLength":1,"pattern":"^(?!\\.{1,2}$)\\S(?:.*\\S)?$"},

@@ -18,6 +18,8 @@ class SnapshotError(ValueError):
 
 V080 = "0003_inspection"
 V086 = "0005_handoffs"
+V090 = "0006_layouts"
+RELEASE_TABLES = {"delivery_notes", "drawing_receipts", "order_drafts"}
 NEW_TABLES = {"factories", "workshop_areas", "area_grants", "handoffs"}
 LAYOUT_TABLES = {"scene_models", "layout_revisions"}
 
@@ -26,6 +28,10 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head in (V080, V086, V090):
+        expected_tables -= RELEASE_TABLES
+        if tables & RELEASE_TABLES:
+            raise SnapshotError("Unexpected workbench tables in a pre-V0.99 database.")
     if head in (V080, V086):
         expected_tables -= LAYOUT_TABLES
         if LAYOUT_TABLES & tables:
@@ -51,7 +57,13 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
 
 
 def snapshot(
-    db: Database, path: Path, *, restore: bool = False, from_v080: bool = False, from_v086: bool = False
+    db: Database,
+    path: Path,
+    *,
+    restore: bool = False,
+    from_v080: bool = False,
+    from_v086: bool = False,
+    from_v090: bool = False,
 ) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
@@ -71,7 +83,7 @@ def snapshot(
         with closing(sqlite3.connect(tmp)) as copy:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
                 original.backup(copy)
-            revision = V080 if from_v080 else V086 if from_v086 else db.head
+            revision = V080 if from_v080 else V086 if from_v086 else V090 if from_v090 else db.head
             verified = validate(copy, revision)
             copy.execute("PRAGMA journal_mode = DELETE")
             # A backup must not allow old browsers or one-time tickets to sign back in.
@@ -82,6 +94,8 @@ def snapshot(
             os.fsync(f.fileno())
         os.link(tmp, target)
     instruction = (
-        "Run migrate before serving." if from_v080 or from_v086 else "Sign in again after restoring."
+        "Run migrate before serving."
+        if from_v080 or from_v086 or from_v090
+        else "Sign in again after restoring."
     )
     return f"Verified {revision}, {verified} file(s). Created {target}. {instruction}"

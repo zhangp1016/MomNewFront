@@ -3,8 +3,8 @@ import {analysisDock,monitorTabs,stationTabs} from '../monitor/dock.js';
 import {trendPanel} from '../monitor/trend.js';
 import {areaName} from './areas.js';
 import {eventName} from './orders.js';
-import {stationInfo,workStatus,pauseReason} from './station-data.js';
-import {orderAction,operationOf,runtime,stationSource,taskOptions} from './station-detail.js';
+import {stationInfo,stateOf,workStatus,pauseReason} from './station-data.js';
+import {orderAction,operationOf,runtime,stationSource,taskOptions,missingTask,occupation} from './station-detail.js';
 import {bar,btn,esc,hint,icon,link,lookup,when} from './ui.js';
 import {analysis,counts,programPosition,recordsOf} from './monitor-records.js';
 
@@ -12,7 +12,7 @@ export const monitorDefaults=()=>({view:'inspection',tab:'trend',analysis:'trend
 const machine=st=>({value:st.id,id:st.code,name:st.name,kind:st.type,runtime:runtime(st.type==='qc')});
 const qcTabs=[stationTabs[0],['program','drawing','随工资料'],['tools','wrench','量具与资源'],stationTabs[1]];
 const taskButton=t=>btn('open-task','查看现场任务',t.id,'external','');
-const issueTitle=t=>t.state==='blocked'?'工序暂停':'检验待判定';
+const issueTitle=t=>t.technicalHold?'技术暂停':t.state==='blocked'?'工序暂停':'检验待判定';
 const issueNote=t=>pauseReason(t)||(t.state==='blocked'?'请核实暂停原因':'请核对检验记录');
 const idleLabel=ctx=>ctx.can('tasks.read')?'暂无在制任务':'当前账号无任务查看权限';
 
@@ -22,16 +22,16 @@ function jobOptions(ctx,info,options){
   const operation=operationOf(info);
   const route=task?ctx.d.tasks.filter(t=>t.batchId===task.batchId).sort((a,b)=>a.step-b.step)
     .map(t=>t.id===task.id?operation:{name:t.name,state:workStatus(t),done:t.done}):[];
-  const batchPicker=work.length<2?'':`<dt><label for="monitor-batch">生产批次</label></dt>
+  const batchPicker=work.length+(task?.state==='completed'?1:0)<2?'':`<dt><label for="monitor-batch">生产批次</label></dt>
     <dd><select id="monitor-batch" data-station-task aria-label="选择工位任务">
       ${taskOptions(info)}</select></dd>`;
   return {business:true,manual,noTasks,order,operation,route,operator:task?.operator||'待分配',
     batchQuantity:task?.quantity,batchId:task?.batchNo,batchPicker,
-    remainingCount:task?Math.max(0,task.quantity-task.done):0,fault:task?.state==='blocked',
+    remainingCount:task?Math.max(0,task.quantity-task.done):0,fault:stateOf(task)==='blocked',
     source:manual?areaName(ctx.d,station.areaId):stationSource(ctx,info),
     jobLabel:manual?'检验任务':'生产任务',routeLabel:order?'工序路线':'可见工序',
     orderLink:orderAction(info,true)||(task?`<small>${esc(task.orderNo)}</small>`:''),
-    taskLinks:task?bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
+    taskLinks:task?occupation(info)+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
     idle:idleLabel(ctx),idleHint:noTasks?'仅显示授权范围内的工位资料。':'任务下达后显示工序与订单进度',
     selected:options.tab==='trend'&&options.analysis!=='efficiency'?options.metrics:[],
     reports:manual?recordsOf(info).filter(r=>r.kind==='report'):[],
@@ -96,6 +96,7 @@ export function monitor(ctx){
   const station=lookup(stations,s.id);
   if(!station)return {body:hint('当前工位已停用或不在授权范围内。')+bar(btn('view','返回车间','workshop','undo'))};
   const info=stationInfo(ctx,station,s.taskId);
+  if(info.missing)return {body:hint(missingTask)+bar(btn('locate','查看当前工位',station.id))};
   const {manual,model}=info;
   const tabs=(manual?qcTabs:monitorTabs).filter(([id])=>can('tasks.read')||['trend','archive','guard'].includes(id));
   const tab=tabs.some(([id])=>id===s.monitor.tab)?s.monitor.tab:tabs[0][0];

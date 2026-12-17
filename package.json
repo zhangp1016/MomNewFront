@@ -1,6 +1,6 @@
 {
   "name": "minimom-workshop-demo",
-  "version": "0.90.0",
+  "version": "0.99.0",
   "description": "MiniMOM 精密机加工车间管理与三维可视化",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,7 @@
     "check:areas": "node scripts/check-factory.mjs --areas",
     "check:layouts": "node scripts/check-factory.mjs --layouts",
     "check:monitor": "node scripts/check-factory.mjs --monitor",
+    "check:workbench": "node scripts/check-factory.mjs --workbench",
     "check:service": "node scripts/check-engineering.mjs --service",
     "build": "vite build",
     "build:api": "vite build --mode api --outDir dist-api",

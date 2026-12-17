@@ -64,6 +64,7 @@ class SavePerson(Action):
         )
         ensure(not duplicate, "duplicate_record")
         stations = [] if self.assignments else self.stationIds
+        previous = ""
         if not self.id:
             ensure(self.password, "password_required", 422)
             person, _, account = await create_staff(
@@ -82,6 +83,10 @@ class SavePerson(Action):
                 "admin" not in account.roles and person.id != job.actor.person_id, "protected_account", 403
             )
             await check_assignments(job, person.id, self.roles, self.stationIds, self.assignments)
+            previous_grants = (
+                await job.db.scalars(select(AreaGrant).where(AreaGrant.account_id == account.id))
+            ).all()
+            previous = await auth_summary(job, account.roles, member.station_ids, previous_grants)
             person.name = self.name
             account.code = self.code
             account.login = self.login
@@ -98,11 +103,31 @@ class SavePerson(Action):
             job.db.add(
                 AreaGrant(account_id=account.id, area_id=x.areaId, roles=x.roles, station_ids=x.stationIds)
             )
-        names = {a.id: a.name for a in await job.db.scalars(select(Area).where(Area.factory_id == job.shop))}
-        summary = "、".join(ROLES[r][0] for r in self.roles) or " / ".join(
-            names[x.areaId] + " · " + "、".join(ROLES[r][0] for r in x.roles) for x in self.assignments
+        current = await auth_summary(job, self.roles, self.stationIds, self.assignments)
+        change = (previous[:136] + " → ") if previous and previous != current else ""
+        return person.id, f"{'更新' if self.id else '新增'}人员 {self.code} · {self.name} · {change}{current}"
+
+
+async def auth_summary(job, roles, stations, assignments):
+    names = dict((await job.db.execute(select(Area.id, Area.code).where(Area.factory_id == job.shop))).all())
+    codes = dict(
+        (await job.db.execute(select(Station.id, Station.code).where(Station.workshop_id == job.shop))).all()
+    )
+
+    def label(scope, ids, members):
+        locations = (
+            "全部工位" if ids is None else "、".join(sorted(codes.get(i, "已停用") for i in ids)) or "未分配"
         )
-        return person.id, f"{'更新' if self.id else '新增'}人员 {self.code} · {self.name} · {summary}"
+        return f"{scope} · {'、'.join(ROLES[r][0] for r in sorted(members))} · {locations}"
+
+    return " / ".join(
+        sorted(
+            label(names[x.areaId], x.stationIds, x.roles)
+            if isinstance(x, AreaAccess)
+            else label(names[x.area_id], x.station_ids, x.roles)
+            for x in assignments
+        )
+    ) or label("全厂", stations, roles)
 
 
 async def check_assignments(

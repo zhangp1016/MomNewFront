@@ -60,7 +60,7 @@ async def write(client, kind, *, expected=200, nonce=None, revision=None, **fiel
     if revision is None:
         revision = (await workspace(client))["revision"]
     payload = {"revision": revision, "nonce": nonce or uuid4().hex, "command": {"kind": kind, **fields}}
-    path = "/uploads" if kind in ("file.upload", "model.upload") else "/commands"
+    path = "/uploads" if kind.endswith(".upload") else "/commands"
     result = await checked(client.post(SHOP + path, json=payload), expected)
     return result["id"] if expected == 200 else result["error"]["code"]
 

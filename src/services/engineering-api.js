@@ -7,7 +7,7 @@ export const scopeGrants={
   setups:'setups.read',setupInput:'manifests.read',archive:'manifests.read',usage:'snapshots.read'
 };
 export const resourceTypes={machine:'制造设备',gauge:'检测与量具',fixture:'工装夹具',toolAssembly:'刀具与刀柄',material:'材料与毛坯'};
-const purposes={cam:'CAM 编程','nc-simulation':'加工仿真',display:'仅展示'};
+const purposes={engineering:'通用工程',cam:'CAM 编程','nc-simulation':'加工仿真',display:'仅展示'};
 const proof={unverified:'待验证',verified:'已验证',stale:'待复核',revoked:'已撤销',failed:'未通过'};
 const states={published:'已发布',disabled:'已禁用',superseded:'已替代',draft:'编制中',pending:'待核对'};
 const fileKinds={drawing:'客户图纸',route:'结构化工艺卡',program:'加工程序',inspection:'检验规范',fixture:'装夹示意',part:'零件模型',process:'工艺资料'};
@@ -48,11 +48,11 @@ function packet(row,person){
 function setups(row,person){
   return {id:id(row.id),processVersionId:id(row.processVersionId),stationId:stationId(row.stationId,person),
     setups:records(row.setups,s=>({id:id(s.id),name:string(s.name),version:string(s.version),camTarget:optional(s.camTarget),
-      simulationTarget:optional(s.simulationTarget),status:enumeration(proof,s.validation),reason:optional(s.reason)}))};
+      simulationTarget:optional(s.simulationTarget),engineeringTarget:optional(s.engineeringTarget),status:enumeration(proof,s.validation),reason:optional(s.reason)}))};
 }
 function input(row,person){
   const sim=row.purpose==='nc-simulation';
-  ensure(sim||row.purpose==='cam');
+  ensure(sim||row.purpose==='cam'||row.purpose==='engineering');
   const machine=object(row.machine);
   const files=records(row.revisions,r=>file(r,person));
   if(sim){
@@ -102,7 +102,7 @@ export async function readEngineering(read,scope,kind,selector,person,signal){
   }
   keys.forEach(id);
   const [key,parent,target]=keys;
-  if(kind==='setupInput')ensure(['cam','nc-simulation'].includes(parent));
+  if(kind==='setupInput')ensure(['cam','nc-simulation','engineering'].includes(parent));
   const query=kind==='setupInput'?{purpose:parent,target}:{};
   const data=await read([...scope,...def.parts(key,parent)],{signal,query});
   const result=detail(data,person,kind==='setupInput'?data?.item?.id:key,def.parse);

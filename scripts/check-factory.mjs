@@ -66,7 +66,7 @@ async function verify(){
   };
   const edit=async values=>{
     await fill(values);
-    const response=page.waitForResponse(r=>/\/(commands|uploads)$/.test(r.url()));
+    const response=page.waitForResponse(r=>/\/(commands|uploads|model-originals)$/.test(r.url()));
     await q('.fx-modal [type=submit]').click();
     const result=await response;
     const payload=await result.json();
@@ -77,6 +77,13 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--workbench')){
+    const {checkWorkbench}=await import('./check-workbench.mjs');
+    await checkWorkbench({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: V0.99 factory workbench and company model library.');
+    return;
+  }
   if(process.argv.includes('--monitor')){
     const {checkMonitor}=await import('./check-monitor.mjs');
     await checkMonitor({page,q,view,click,fill,edit,snap,secret});

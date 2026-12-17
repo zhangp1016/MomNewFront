@@ -1,6 +1,9 @@
 import {identity} from '../services/contracts.js';
 
 const errors={
+  program_scope:'请把加工程序分配给具体工序，不能作为通用文件。',missing_documents:'工序必需资料不齐，请补齐后再送审。',
+  duplicate_file:'请勿重复选择共用资料与工序专用资料。',too_many_files:'每个工艺版本最多关联 80 份文件。',
+  preview_unavailable:'该原件不支持在线预览，请联系工艺员提供 PDF、图片或文本作业卡。',
   factory_required:'请切换到全厂范围维护车间模型。',scene_default:'默认工位模型须保留。',scene_source:'请选用有效的自包含 GLB 2.0 展示模型。',
   scene_in_use:'该模型仍被车间布局引用，请先替换或移除。',scene_source_in_use:'请先在车间模型中停用相关外观。',scene_unavailable:'模型已停用或不适用于此元素。',
   layout_outside:'模型占地超出车间边界，请调整位置或尺寸。',layout_overlap:'模型占地重叠或工位间距不足 2 米，请调整位置。',
@@ -23,6 +26,14 @@ const errors={
   duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
   invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',
   product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已开工或已分配，不能换版。',
+  invalid_plan:'计划完工日期不能早于计划开工日期。',
+  delivery_date:'交付日期应在订单登记日和今天之间。',
+  drawing_duplicate:'同客户、图号、版次的原件已收到，请勿重复上传。',drawing_conflict:'此版次已有不同的原件，请在来图收件箱核对并使用经确认的新版本。',
+  drawing_identity:'客户或图号与目标产品不一致。',drawing_outdated:'新批次须选择已关联适用图纸的有效工艺。',product_identity_locked:'已有文件或工艺时不能变更客户和图号，可从完整档案派生新产品。',
+  signature_required:'请先完成质量会签。',technical_hold:'技术暂停中，请由变更负责人复核并解除后再操作。',
+  inactive_model:'该模型或所属规格已停用，不能继续下载。',bundle_size:'所选原件合计超过 128 MB，请分批下载。',
+  model_size:'通用工程、编程用和仿真用模型支持 64 MB 以内的非空原件，车间展示模型限 10 MB。',
+  stock_consumed:'已扣减的材料或耗材不能按器具归还。',requirement_limit:'本批用量超过上限，请减少下达数量。',
   version_locked:'已提交的版本不可修改，请新建版本。',over_allocated:'下达数量超过订单行剩余数量。',file_size:'请上传 10 MB 以内的非空文件。',
   invalid_name:'文件名中不能有路径。',file_denied:'当前身份不能使用所选文件。',file_damaged:'文件校验失败，请联系管理员。',
   resource_identity:'实物编号、所属规格、计量单位和分类不可变更。',resource_in_use:'请先停用该规格下的实物。',asset_busy:'实物正在使用或领用数量不正确。',
@@ -46,14 +57,18 @@ export class ServiceError extends Error{
 }
 const base='/api/v1';
 export const sitePath=person=>'/workshops/'+encodeURIComponent(person.workshop.id);
-export async function request(path,{method='GET',person,body,binary=false,signal}={}){
+export async function request(path,{method='GET',person,body,binary=false,signal,model}={}){
   const headers={};
   if(person)headers['X-MiniMOM-Scope']=person.scopeRevision;
   if(body)headers['Content-Type']='application/json';
+  if(model){
+    headers['Content-Type']='application/octet-stream';
+    headers['X-MiniMOM-Model']=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(body))));
+  }
   let response;
   try{
     response=await fetch(base+path,{method,headers,credentials:'same-origin',cache:'no-store',
-      body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(16000)]):AbortSignal.timeout(16000)});
+      body:model||(body?JSON.stringify(body):undefined),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(16000)]):AbortSignal.timeout(model||binary?125000:16000)});
   }catch(error){throw new ServiceError(error.name==='TimeoutError'?'timeout':'offline');}
   if(!response.ok){
     const result=await response.json().catch(()=>null);
@@ -81,17 +96,30 @@ export function saveTerminal(value){
 export const logout=()=>request('/session',{method:'DELETE'});
 export const account=async()=>identity(await request('/me'));
 export const revision=p=>request(sitePath(p)+'/revision',{person:p});
+export const previewPage=(p,id,task,page,signal)=>request(sitePath(p)+'/files/'+encodeURIComponent(id)+'/preview/'+page+
+  (task?'?taskId='+encodeURIComponent(task):''),{person:p,signal});
 export async function readWorkspace(p,signal){
   const data=await request(sitePath(p)+'/workspace',{person:p,signal});
   if(data.workshopId!==p.workshop.id||!Number.isSafeInteger(data.revision))throw new ServiceError('scope_changed');
   return data;
 }
 export function commit(p,revision,nonce,command){
+  if(command.kind==='model.upload'&&command.file){
+    const {file,...metadata}=command;
+    return request(sitePath(p)+'/model-originals',{method:'POST',person:p,model:file,body:{revision,nonce,command:metadata}});
+  }
   const suffix=command.kind.endsWith('.upload')?'/uploads':'/commands';
   return request(sitePath(p)+suffix,{method:'POST',person:p,body:{revision,nonce,command}});
 }
 export async function download(person,id,name){
   const blob=await request(sitePath(person)+'/files/'+encodeURIComponent(id),{person,binary:true});
+  saveBlob(blob,name);
+}
+export async function downloadModels(person,ids){
+  const blob=await request(sitePath(person)+'/model-files?ids='+ids.map(encodeURIComponent).join(','),{person,binary:true});
+  saveBlob(blob,'MiniMOM-工程模型.zip');
+}
+function saveBlob(blob,name){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1500);

@@ -10,12 +10,40 @@ const range=(d,ids)=>ids===null?'全部工位':ids.map(id=>lookup(d.stations,id)
 const scope=(d,p)=>p.assignments.length?p.assignments.map(g=>areaName(d,g.areaId)+' · '+range(d,g.stationIds)).join(' / '):
   p.stationIds===null?'全厂 · 全部工位':range(d,p.stationIds);
 const status=p=>tag(p.active?'启用':'已停用',p.active?'ok':'neutral');
-const grants={...rights,'orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录'};
+const grants={...rights,'workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录'};
+export function previewRights(d,roles,byArea){
+  const assigned=new Set(d.roles.filter(r=>roles.includes(r.id)).flatMap(r=>r.grants));
+  return [...assigned].filter(k=>!byArea||!d.factoryRights.includes(k)).sort();
+}
+function describe(d,effective,area,stationIds){
+  if(!effective.length)return hint('暂无有效权限。');
+  const restricted=area&&(d.areas.length>1||stationIds!==null)||stationIds?.length===0;
+  const restrictions=[];
+  if(restricted&&effective.includes('orders.plan'))restrictions.push('新增订单、保存草稿须有全厂范围。');
+  if(stationIds!==null&&effective.includes('layout.edit'))restrictions.push('限工位授权不允许修改整间布局。');
+  if(effective.includes('documents.read')&&!effective.includes('documents.download'))restrictions.push('可按任务或资料授权预览，不能下载原件。');
+  if(!area&&d.areas.length>1&&effective.some(g=>d.factoryRights.includes(g)))restrictions.push('进入单个车间后隐藏全厂管理权限。');
+  return ['业务操作','查阅权限'].map((label,i)=>{
+    const list=effective.filter(k=>Number(k.endsWith('.read')||k==='orders.detail')===i);
+    return list.length?`<div class="fx-grants-list"><strong>${label}</strong><span>${list.map(g=>esc(grants[g]||g)).join('、')}</span></div>`:'';
+  }).join('')+restrictions.map(hint).join('');
+}
+function currentRights(d,p){
+  if(!p.active)return hint('账号停用中，当前没有有效权限。');
+  const groups=p.assignments.length?p.assignments:[p];
+  return groups.map(g=>group(g.areaId?areaName(d,g.areaId):'全厂',range(d,g.stationIds),
+    tag(g.effective.length+' 项','info'),describe(d,g.effective,!!g.areaId,g.stationIds))).join('');
+}
+function preview(d,roles,byArea,all){
+  return describe(d,previewRights(d,roles,byArea),byArea,all?null:[]);
+}
+const previewBox=html=>`<div class="fx-effective"><strong>岗位权限预览</strong><div data-effective aria-live="polite">${html}</div></div>`;
 export function staff(ctx){
   const {d,s}=ctx;
   const visible=d.people.filter(p=>(!s.filter||roleIds(p).includes(s.filter))&&match(s.q,p.name,p.code,p.login,scope(d,p),...roleList(d,p)));
   const count=d.people.filter(p=>p.active).length;
   const p=lookup(d.people,s.id);
+  const changes=p&&d.changes?.filter(e=>e.id===p.id&&e.kind.startsWith('person.'));
   return {
     body:title('users','人员与权限',`${count} 人启用 · ${d.people.filter(p=>roleIds(p).length>1).length} 人兼岗 · ${d.roles.length} 个预置岗位`,
       primary('person.save','新增人员'))+
@@ -26,8 +54,9 @@ export function staff(ctx){
       (p.assignments.length?p.assignments.map(g=>group(areaName(d,g.areaId),range(d,g.stationIds),'',
         bar(...g.roles.map(k=>tag(roleName(d,k),'info'))))).join(''):row('岗位',roleList(d,p).join('、'))+row('授权范围',scope(d,p))))+
       section('shop','默认负责工位','',d.stations.filter(st=>st.ownerId===p.id).map(st=>row(st.code,st.name)).join('')||hint('未分配默认工位'))+
-      section('shield','岗位权限','',roleIds(p).map(id=>group(roleName(d,id),'','',
-        hint(id==='admin'?'管理全厂人员、车间与业务。':lookup(d.roles,id).grants.map(g=>grants[g]||g).join('、')))).join('')),
+      section('shield','有效权限','按授权范围',currentRights(d,p))+
+      (changes?section('history','授权与账号记录',changes.length+' 条',hint('来自最近 100 笔业务操作。')+
+         changes.map(e=>group(e.actor,when(e.at),tag('#'+e.revision),hint(e.description))).join(''),false):''),
       actions:!p.roles.includes('admin')?bar(btn('person.status',p.active?'停用账号':'启用账号',p.id),primary('person.save','编辑人员',p.id,'edit')):''}
   };
 }
@@ -51,15 +80,17 @@ function permissions(d,person){
       ${choices('岗位 · 可多选',roles(grant?.roles||(previous.length?person.roles:[])))}
       ${choices('工位范围',check('all','车间全部工位（含未来新增）','yes',whole)+
         '<div data-stations '+(whole?'hidden':'')+'>'+stations.map(st=>check('stations',st.code,st.id,(grant?.stationIds||previous).includes(st.id))).join('')+'</div>')}
+      ${previewBox(preview(d,grant?.roles||(previous.length?person.roles:[]),true,whole))}
       </div></section>`;
   }).join('');
   return select('accessMode','授权方式',options,all?'factory':legacy?'none':'area',true)+
     `<div class="fx-wide" data-by-area ${all||legacy?'hidden':''}>${hint('勾选参与的车间，分别设置岗位和工位。跨车间切换后仅使用所在车间的权限。')}${blocks}</div>
     <div class="fx-wide" data-by-factory ${all||legacy?'':'hidden'}>${choices('全厂岗位 · 可多选',roles(person?.roles,'globalRoles'))}
-    ${hint('全厂授权涵盖所有车间及后续新增的车间。适用于经营负责人、跨车间计划员等岗位。')}</div>`+
+    ${hint('全厂授权涵盖所有车间及后续新增的车间。适用于经营负责人、跨车间计划员等岗位。')}
+    ${previewBox(preview(d,person?.roles||[],false,all))}</div>`+
     hint('修改人员或授权后，该员工需要重新登录。');
 }
-export function changeDirectory(el,dialog){
+export function changeDirectory(el,dialog,d){
   const grant=el.closest('[data-access]');
   if(el.name==='accessMode'){
     dialog.querySelector('[data-by-area]').hidden=el.value!=='area';
@@ -67,6 +98,12 @@ export function changeDirectory(el,dialog){
   }
   if(grant&&el.name==='all')grant.querySelector('[data-stations]').hidden=el.checked;
   if(grant&&el.name==='areas')grant.querySelector('[data-permissions]').hidden=!el.checked;
+  if(['roles','globalRoles','all','accessMode'].includes(el.name)){
+    const container=grant||dialog.querySelector('[data-by-factory]');
+    const roles=[...container.querySelectorAll('input[name=roles]:checked,input[name=globalRoles]:checked')].map(el=>el.value);
+    const all=grant?grant.querySelector('[name=all]').checked:dialog.querySelector('[name=accessMode]').value==='factory';
+    container.querySelector('[data-effective]').innerHTML=preview(d,roles,!!grant,all);
+  }
 }
 function readPerson(form){
   const {name,code,login,password,accessMode}=data(form);

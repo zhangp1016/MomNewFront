@@ -52,8 +52,10 @@ export const fileTypes={drawing:'图纸',route:'工艺路线',program:'加工程
 export const resourceTypes={machine:'制造设备',fixture:'工装夹具',toolAssembly:'刀具与刀柄',material:'材料与毛坯',gauge:'检测与量具'};
 export const versionStates={draft:'草稿',submitted:'待审核',approved:'待发布',returned:'已退回',published:'已发布',archived:'已停用'};
 export const stateTag=state=>tag(versionStates[state],({published:'ok',submitted:'warn',approved:'info',returned:'danger'})[state]);
-export const purposes={display:'展示',cam:'CAM 编程','nc-simulation':'数控仿真'};
-export function filesHtml(ctx,files){
+export const purposes={engineering:'通用工程',cam:'编程用','nc-simulation':'仿真用',display:'车间展示'};
+export const previewable=f=>['drawing','route','process','inspection','fixture'].includes(f.kind)&&/\.(pdf|png|jpe?g|tiff?|webp|bmp|txt|md|csv)$/i.test(f.name);
+export function filesHtml(ctx,files,taskId=''){
   return files.map(f=>group(f.name,[fileTypes[f.kind],f.version,formatSize(f.size)].join(' · '),
-    ctx.can('documents.download')?btn('download','下载',f.id,'download','ui-link',f.name):tag('资料信息'),'' )).join('')||hint('暂无可查看的文件');
+    bar(previewable(f)&&(taskId||ctx.can('engineering.read'))&&link('preview-file','预览',f.id,taskId),
+      ctx.can('documents.download')?btn('download','下载',f.id,'download','ui-link',f.name):!previewable(f)&&tag('资料信息')),'' )).join('')||hint('暂无可查看的文件');
 }

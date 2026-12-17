@@ -28,6 +28,17 @@ class Scope:
     display_name: str | None = None
 
 
+FACTORY_RIGHTS = {"people.manage", "workshop.edit", "audit.read"}
+
+
+def area_rights(grant, account, member) -> set[str]:
+    # Existing V0.80 employees keep their pre-migration ceiling until explicitly re-authorized.
+    rights = set(grants_for(grant.roles))
+    if account.roles:
+        rights.intersection_update(member.grants)
+    return rights - FACTORY_RIGHTS
+
+
 async def resolve(
     db: AsyncSession,
     member: Membership,
@@ -81,11 +92,7 @@ async def resolve(
         ensure(selected in target, "area_denied", 403)
     grant = assignments.get(selected)
     roles = tuple(grant.roles if grant else account.roles)
-    rights = set(grants_for(grant.roles) if grant else member.grants)
-    if grant and account.roles:
-        # V0.80 employees keep their pre-migration grant ceiling until the
-        # administrator explicitly saves new per-area assignments.
-        rights.intersection_update(member.grants)
+    rights = area_rights(grant, account, member) if grant else set(member.grants)
     allowed = grant.station_ids if grant else legacy_stations
     full = allowed is None
     if selected:
@@ -96,7 +103,7 @@ async def resolve(
         stations = frozenset(s for s in sids if full or s in allowed)
         if full and len(directory) == 1:
             stations = None
-        rights.difference_update({"people.manage", "workshop.edit", "audit.read"})
+        rights.difference_update(FACTORY_RIGHTS)
     else:
         stations = legacy_stations
     display = next((a.name for a in directory if a.id == selected), None)

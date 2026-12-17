@@ -35,7 +35,9 @@ def check_request(request: Request, settings: Settings) -> None:
         raise Problem(414, "request_too_long")
     if request.method == "POST":
         # Limit login, typed business commands and immutable uploads independently.
-        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        model = request.url.path.endswith("/model-originals")
+        expected = "application/octet-stream" if model else "application/json"
+        if headers.get("content-type", "").split(";")[0].strip().lower() != expected:
             raise Problem(415, "json_required")
         length = headers.get("content-length", "")
         path = request.url.path
@@ -46,6 +48,8 @@ def check_request(request: Request, settings: Settings) -> None:
             limit = 128 * 1024
         elif path.endswith("/uploads"):
             limit = 15 * 1024 * 1024
+        elif model:
+            limit = 64 * 1024 * 1024
         if not length.isascii() or not length.isdigit() or len(length) > 8 or int(length) > limit:
             raise Problem(413, "body_limit")
 
@@ -71,7 +75,9 @@ def install_http(app: FastAPI, settings: Settings, preview: bool) -> None:
         reason = None
         try:
             check_request(request, settings)
-            async with asyncio.timeout(7):
+            transfer = request.url.path.endswith(("/model-originals", "/model-files"))
+            timeout = 120 if transfer else 14 if "/preview/" in request.url.path else 7
+            async with asyncio.timeout(timeout):
                 response = await call_next(request)
         except Problem as error:
             response = failure(request, error.status, error.code)

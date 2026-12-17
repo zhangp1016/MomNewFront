@@ -1,11 +1,13 @@
+import {routePanel} from './shop-view.js';
 import {orderStates} from '../services/order-query.js';
 import {machineDrawer} from '../components/machine-drawer.js';
 import {shortcut} from '../assistant/surface.js';
 import {field} from '../detail-cards.js';
-import {btn,esc,icon,link,listOptions,primary} from './ui.js';
+import {btn,esc,hint,icon,link,listOptions,primary} from './ui.js';
 import {pauseReason,stationInfo,workStatus} from './station-data.js';
 
 export function taskOptions({work,task,stage}){
+  if(task?.state==='completed')work=[task,...work];
   const batches=work.map(t=>t.batchNo);
   const repeated=new Set(batches).size!==work.length;
   return listOptions(work.map(t=>[t.id,[t.batchNo,repeated?'第 '+t.step+' 道 '+t.name:'',t===task?stage:workStatus(t)]
@@ -16,9 +18,14 @@ export function stationSource(ctx,{manual,asset}){
   return manual?'人工记录':'未接入采集'+(ctx.can('resources.read')?' · '+(asset?.code||'未绑定'):'');
 }
 
+export const missingTask='原工序已变更或不在当前授权范围，请重新选择。';
+export function occupation({occupied,task}){
+  if(!occupied)return '';
+  return hint('查看 '+task.batchNo+' · '+task.name+'，工位'+(occupied.technicalHold?'技术暂停':occupied.state==='running'?'正在加工':'已暂停')+' '+occupied.batchNo+' · '+occupied.name);
+}
 function chooseWork(info){
   const {work}=info;
-  if(work.length<2)return '';
+  if(work.length+(info.task?.state==='completed'?1:0)<2)return '';
   return `<label class="fx-task-picker"><span>批次 · ${work.length}</span><select data-station-task aria-label="选择工位任务">
     ${taskOptions(info)}</select></label>`;
 }
@@ -38,6 +45,8 @@ const badge=label=>`<span class="pill" data-state="${esc(label)}">${esc(label)}<
 
 export function stationDrawer(ctx,station){
   const info=stationInfo(ctx,station,ctx.s.taskId);
+  if(info.missing)return {title:'工位任务',ref:station.code,symbol:'warning',body:hint(missingTask),
+    actions:btn('locate','查看当前工位',station.id)};
   const {manual,task,transfer,issues,order,plantOrder}=info;
   const source=stationSource(ctx,info);
   const others=issues.filter(issue=>issue!==task);
@@ -48,7 +57,7 @@ export function stationDrawer(ctx,station){
   const body=machineDrawer({kind:station.type,name:station.name,runtime:runtime(manual),source},{
     status:{operation:operationOf(info),operator:task?.operator||'待分配',
       order:order&&{...order,state:orderStates[order.state]||'—'}},
-    badge,showTasks:ctx.can('tasks.read'),picker:chooseWork(info),taskExtra,
+    badge,showTasks:ctx.can('tasks.read'),picker:occupation(info)+chooseWork(info),taskExtra:taskExtra+routePanel(ctx,info),
     orderSummary:task?.orderNo||'无关联',
     orderLabel:o=>o.good+' / '+o.quantity+' 件',
     progress:o=>`<progress aria-label="订单合格" value="${o.good}" max="${o.quantity||1}"></progress>`,
@@ -58,6 +67,6 @@ export function stationDrawer(ctx,station){
     emptyOrder:!task?'当前设备暂无关联订单':plantOrder?'此订单涉及其他车间，可切到全厂查看完整订单。':'当前仅可查看本工位的任务信息。'
   });
   return {title:manual?'检验工位详情':'设备详情',symbol:manual?'shield':'machine',ref:station.code,
-    body:body+shortcut('核对工位状态',station.code+' 能接下一批吗？'),
+    body:(info.pose?.placed===false?hint('工位待摆放，暂不能在场景中定位。'):'')+body+(ctx.s.origin?link('business-back','返回'+ctx.s.origin.label):'')+shortcut('核对工位状态',station.code+' 能接下一批吗？'),
     actions:orderAction(info)+primary('monitor',manual?'检验工位全景':'设备全景监控',station.id,'external')};
 }

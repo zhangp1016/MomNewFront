@@ -84,7 +84,7 @@ export function createMonitor(s,render){
       case 'eq-issue':s.taskId=id;options.tab='events';options.filter='pending';break;
       case 'eq-filter':options.filter=id;break;
       case 'eq-list':options.history=id==='history';break;
-      case 'eq-job':s.taskId=id;options.history=false;break;
+      case 'eq-job':s.taskId=id;s.routeBatch='';options.history=false;break;
       default:return model.click(action,id);
     }
     render();

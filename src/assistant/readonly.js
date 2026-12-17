@@ -50,12 +50,16 @@ function orderResult({item,asOf},person,q){
 
 // An answer belongs to the newly checked identity. Never read a new server
 // session using the previous account's selected record.
-export async function askApi({api,person,orderId,options,view,queryTransfers},q,anchor,signal){
+export async function askApi({api,person,orderId,options,view,queryTransfers,business},q,anchor,signal){
   if(prohibited(q))return boundary();
   if(invalidQuantity(q))return status('请核对件数','用完整的正整数表示本次需要的件数。');
-  if(/草稿|提交|填表|预填|登记来图|创建订单/.test(q))return status('当前入口仅支持查询','业务编辑需进入已授权的原业务流程。');
   const fresh=await api.me(signal);
   if(!isSame(person,fresh))return {reset:true};
+  if(business&&!/提交|直接登记/.test(q)){
+    const response=await business(fresh,q,signal,orderId||anchor);
+    if(response)return response;
+  }
+  if(/草稿|提交|填表|预填|登记来图|创建订单/.test(q))return status('当前入口仅支持查询','业务编辑需进入已授权的原业务流程。');
   if(queryTransfers&&/交接|待转出|待接收/.test(q)){
     if(!canRead(fresh,'operator'))return denied();
     if(/帮我|替我|确认接收|确认转出|复核并重发/.test(q))return status('交接需要现场核对','请清点实物后在交接单中办理。');
