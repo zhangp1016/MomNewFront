@@ -6,7 +6,7 @@ export const orderStates={
   ready:'待开工',inProgress:'生产中',blocked:'受阻',pendingInspection:'待判定',completed:'已完成',delivered:'已交付'
 };
 export const metrics=['open','prepare','due','exception','complete'];
-function matchesMetric(row,metric){
+export function matchesMetric(row,metric){
   if(metric==='all') return true;
   if(metric==='open') return row.stage!=='delivered';
   if(metric==='prepare'&&row.order.items) return row.order.items.some(item=>!item.processVersionId);

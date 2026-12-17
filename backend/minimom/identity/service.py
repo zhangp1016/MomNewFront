@@ -135,6 +135,8 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
     if not record:
         raise Problem(401, "session_required")
     person, shop, member = record
+    from ..factory.files import allowed_files
+
     today = business_date or datetime.now(ZoneInfo(shop.timezone)).date().isoformat()
     return Actor(
         person.id,
@@ -145,5 +147,5 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
         today,
         frozenset(member.grants),
         None if member.station_ids is None else frozenset(member.station_ids),
-        frozenset(member.file_ids),
+        await allowed_files(session, member),
     )

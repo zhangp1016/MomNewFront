@@ -1,0 +1,234 @@
+// Drive our own loopback process using an isolated file or a dedicated empty PostgreSQL UI test DB.
+import assert from 'node:assert/strict';
+import {spawn,execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import {createServer} from 'node:net';
+import {resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
+const cwd=resolve('backend');
+const shots=resolve(cwd,'.local/factory-ui');
+const python=resolve(cwd,'.venv/bin/python');
+await mkdir(shots,{recursive:true});
+const pg=process.env.MINIMOM_UI_TEST_POSTGRES_URL;
+if(pg){
+  const url=new URL(pg);
+  assert.equal(url.protocol,'postgresql+asyncpg:');
+  assert.match(url.pathname,/^\/minimom_test_ui_[a-z0-9_]+$/);
+  assert.ok(['localhost','127.0.0.1',''].includes(url.hostname));
+  assert.ok([...url.searchParams.keys()].every(k=>k==='host'||k==='port'));
+  assert.ok(url.searchParams.getAll('host').every(host=>host.startsWith('/')));
+}
+const temp=await mkdtemp(resolve(cwd,'.local/browser-'));
+const socket=createServer();
+socket.listen(0,'127.0.0.1');
+await once(socket,'listening');
+const port=socket.address().port;
+socket.close();await once(socket,'close');
+const base='http://127.0.0.1:'+port;
+const env={...process.env,MINIMOM_ENVIRONMENT:'local',MINIMOM_PUBLIC_ORIGIN:base,MINIMOM_DATABASE_URL:pg||'sqlite+aiosqlite:///'+temp+'/ui.db'};
+const run=['-m','minimom'];
+const secret='ui-'+randomUUID();
+let service,browser,page;
+const errors=[];
+const snap=async name=>{if(process.env.FACTORY_SCREENSHOTS)await page.screenshot({path:resolve(shots,name+'.png')});};
+async function verify(){
+  execFileSync(python,[...run,'migrate'],{cwd,env});
+  service=spawn(python,[...run,'serve','--port',String(port),'--web'],{cwd,env,stdio:['ignore','ignore','pipe']});
+  let diagnostic='';
+  service.stderr.on('data',part=>{diagnostic=(diagnostic+part).slice(-1800);});
+  for(let attempt=0;;attempt++){
+    if(service.exitCode!==null||attempt>120)throw Error(diagnostic||'Server failed to start.');
+    if(await fetch(base+'/health/ready').then(r=>r.ok,()=>false))break;
+    await delay(100);
+  }
+  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,
+    args:['--enable-unsafe-swiftshader','--disable-background-networking','--disable-extensions']});
+  const newPage=async()=>{
+    const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',reducedMotion:'reduce'});
+    const p=await context.newPage();
+    p.setDefaultTimeout(9500);
+    p.on('pageerror',error=>errors.push(error.message));
+    p.on('console',msg=>{if(msg.type()==='error'&&!msg.text().includes('401'))console.log(msg.text().slice(0,220));});
+    return p;
+  };
+  page=await newPage();
+  const q=selector=>page.locator(selector);
+  const click=async (a,area='',id='')=>q(area+' [data-do="'+a+'"]'+(id?'[data-id="'+id+'"]':'')).filter({visible:true}).first().click();
+  const view=id=>click('view','nav',id);
+  const fill=async values=>{
+    for(const [name,value] of Object.entries(values))await q('form:visible [name="'+name+'"]').first().fill(String(value));
+  };
+  const edit=async values=>{
+    await fill(values);
+    const response=page.waitForResponse(r=>/\/(commands|uploads)$/.test(r.url()));
+    await q('.fx-modal [type=submit]').click();
+    const result=await response;
+    const payload=await result.json();
+    assert.equal(result.status(),200,JSON.stringify(payload).slice(0,150));
+    await q('.fx-modal').waitFor({state:'hidden'});
+    await q('.fx-toast').filter({hasText:new RegExp('^已保存 · 修订 '+payload.revision+'$')}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('.fx-modal').open);
+  };
+  await page.goto(base);
+  await q('.fx-login').waitFor();
+  await snap('01-setup');
+  await fill({password:secret,repeat:secret});
+  await q('.fx-login [type=submit]').click();
+  await click('station.template');await edit({});
+  await q('.workshop-info').waitFor();
+  await q('#world canvas, .fx-map').first().waitFor({timeout:25000});
+  await delay(850);
+  await snap('02-workshop');
+  console.log('Workshop rendering:',await q('#world canvas:visible').count()?'WebGL':'plan',errors);
+  await click('account');await click('view','.fx-menu','staff');
+  await click('person.save');
+  await fill({name:'张师傅',code:'G008',login:'zhang',password:secret});
+  await q('[name=roles][value=operator]').check();await q('[name=roles][value=quality]').check();
+  await q('[name=stations]').first().check();
+  await edit({});
+  await q('.fx-drawer').getByText('张师傅').first().waitFor();
+  await snap('03-personnel');
+  const manager=page;
+  page=await newPage();
+  await page.goto(base);
+  await fill({login:'zhang',password:secret});
+  await q('.fx-login [type=submit]').click();
+  await q('.fx-stats').waitFor();
+  assert.equal(await q('.fx-stats strong').first().innerText(),'1');
+  assert.equal(await q('.fx-menu [data-id=staff]').count(),0);
+  await page.keyboard.press('Control+k');
+  await q('.fx-quick input').fill('CNC-02');
+  assert.equal(await q('.fx-quick [role=option]').count(),0);
+  await q('.fx-quick input').fill('CNC-01');
+  await page.keyboard.press('Enter');
+  await q('.fx-drawer').getByText('CNC-01',{exact:true}).waitFor();
+  const employee=page;
+  page=manager;
+  await click('person.status');
+  await edit({});
+  await q('.fx-drawer').getByText('已停用').first().waitFor();
+  await employee.reload();await employee.locator('.fx-login').waitFor();
+  await employee.context().close();
+  await view('products');await click('product.save');
+  await edit({code:'PL-10',name:'安装连接板',category:'连接件',material:'铝合金',customer:'启航精密',drawingNo:'DWG-10'});
+  await click('file.upload');
+  await q('[name=file]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 A.1')});
+  await edit({version:'A.1'});
+  await click('version.new');
+  await q('[name=files]').check();
+  await edit({version:'A.1',drawing:'A',step:'精铣'});
+  for(const action of ['submit','approve','publish']){
+    await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
+  }
+  await q('.fx-drawer').getByText('已发布').first().waitFor();
+  await snap('04-product');
+  await view('resources');await click('resource.save');
+  await q('[name=type]').selectOption('material');
+  await edit({name:'铝合金方坯',code:'AL-01',unit:'件'});
+  await click('asset.new');await edit({code:'B-AL01',source:'自购',location:'原料架',quantity:50});
+  await q('.fx-drawer').getByText('B-AL01',{exact:true}).waitFor();
+  await snap('05-resource');
+  await view('orders');await click('order.create');
+  await edit({number:'SO-010',customer:'启航精密',due:'2027-01-06',quantity:5});
+  await click('batch.dispatch');
+  await edit({number:'L-01'});
+  await q('.fx-drawer').getByText('L-01',{exact:false}).first().waitFor();
+  await snap('06-order');
+  await click('open-product');
+  await click('version.copy');
+  await edit({version:'A.2',drawing:'B'});
+  for(const action of ['submit','approve','publish']){
+    await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
+  }
+  await click('quick');
+  await q('.fx-quick input').fill('SO-010');
+  await page.keyboard.press('Enter');
+  await click('batch.change');
+  await edit({reason:'更新工艺图版'});
+  await q('.fx-drawer').getByText('工艺 A.2 · 图版 B',{exact:true}).waitFor();
+  await click('open-task');
+  await click('task.act');await edit({});
+  await click('task.use');await edit({quantity:5});
+  await q('.fx-drawer').getByText('B-AL01',{exact:true}).waitFor();
+  await click('task.report');await edit({quantity:5});
+  await q('.fx-drawer').getByText('待判定').first().waitFor();
+  await snap('07-tasks');
+  await click('view','.fx-main','quality');
+  await q('.fx-records tr[data-do]').filter({hasText:'L-01'}).click();
+  await q('.fx-drawer').getByText('批次详情',{exact:true}).waitFor();
+  for(const action of ['pass','release','ship']){
+    await q('[data-do="batch.decide"][data-extra="'+action+'"]').click();
+    if(action==='pass'){
+      await click('add-measure','.fx-modal');
+      await fill({feature:'孔径',value:'20.010',lower:'19.98',upper:'20.02'});
+    }
+    if(action==='ship'){
+      await fill({quantity:6});
+      assert.equal(await q('[data-shipment]').innerText(),'可交 5 件，还差 1 件。');
+      assert.equal(await q('.fx-modal form').evaluate(form=>form.checkValidity()),false);
+    }
+    await edit({quantity:5});
+  }
+  await click('open-order');
+  await q('.fx-drawer').getByText('已交付').first().waitFor();
+  await page.reload();
+  await view('orders');
+  await q('[data-action="order"]').first().click();
+  await q('.fx-drawer .fx-line').filter({hasText:'已放行 / 已交付'}).getByText('5 / 5 件',{exact:true}).waitFor();
+  assert.match(await q('.fx-drawer').innerText(),/已交付\s*5 件/);
+  await q('.fx-history summary').click();
+  await q('.fx-result').getByText('20.010 mm',{exact:true}).waitFor();
+  await q('.fx-history summary').click();
+  const selected=q('.cockpit-card[data-selected=true]');
+  assert.ok(await selected.evaluate(el=>{
+    const frame=el.closest('.cockpit-scroll').getBoundingClientRect(),card=el.getBoundingClientRect();
+    return card.left>=frame.left-1&&card.right<=frame.right+1;
+  }),'Opening a drawer must keep the selected order visible');
+  await q('.ask-launch').click();
+  await q('.ask-compose textarea').fill('这单还能发 1 件吗？');
+  await q('.ask-compose button').click();
+  await q('.ask-card').filter({hasText:'可交 0 件'}).first().waitFor();
+  await snap('11-assistant');
+  await q('[aria-label="关闭助手"]').click();
+  await click('theme');
+  await snap('08-delivery');
+  await page.setViewportSize({width:390,height:844});
+  await snap('09-mobile');
+  await click('close','.fx-drawer');
+  await view('resources');
+  assert.match(await q('.fx-main').innerText(),/45 件可用/);
+  assert.ok(await q('.fx-records').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Narrow-screen records must fit the viewport');
+  await snap('10-mobile-resources');
+  await click('account');await click('password');
+  const nextSecret='ui-'+randomUUID();
+  await fill({previous:secret,password:nextSecret,repeat:nextSecret});
+  await q('.fx-modal [type=submit]').click();
+  await q('.fx-login').waitFor();
+  await fill({login:'admin',password:nextSecret});
+  await q('.fx-login [type=submit]').click();
+  await view('orders');
+  await q('[data-action="order"]').first().click();
+  await q('.fx-history summary').click();
+  await q('.fx-result').getByText('20.010 mm',{exact:true}).waitFor();
+  await click('account');await click('exit');
+  await q('.fx-login').waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('PASS: setup, permissions, scoped search, revocation, files, approval, change, stock, work, measurements, shipment, reload, mobile, password and logout.');
+}
+try{await verify();}
+catch(error){
+  console.log('Browser errors:',errors);
+  if(page&&!page.isClosed()){
+    await snap('failure').catch(()=>{});
+    console.log((await page.locator('body').innerText()).slice(-700));
+  }
+  throw error;
+}finally{
+  await browser?.close();
+  if(service&&service.exitCode===null){const exit=once(service,'exit');service.kill();await exit;}
+  await rm(temp,{recursive:true,force:true});
+}

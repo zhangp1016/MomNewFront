@@ -1,0 +1,147 @@
+from typing import Annotated, Literal
+
+from pydantic import Field
+from sqlalchemy import select
+
+from .context import Action, Job
+from .fields import Code, Count, Day, Id, Name, Note, ensure
+from .tables import Asset, Calibration, Resource, ResourceModel, Task, Usage
+
+
+class SaveResource(Action):
+    right = "resources.edit"
+    kind: Literal["resource.save"]
+    id: Id | None = None
+    code: Code
+    name: Name
+    type: Literal["machine", "fixture", "toolAssembly", "gauge", "material"]
+    unit: Annotated[Name, Field(max_length=16)]
+    specification: Note = ""
+    active: bool = True
+
+    async def execute(self, job: Job):
+        if self.id:
+            spec = await job.get(Resource, self.id)
+            ensure(spec.kind == self.type and spec.unit == self.unit, "resource_identity")
+            if not self.active:
+                asset = await job.db.scalar(
+                    select(Asset.id).where(Asset.resource_id == spec.id, Asset.active)
+                )
+                ensure(not asset, "resource_in_use")
+        else:
+            spec = Resource(workshop_id=job.shop, kind=self.type, unit=self.unit)
+        spec.code = self.code
+        spec.name = self.name
+        spec.specification = self.specification
+        spec.active = self.active
+        await job.put(spec)
+        return spec.id, f"资源规格 {spec.code} · {spec.name}"
+
+
+class SaveAsset(Action):
+    right = "assets.edit"
+    kind: Literal["asset.save"]
+    id: Id | None = None
+    resourceId: Id
+    code: Code
+    stationId: Id | None = None
+    source: Name
+    location: Name
+    quantity: Count = 1
+    active: bool = True
+
+    async def execute(self, job: Job):
+        spec = await job.get(Resource, self.resourceId)
+        ensure(spec.active, "resource_disabled")
+        if self.id:
+            asset = await job.get(Asset, self.id)
+            ensure(asset.resource_id == spec.id and asset.code == self.code, "resource_identity")
+            busy = await job.db.scalar(
+                select(Usage.id).where(Usage.asset_id == asset.id, Usage.ended_at.is_(None))
+            )
+            ensure(not busy, "asset_busy")
+            if (
+                spec.kind == "machine"
+                and asset.station_id
+                and (not self.active or self.stationId != asset.station_id)
+            ):
+                pending = await job.db.scalar(
+                    select(Task.id).where(
+                        Task.station_id == asset.station_id, Task.state.in_(["running", "blocked"])
+                    )
+                )
+                ensure(not pending, "station_in_use")
+        else:
+            ensure(spec.kind == "material" or self.quantity == 1, "single_asset", 422)
+            asset = Asset(workshop_id=job.shop, code=self.code, resource_id=spec.id, balance=self.quantity)
+        if self.stationId:
+            await job.station(self.stationId)
+            if self.active and spec.kind == "machine":
+                other = await job.db.scalar(
+                    select(Asset.id)
+                    .join(Resource)
+                    .where(
+                        Resource.kind == "machine",
+                        Asset.station_id == self.stationId,
+                        Asset.active,
+                        Asset.id != self.id,
+                    )
+                )
+                ensure(not other, "machine_bound")
+        asset.source = self.source
+        asset.location = self.location
+        asset.station_id = self.stationId
+        asset.active = self.active
+        await job.put(asset)
+        return asset.id, f"{spec.code} · {asset.code} · {asset.location}"
+
+
+class Calibrate(Action):
+    right = "gauges.calibrate"
+    kind: Literal["gauge.calibrate"]
+    id: Id
+    validUntil: Day
+    certificate: Name
+
+    async def execute(self, job: Job):
+        asset = await job.get(Asset, self.id)
+        spec = await job.get(Resource, asset.resource_id)
+        ensure(asset.active and spec.kind == "gauge", "not_a_gauge")
+        ensure(self.validUntil >= job.actor.business_date, "invalid_expiry")
+        job.db.add(
+            Calibration(
+                workshop_id=job.shop,
+                asset_id=asset.id,
+                certificate=self.certificate,
+                valid_until=self.validUntil,
+                inspector=job.actor.person_id,
+            )
+        )
+        asset.valid_until = self.validUntil
+        return asset.id, f"校准 {asset.code} · {self.certificate} · 有效至 {self.validUntil}"
+
+
+class RevokeModel(Action):
+    right = "resources.edit"
+    kind: Literal["model.revoke"]
+    id: Id
+
+    async def execute(self, job: Job):
+        model = await job.get(ResourceModel, self.id)
+        ensure(model.validation != "revoked", "invalid_state")
+        model.validation = "revoked"
+        return model.id, f"停用模型 {model.version} · {model.target}"
+
+
+async def available(job: Job, asset: Asset, spec: Resource, station_id: str, quantity: int):
+    ensure(asset.resource_id == spec.id and spec.active and asset.active, "invalid_asset")
+    ensure(asset.station_id in (None, station_id), "wrong_station")
+    if spec.kind == "gauge":
+        ensure(asset.valid_until and asset.valid_until >= job.actor.business_date, "gauge_overdue")
+    if spec.kind == "material":
+        ensure(asset.balance >= quantity, "stock_shortage")
+    else:
+        busy = await job.db.scalar(
+            select(Usage.id).where(Usage.asset_id == asset.id, Usage.ended_at.is_(None))
+        )
+        ensure(not busy and quantity == 1, "asset_busy")

@@ -137,7 +137,7 @@ export function renderCockpit(orders,options,ui){
   const hasFilters=filter!=='全部'||stageFilter!=='all'||metric!=='all'||Boolean(customer);
   return `<header class="page-title">
       <div><h1>订单履约驾驶舱</h1><p>${remote?'车间授权范围 · '+scopeCount+' 单':scopeCount===total?'跟踪生产进度、交期风险与交付情况':'指标按当前筛选统计 · '+scopeCount+' 单'}</p></div>
-      ${remote?`<span class="api-locked">业务日期 ${isoDay(today)}</span>`:`<div class="cockpit-actions">${shortcut('生产摘要','查看今日生产关注')}<button class="ui-secondary" data-action="quality-queue" title="查看全部订单的质量与异常待办">${icon('shield')}质量待办 <b>${model.qualityCount}</b></button>
+      ${remote?(ui.actions??`<span class="api-locked">业务日期 ${isoDay(today)}</span>`):`<div class="cockpit-actions">${shortcut('生产摘要','查看今日生产关注')}<button class="ui-secondary" data-action="quality-queue" title="查看全部订单的质量与异常待办">${icon('shield')}质量待办 <b>${model.qualityCount}</b></button>
       <button class="ui-primary cockpit-new" data-action="new-order">${icon('plus')}新增订单</button></div>`}
     </header>
     <section class="cockpit-kpis" aria-label="订单指标">${controls.map(([id,label,symbol])=>`

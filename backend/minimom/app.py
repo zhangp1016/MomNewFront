@@ -5,14 +5,17 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .config import API, ROOT, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
 from .errors import Problem
+from .factory import accounts, commands, files, read
+from .factory.tables import Workspace
 from .http import install_http
 from .identity.api import Principal
 from .identity.api import router as identity
@@ -21,7 +24,10 @@ from .reads import Gateway, routes
 
 
 def create_app(settings: Settings | None = None, *, readers: Mapping[str, Reader] | None = None) -> FastAPI:
-    return _compose(settings or Settings(), readers or {})
+    if readers is not None:
+        return _compose(settings or Settings(), readers)
+    provider = read.FactoryReader()
+    return _compose(settings or Settings(), dict.fromkeys(MODULES, provider), factory=True)
 
 
 def create_preview(port: int = 8101, *, web: bool = False) -> FastAPI:
@@ -32,7 +38,7 @@ def create_preview(port: int = 8101, *, web: bool = False) -> FastAPI:
     return _compose(preview_settings(port, web), dict.fromkeys(MODULES, sample), sample=sample)
 
 
-def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None) -> FastAPI:
+def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, factory=False) -> FastAPI:
     db = Database(settings)
     preview = sample is not None
 
@@ -48,7 +54,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None) 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.1.0",
+        version="0.80.0",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -58,6 +64,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None) 
     app.state.database = db
     app.state.settings = settings
     app.state.preview = preview
+    app.state.factory = factory
     app.state.sample_date = sample.date if preview else None
     app.state.gateway = Gateway(db, readers)
 
@@ -81,23 +88,47 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None) 
     async def capabilities(request: Request, actor: Principal) -> dict:
         if request.query_params:
             raise Problem(422, "invalid_query")
+        connected = True
+        if factory:
+            async with db.sessions() as session:
+                connected = (
+                    await session.scalar(
+                        select(Workspace.workshop_id).where(Workspace.workshop_id == actor.workshop_id)
+                    )
+                    is not None
+                )
         return {
             "mode": "preview" if preview else "service",
             "reads": {
-                op: action.module in readers for op, action in READS.items() if action.grant in actor.grants
+                op: connected and action.module in readers
+                for op, action in READS.items()
+                if action.grant in actor.grants
             },
-            "businessWrites": False,
+            "businessWrites": factory
+            and connected
+            and any(not right.endswith(".read") and right != "orders.detail" for right in actor.grants),
             "assistant": {"mode": "client-rules", "modelConnected": False},
         }
 
     app.include_router(identity)
     app.include_router(routes())
+    if factory:
+        app.include_router(accounts.router)
+        app.include_router(read.router)
+        app.include_router(commands.router)
+        app.include_router(files.router)
     original = app.openapi
 
     def spec():
         if not app.openapi_schema:
             schema = contracts().document(original(), API, settings.cookie)
+            for path, methods in schema["paths"].items():
+                if path.startswith(API + "/workshops/"):
+                    for method in methods.values():
+                        method["security"] = [{"session": []}]
             schema["paths"][API + "/capabilities"]["get"]["security"] = [{"session": []}]
+            if factory:
+                schema["paths"][API + "/account/password"]["post"]["security"] = [{"session": []}]
             app.openapi_schema = schema
         return app.openapi_schema
 
@@ -115,5 +146,9 @@ def mount_ui(app: FastAPI) -> None:
     app.mount("/assets", StaticFiles(directory=build / "assets"), name="assets")
 
     @app.get("/", include_in_schema=False)
-    async def ui() -> FileResponse:
+    async def ui():
+        if app.state.factory:
+            return HTMLResponse(
+                index.read_text().replace("</head>", '<meta name="minimom-service" content="factory"></head>')
+            )
         return FileResponse(index, media_type="text/html")

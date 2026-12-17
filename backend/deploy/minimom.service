@@ -1,0 +1,21 @@
+[Unit]
+Description=MiniMOM manufacturing workspace
+After=network-online.target
+
+[Service]
+Type=simple
+User=minimom
+Group=minimom
+WorkingDirectory=/opt/minimom/backend
+EnvironmentFile=/etc/minimom/service.env
+ExecStart=/opt/minimom/backend/.venv/bin/python -m minimom serve --port 8100 --web
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

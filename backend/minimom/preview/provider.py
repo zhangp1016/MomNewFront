@@ -10,9 +10,9 @@ from ..errors import Problem
 from ..identity.service import Actor
 from ..identity.tables import Membership, Person, Workshop
 from ..modules import GRANTS, Query
+from ..order_queries import order_rows, visible
+from ..paging import Pager
 from ..reads import MATCH
-from .orders import order_rows, visible
-from .paging import Pager
 
 
 def _hide_files(actor: Actor, item: dict) -> None:

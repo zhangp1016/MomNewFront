@@ -53,6 +53,10 @@ async def sign_in(request: Request, data: SignIn) -> Response:
             await end_session(session, previous, request_id)
     if not token:
         raise Problem(401, "ticket_rejected")
+    return session_cookie(settings, token, ttl)
+
+
+def session_cookie(settings, token: str, ttl: int) -> Response:
     result = Response(status_code=204)
     result.set_cookie(
         settings.cookie,
@@ -72,6 +76,10 @@ async def sign_out(request: Request) -> Response:
     settings = state.settings
     async with state.database.transaction() as session:
         await end_session(session, request.cookies.get(settings.cookie, ""), request.state.request_id)
+    return clear_cookie(settings)
+
+
+def clear_cookie(settings) -> Response:
     result = Response(status_code=204)
     result.delete_cookie(
         settings.cookie,

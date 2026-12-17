@@ -1,5 +1,5 @@
-from ..identity.service import Actor
-from ..modules import Query
+from .identity.service import Actor
+from .modules import Query
 from .paging import Pager
 
 RISK_CODES = {"due": {"overdue", "late", "dueSoon"}, "exception": {"blocked", "hold", "review", "trace"}}

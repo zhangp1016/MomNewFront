@@ -1,0 +1,199 @@
+from typing import Annotated, Literal
+
+from pydantic import Field
+from sqlalchemy import select
+
+from ..identity.tables import Workshop
+from .accounts import create_staff, encode, revoke
+from .context import Action, Job
+from .fields import Code, Id, Login, Name, Password, ensure
+from .roles import ROLES, grants_for
+from .tables import Asset, Station, Task
+
+
+class SavePerson(Action):
+    right = "people.manage"
+    kind: Literal["person.save"]
+    id: Id | None = None
+    code: Code
+    name: Name
+    login: Login
+    roles: Annotated[list[Id], Field(min_length=1, max_length=9)]
+    stationIds: Annotated[list[Id], Field(max_length=200)] | None
+    password: Password | None = None
+
+    async def execute(self, job: Job):
+        ensure(
+            set(self.roles) <= ROLES.keys() and len(set(self.roles)) == len(self.roles), "invalid_roles", 422
+        )
+        if self.stationIds is not None:
+            ensure(len(set(self.stationIds)) == len(self.stationIds), "duplicate_station", 422)
+            for sid in self.stationIds:
+                await job.station(sid)
+        if not self.id:
+            ensure(self.password, "password_required", 422)
+            person, _, _ = await create_staff(
+                job.db,
+                job.shop,
+                self.name,
+                self.code,
+                self.login,
+                await encode(self.password),
+                self.roles,
+                self.stationIds,
+            )
+            return person.id, f"新增人员 {self.code} · {self.name}"
+        person, member, account = await job.employee(self.id)
+        ensure("admin" not in account.roles and person.id != job.actor.person_id, "protected_account", 403)
+        await check_assignments(job, person.id, self.roles, self.stationIds)
+        before = account.roles
+        person.name = self.name
+        account.code = self.code
+        account.login = self.login
+        account.roles = self.roles
+        if self.password:
+            account.password_hash = await encode(self.password)
+            account.failures = account.retry_at = 0
+        member.grants = grants_for(self.roles)
+        member.station_ids = self.stationIds
+        await revoke(job.db, member)
+        changed = "、".join(ROLES[r][0] for r in before) + " → " + "、".join(ROLES[r][0] for r in self.roles)
+        return person.id, f"更新 {self.code} · {self.name} · {changed}"
+
+
+async def check_assignments(job: Job, person_id: str, roles: list[str], stations: list[str] | None):
+    def removed(sid):
+        return "operator" not in roles or (stations is not None and sid not in stations)
+
+    work = await job.db.scalars(
+        select(Task.station_id).where(
+            Task.workshop_id == job.shop,
+            Task.operator_id == person_id,
+            Task.state.in_(["ready", "running", "blocked"]),
+        )
+    )
+    ensure(not any(removed(sid) for sid in work), "handover_required")
+    rows = await job.db.scalars(
+        select(Station).where(Station.workshop_id == job.shop, Station.owner_id == person_id)
+    )
+    for station in rows:
+        if removed(station.id):
+            station.owner_id = None
+
+
+class PersonStatus(Action):
+    right = "people.manage"
+    kind: Literal["person.status"]
+    id: Id
+    active: bool
+
+    async def execute(self, job: Job):
+        person, member, account = await job.employee(self.id)
+        ensure("admin" not in account.roles and person.id != job.actor.person_id, "protected_account", 403)
+        if not self.active:
+            await check_assignments(job, self.id, [], [])
+        member.active = self.active
+        await revoke(job.db, member)
+        return person.id, ("启用" if self.active else "停用") + f"人员 {account.code} · {person.name}"
+
+
+class RenameWorkshop(Action):
+    right = "workshop.edit"
+    kind: Literal["workshop.rename"]
+    name: Name
+
+    async def execute(self, job: Job):
+        shop = await job.db.get(Workshop, job.shop)
+        shop.name = self.name
+        return job.shop, f"更新车间名称 · {self.name}"
+
+
+class SaveStation(Action):
+    right = "layout.edit"
+    kind: Literal["station.save"]
+    id: Id | None = None
+    name: Name
+    code: Code
+    type: Literal["mill", "lathe", "qc"]
+    x: Annotated[float, Field(ge=-10.5, le=10.5, allow_inf_nan=False)]
+    z: Annotated[float, Field(ge=-9.5, le=9.5, allow_inf_nan=False)]
+    angle: Annotated[int, Field(ge=-360, le=360)]
+    active: bool = True
+
+    async def execute(self, job: Job):
+        if self.id:
+            station = await job.station(self.id, active=False)
+            if not self.active or station.kind != self.type:
+                running = await job.db.scalar(
+                    select(Task.id).where(Task.station_id == self.id, Task.state != "completed")
+                )
+                machine = await job.db.scalar(
+                    select(Asset.id).where(Asset.station_id == self.id, Asset.active)
+                )
+                ensure(not running and not machine, "station_in_use")
+                station.owner_id = None
+        else:
+            ensure(job.actor.stations is None, "station_denied", 403)
+            station = Station(workshop_id=job.shop)
+        if self.active:
+            for other in await job.db.scalars(
+                select(Station).where(Station.workshop_id == job.shop, Station.active)
+            ):
+                if other.id != self.id:
+                    ensure((other.x - self.x) ** 2 + (other.z - self.z) ** 2 >= 4, "position_occupied")
+        station.code = self.code
+        station.name = self.name
+        station.kind = self.type
+        station.x = self.x
+        station.z = self.z
+        station.angle = self.angle
+        station.active = self.active
+        await job.put(station)
+        return station.id, f"工位 {self.code} · {self.name} ({self.x:g}, {self.z:g})"
+
+
+class AssignStation(Action):
+    right = "people.manage"
+    kind: Literal["station.assign"]
+    id: Id
+    personId: Id | None
+
+    async def execute(self, job: Job):
+        station = await job.station(self.id)
+        owner = await job.operator(self.personId, station.id) if self.personId else None
+        station.owner_id = self.personId
+        return station.id, f"{station.code} 默认负责人 · " + (owner.name if owner else "未分配")
+
+
+class StationTemplate(Action):
+    right = "layout.edit"
+    kind: Literal["station.template"]
+
+    async def execute(self, job: Job):
+        existing = await job.db.scalar(select(Station.id).where(Station.workshop_id == job.shop))
+        ensure(not existing and job.actor.stations is None, "invalid_state")
+        for index, (x, z, kind) in enumerate(
+            [
+                (-6, 6, "mill"),
+                (-6, 0, "mill"),
+                (6, 0, "lathe"),
+                (-6, -6, "mill"),
+                (6, 6, "lathe"),
+                (6, -6, "qc"),
+            ],
+            1,
+        ):
+            code = f"CNC-{index:02d}" if kind != "qc" else "QC-01"
+            name = {"mill": "立式加工中心", "lathe": "数控车床", "qc": "检验工位"}[kind]
+            job.db.add(
+                Station(
+                    workshop_id=job.shop,
+                    name=name,
+                    code=code,
+                    kind=kind,
+                    x=x,
+                    z=z,
+                    angle=0 if kind == "qc" else 30 if x < 0 else -12,
+                )
+            )
+        return job.shop, "按机加工布局创建 6 个工位"

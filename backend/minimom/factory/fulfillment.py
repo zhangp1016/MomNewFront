@@ -1,0 +1,235 @@
+"""Project list, detail, quality and task views from the same set of immutable IDs."""
+
+from collections import defaultdict
+from datetime import date
+
+from ..order_queries import visible
+from .context import iso
+from .tables import Batch, Customer, Line, Order, Task, Trace
+
+
+def grouped(items, field):
+    groups = defaultdict(list)
+    for item in items:
+        groups[getattr(item, field)].append(item)
+    return groups
+
+
+def totals(rows, quantity):
+    fields = ("good", "hold", "frozen", "released", "shipped", "available")
+    return {"quantity": quantity, **{f: sum(item[f] for item in rows) for f in fields}}
+
+
+class Fulfillment:
+    async def load_orders(self, *, history: bool):
+        self.customers = {c.id: c.name for c in await self.rows(Customer)}
+        self.lines = grouped(sorted(await self.rows(Line), key=lambda line: line.position), "order_id")
+        self.batches = grouped(sorted(await self.rows(Batch), key=lambda b: b.number), "line_id")
+        self.tasks = grouped(sorted(await self.rows(Task), key=lambda t: t.sequence), "batch_id")
+        self.orders = {}
+        self.work = {}
+        self.details = {}
+        self.traces = defaultdict(list)
+        self.package_batches = defaultdict(list)
+        for order in sorted(await self.rows(Order), key=lambda o: (o.delivered is not None, o.due, o.number)):
+            self.order_data(order)
+        if history and (self.can("orders.detail") or self.can("tasks.read")):
+            for event in sorted(await self.rows(Trace), key=lambda e: e.revision, reverse=True):
+                if self.can("orders.detail") or event.task_id in self.work:
+                    self.traces[event.batch_id].append(
+                        {
+                            "id": event.id,
+                            "taskId": event.task_id,
+                            "kind": event.action,
+                            "quantity": event.quantity,
+                            "actor": event.operator_name,
+                            "at": iso(event.recorded_at),
+                            "note": event.note,
+                            "measurements": event.measurements or [],
+                        }
+                    )
+
+    def task_record(self, t, batch, order, line):
+        if t.station_id not in self.stations:
+            return
+        station = self.stations[t.station_id]
+        basic = {
+            "id": t.id,
+            "name": t.name,
+            "stationId": station.id,
+            "stationCode": station.code,
+            "state": t.state,
+            "done": t.done,
+        }
+        public = {
+            **basic,
+            "batchId": batch.id,
+            "batchNo": batch.number,
+            "quantity": batch.quantity,
+            "orderId": order.id,
+            "orderNo": order.number,
+        }
+        if t.operator_id:
+            public["operator"] = self.people[t.operator_id]
+        self.work[t.id] = public
+        self.details[t.id] = (t, batch, line)
+        return basic
+
+    def order_data(self, order):
+        items = []
+        links = {}
+        states = set()
+        versions = set()
+        ids = set()
+        refs = []
+        for line in self.lines[order.id]:
+            lots = []
+            for batch in self.batches[line.id]:
+                v = self.versions[batch.version_id]
+                version = v.version
+                versions.add(version)
+                tasks = self.tasks[batch.id]
+                steps = []
+                for task in tasks:
+                    states.add(task.state)
+                    ids.add(task.station_id)
+                    step = self.task_record(task, batch, order, line)
+                    if step:
+                        links[task.station_id] = {"id": task.station_id, "code": step["stationCode"]}
+                        steps.append(step)
+                hold = tasks[-1].done - batch.good if tasks and tasks[-1].state == "pendingInspection" else 0
+                lot = {
+                    "id": batch.id,
+                    "batchNo": batch.number,
+                    "quantity": batch.quantity,
+                    "tasks": steps,
+                    "hold": hold,
+                    "good": batch.good,
+                    "frozen": batch.frozen,
+                    "released": batch.released,
+                    "shipped": batch.shipped,
+                    "available": batch.released - batch.shipped,
+                }
+                if self.can("packages.read"):
+                    lot.update(packageId=v.package_id, packageCode=version, drawing=v.drawing)
+                refs.append(
+                    (
+                        v.package_id,
+                        {
+                            "id": batch.id,
+                            "batchNo": batch.number,
+                            "quantity": batch.quantity,
+                            "orderId": order.id,
+                        },
+                    )
+                )
+                lots.append(lot)
+            item = {
+                "id": line.id,
+                "productId": line.product_id,
+                "productName": line.product_name,
+                "batches": lots,
+                **totals(lots, line.quantity),
+            }
+            if lots and len({b.version_id for b in self.batches[line.id]}) == 1:
+                version_id = self.batches[line.id][0].version_id
+                item.update(versionId=version_id, version=self.versions[version_id].version)
+            items.append(item)
+        if not ids.issubset(self.stations) or not visible(self.actor, {"stations": list(links.values())}):
+            return
+        for pid, data in refs:
+            self.package_batches[pid].append(data)
+        quantity = sum(line["quantity"] for line in items)
+        summary = totals(items, quantity)
+        risks = []
+        if "blocked" in states:
+            risks.append({"code": "blocked", "label": "工序暂停"})
+        if summary["frozen"]:
+            risks.append({"code": "hold", "label": "质量冻结"})
+        if summary["hold"]:
+            risks.append({"code": "review", "label": "待检验"})
+        if not order.delivered:
+            days = (date.fromisoformat(order.due) - date.fromisoformat(self.actor.business_date)).days
+            if days < 0:
+                risks.append({"code": "overdue", "label": f"逾期 {-days} 天"})
+            elif days <= 3:
+                risks.append({"code": "dueSoon", "label": "今日交期" if not days else f"距交期 {days} 天"})
+        if order.delivered:
+            stage, state = "delivered", "delivered"
+        elif "blocked" in states or summary["frozen"]:
+            stage, state = "production", "blocked"
+        elif summary["good"] == quantity:
+            stage, state = "complete", "completed"
+        elif not states:
+            prepared = all(line["productId"] in self.prepared for line in items)
+            stage, state = ("arrange", "ready") if prepared else ("prepare", "registered")
+        elif "pendingInspection" in states:
+            stage, state = "production", "pendingInspection"
+        elif states <= {"waiting", "ready"}:
+            stage, state = "arrange", "ready"
+        else:
+            stage, state = "production", "inProgress"
+        public = {
+            "id": order.id,
+            "orderNo": order.number,
+            "customer": {"id": order.customer_id, "name": self.customers[order.customer_id]},
+            "productName": items[0]["productName"] + (f" 等 {len(items)} 项" if len(items) > 1 else ""),
+            "quantity": quantity,
+            "good": summary["good"],
+            "shipped": summary["shipped"],
+            "state": state,
+            "stage": stage,
+            "stations": list(links.values()),
+            "due": order.due,
+            "registeredOn": order.registered,
+            "risks": risks,
+        }
+        if order.delivered:
+            public["deliveredOn"] = order.delivered
+        if len(versions) == 1:
+            public["processVersion"] = next(iter(versions))
+        self.orders[order.id] = (public, items, order.note)
+
+    def detail(self, order_id):
+        public, items, _ = self.orders[order_id]
+        return {**public, "revision": str(self.revision), "items": items}
+
+    def live_orders(self):
+        data = {}
+        if self.can("orders.read"):
+            data["orders"] = []
+            for oid, (public, items, note) in self.orders.items():
+                if self.can("orders.detail"):
+                    row = self.detail(oid)
+                    row["note"] = note
+                    row["items"] = [
+                        {**line, "batches": [{**b, "records": self.traces[b["id"]]} for b in line["batches"]]}
+                        for line in items
+                    ]
+                    data["orders"].append(row)
+                else:
+                    data["orders"].append(public)
+        if self.can("tasks.read"):
+            data["tasks"] = []
+            for tid, row in self.work.items():
+                t, batch, line = self.details[tid]
+                v = self.versions[batch.version_id]
+                data["tasks"].append(
+                    {
+                        **row,
+                        "operatorId": t.operator_id,
+                        "product": line.product_name,
+                        "version": v.version,
+                        "drawing": v.drawing,
+                        "step": t.sequence + 1,
+                        "requirements": t.requirements,
+                        "uses": self.usage(tid)["uses"] if self.can("snapshots.read") else [],
+                        "files": [
+                            self.file_info(self.files[fid])
+                            for fid in v.file_ids
+                            if self.actor.can_view_file(fid)
+                        ],
+                        "records": [event for event in self.traces[batch.id] if event["taskId"] == tid],
+                    }
+                )
+        return data

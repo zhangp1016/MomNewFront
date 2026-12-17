@@ -1,0 +1,74 @@
+import {esc,icon,tag,text} from './ui.js';
+
+// Search the current authorized projection only. No persistent index or cached query history.
+export function matches(d,query){
+  const words=query.trim().toLowerCase().split(/\s+/);
+  const found=[];
+  const add=(view,kind,symbol,id,title,detail,...aliases)=>{
+    const values=[title,detail,...aliases].filter(Boolean).map(v=>v.toLowerCase());
+    if(!words.every(w=>values.some(v=>v.includes(w))))return;
+    const priority=values.includes(words[0])?0:values[0].startsWith(words[0])?1:2;
+    found.push({view,kind,symbol,id,title,detail,priority});
+  };
+  for(const o of d.orders||[]){
+    const lines=o.items||[];
+    const batches=lines.flatMap(l=>l.batches.map(b=>b.batchNo));
+    add('orders','订单','clipboard',o.id,o.orderNo,o.productName+' · '+o.customer.name,...batches,...lines.map(l=>l.productName));
+  }
+  for(const a of d.stations||[])add(a.active?'workshop':'stations','工位','machine',a.id,a.code,a.name,a.owner);
+  for(const p of d.products||[])add('products','产品','product',p.id,p.code,p.name+' · '+p.drawingNo,p.customer,p.material,...(p.files||[]).map(f=>f.name));
+  for(const r of d.resources||[])add('resources','资源','layers',r.id,r.code,r.name,...r.assets.flatMap(a=>[a.code,a.location]));
+  for(const t of d.tasks||[])add('tasks','任务','tasks',t.id,t.batchNo+' · '+t.name,t.stationCode+' · '+t.product,t.orderNo,t.operator,t.batchNo);
+  for(const p of d.people||[])add('staff','人员','user',p.id,p.code,p.name,p.login);
+  return found.sort((a,b)=>a.priority-b.priority).slice(0,15);
+}
+
+export function quickFind(dialog,context,go){
+  const search=dialog.querySelector('input'),list=dialog.querySelector('[role=listbox]');
+  let results=[],index=0;
+  function openSelected(i){
+    const hit=results[i];
+    if(hit){dialog.close();go(hit.view,hit.id);}
+  }
+  function mark(i){
+    index=i;
+    for(const option of list.querySelectorAll('[role=option]'))option.setAttribute('aria-selected',String(Number(option.dataset.index)===index));
+    const current=list.querySelector('[aria-selected=true]');
+    if(current){
+      search.setAttribute('aria-activedescendant',current.id);
+      current.scrollIntoView({block:'nearest'});
+    }else search.removeAttribute('aria-activedescendant');
+  }
+  function update(){
+    const q=search.value.trim();
+    results=q?matches(context().d,q):[];
+    list.innerHTML=results.map((item,i)=>`<button type="button" id="fx-item-${i}" tabindex="-1" data-index="${i}" role="option">
+      ${icon(item.symbol)}<span>${text(item.title,item.detail)}</span>${tag(item.kind)}</button>`).join('');
+    dialog.querySelector('[role=status]').textContent=q?(results.length?'↑ ↓ 选择，回车打开':'没有找到符合条件的授权记录。'):'可按订单、批次、工位、产品、资源或人员查找。';
+    mark(0);
+  }
+  list.addEventListener('click',e=>{
+    const option=e.target.closest('[data-index]');
+    if(option)openSelected(Number(option.dataset.index));
+  });
+  search.addEventListener('input',e=>{if(!e.isComposing)update();});
+  search.addEventListener('compositionend',update);
+  search.addEventListener('keydown',e=>{
+    if(e.isComposing||!results.length)return;
+    if(e.key==='Enter'){e.preventDefault();openSelected(index);}
+    if(['ArrowUp','ArrowDown'].includes(e.key)){
+      e.preventDefault();
+      mark((index+(e.key==='ArrowUp'?-1:1)+results.length)%results.length);
+    }
+  });
+  dialog.querySelector('[aria-label=关闭]').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{search.value='';list.replaceChildren();results=[];});
+  return ()=>{dialog.showModal();update();search.focus();};
+}
+
+export const searchBox=`<dialog class="fx-quick fx-modal-search" aria-label="搜索车间">
+  <div>${icon('search')}<input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list"
+   aria-controls="fx-hits" autocomplete="off" aria-label="搜索编号或名称" placeholder="搜索编号或名称">
+   <button class="fx-close" aria-label="关闭" type="button">${icon('close')}</button></div>
+  <div id="fx-hits" role="listbox" aria-label="匹配记录"></div>
+  <p role="status"></p></dialog>`;

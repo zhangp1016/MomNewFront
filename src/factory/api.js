@@ -1,0 +1,73 @@
+import {identity} from '../services/contracts.js';
+
+const errors={
+  password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
+  invalid_limits:'检验下限不能高于上限。',out_of_tolerance:'有实测值超差，请核对尺寸或登记返工。',not_a_gauge:'请选择有效的量具。',
+  session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'车间、账号或密码不正确，或账号已停用。',
+  scope_changed:'当前账号或授权已变化，正在重新读取。',try_later:'尝试次数过多，请一分钟后再试。',
+  setup_closed:'初始化入口已关闭，请使用已有账号登录。',access_denied:'当前账号无此权限，请联系管理员。',
+  invalid_roles:'请选择有效岗位。',password_required:'新建人员需要设置初始密码。',protected_account:'当前账号受保护。',
+  operator_unavailable:'该员工未启用、没有操作工资格或未获此工位授权。',handover_required:'该员工有在制任务，请先在现场任务中交接。',
+  station_denied:'没有该工位的权限。',station_in_use:'请先完成在制任务并解除设备绑定。',station_busy:'工位已有运行或暂停中的任务。',
+  inactive_station:'此工位已停用。',order_scope:'当前工位权限不足以操作整张订单。',order_closed:'已交付的订单不可修改。',
+  duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
+  invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',
+  product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已开工或已分配，不能换版。',
+  version_locked:'已提交的版本不可修改，请新建版本。',over_allocated:'下达数量超过订单行剩余数量。',file_size:'请上传 10 MB 以内的非空文件。',
+  invalid_name:'文件名中不能有路径。',file_denied:'当前身份不能使用所选文件。',file_damaged:'文件校验失败，请联系管理员。',
+  resource_identity:'实物编号、所属规格、计量单位和分类不可变更。',resource_in_use:'请先停用该规格下的实物。',asset_busy:'实物正在使用或领用数量不正确。',
+  resource_disabled:'资源已停用。',single_asset:'逐件管理的实物数量应为 1。',machine_bound:'此工位已绑定设备。',invalid_expiry:'有效期不能早于业务日期。',
+  invalid_asset:'所选实物不可用。',invalid_requirement:'资源需求重复或已停用。',wrong_station:'该实物绑定了其他工位。',gauge_overdue:'量具未校准或已过期。',
+  stock_shortage:'库存不足，请核对材料批次。',missing_resources:'尚未领齐该工序要求的资源。',part_required:'需选择本版本的零件模型。',
+  machine_required:'请选择绑定到该工位的机床模型。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
+  already_claimed:'任务已被领取或尚未就绪。',not_operator:'当前任务属于其他操作工，请先交接。',
+  excess_report:'报工数量超过本工序剩余数量。',excess_inspection:'数量超过待检数量。',excess_freeze:'超过可冻结数量。',excess_unfreeze:'超过冻结数量。',
+  excess_release:'超过可放行数量。',excess_delivery:'超过可交付数量，未登记本次交付。',
+  revision_conflict:'其他人已更新车间数据，请刷新并核对后再提交。',idempotency_conflict:'此提交号已使用，请核对最新记录。',
+  storage_not_ready:'数据库尚未就绪，请检查迁移状态。',module_not_connected:'尚未初始化这个车间。',not_found:'记录不存在或超出授权范围。',
+  offline:'无法连接服务，请检查网络后重试。',timeout:'响应超时，请保留表单并重试同一笔提交。'
+};
+
+export class ServiceError extends Error{
+  constructor(code,status=0){
+    super(errors[code]||'服务暂时不可用，请稍后重试。');
+    this.code=code;this.status=status;
+  }
+}
+const base='/api/v1';
+export const sitePath=person=>'/workshops/'+encodeURIComponent(person.workshop.id);
+export async function request(path,{method='GET',person,body,binary=false}={}){
+  const headers={};
+  if(person)headers['X-MiniMOM-Scope']=person.scopeRevision;
+  if(body)headers['Content-Type']='application/json';
+  let response;
+  try{
+    response=await fetch(base+path,{method,headers,credentials:'same-origin',cache:'no-store',
+      body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(16000)});
+  }catch(error){throw new ServiceError(error.name==='TimeoutError'?'timeout':'offline');}
+  if(!response.ok){
+    const result=await response.json().catch(()=>null);
+    throw new ServiceError(result?.error?.code,response.status);
+  }
+  if(response.status===204)return;
+  return binary?response.blob():response.json();
+}
+export const enter=(data,setup)=>request('/account/'+(setup?'setup':'login'),{method:'POST',body:data});
+export const logout=()=>request('/session',{method:'DELETE'});
+export const account=async()=>identity(await request('/me'));
+export const revision=p=>request(sitePath(p)+'/revision',{person:p});
+export async function readWorkspace(p){
+  const data=await request(sitePath(p)+'/workspace',{person:p});
+  if(data.workshopId!==p.workshop.id||!Number.isSafeInteger(data.revision))throw new ServiceError('scope_changed');
+  return data;
+}
+export function commit(p,revision,nonce,command){
+  const suffix=command.kind.endsWith('.upload')?'/uploads':'/commands';
+  return request(sitePath(p)+suffix,{method:'POST',person:p,body:{revision,nonce,command}});
+}
+export async function download(person,id,name){
+  const blob=await request(sitePath(person)+'/files/'+encodeURIComponent(id),{person,binary:true});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+}

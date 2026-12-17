@@ -1,0 +1,301 @@
+"""Project only authorized technical evidence. No document bytes enter JSON responses."""
+
+from .context import iso
+from .fields import ensure
+from .fulfillment import grouped
+from .tables import (
+    Asset,
+    Calibration,
+    FileRevision,
+    Manifest,
+    Product,
+    Resource,
+    ResourceModel,
+    Usage,
+    Version,
+)
+
+
+class Library:
+    async def load_library(self):
+        self.products = {p.id: p for p in sorted(await self.rows(Product), key=lambda p: p.code)}
+        self.versions = {v.id: v for v in sorted(await self.rows(Version), key=lambda v: v.version)}
+        self.allowed_versions = {
+            k: v
+            for k, v in self.versions.items()
+            if all(step["stationId"] in self.stations for step in v.operations)
+        }
+        self.routes = grouped(self.allowed_versions.values(), "product_id")
+        self.prepared = {v.product_id for v in self.allowed_versions.values() if v.state == "published"}
+        self.files = {f.id: f for f in await self.rows(FileRevision)}
+        self.originals = grouped(self.files.values(), "product_id")
+        self.manifests = {m.id: m for m in await self.rows(Manifest) if m.version_id in self.allowed_versions}
+        self.resources = {r.id: r for r in sorted(await self.rows(Resource), key=lambda r: r.code)}
+        all_assets = sorted(await self.rows(Asset), key=lambda a: a.code)
+        self.assets = {a.id: a for a in all_assets if not a.station_id or a.station_id in self.stations}
+        self.by_spec = grouped(self.assets.values(), "resource_id")
+        assigned = {a.resource_id for a in all_assets}
+        self.resources = {k: r for k, r in self.resources.items() if self.by_spec[k] or k not in assigned}
+        self.models = {
+            m.id: m
+            for m in await self.rows(ResourceModel)
+            if m.resource_id in self.resources and self.can("models.read")
+        }
+        self.model_list = grouped(self.models.values(), "resource_id")
+        self.certificates = grouped(
+            sorted(await self.rows(Calibration), key=lambda c: -c.recorded_at), "asset_id"
+        )
+        usage = await self.rows(Usage)
+        self.busy = {u.asset_id for u in usage if not u.ended_at}
+        self.uses = grouped(sorted(usage, key=lambda u: u.started_at), "task_id")
+        self.used_specs = {a.id: a.resource_id for a in all_assets}
+
+    @staticmethod
+    def file_info(doc):
+        return {
+            "id": doc.id,
+            "name": doc.name,
+            "version": doc.version,
+            "size": doc.size,
+            "kind": doc.kind,
+            "sha256": doc.sha256,
+        }
+
+    def revision_info(self, fid):
+        doc = self.files[fid]
+        item = {
+            "id": doc.id,
+            "kind": doc.kind,
+            "version": doc.version,
+            "permitted": self.actor.can_view_file(doc.id),
+        }
+        if item["permitted"]:
+            item.update(fileId=doc.id, name=doc.name, size=doc.size, sha256=doc.sha256)
+        return item
+
+    def product(self, p):
+        return {
+            "id": p.id,
+            "name": p.name,
+            "code": p.code,
+            "material": p.material,
+            "versions": [{"id": v.id, "version": v.version, "state": v.state} for v in self.routes[p.id]],
+        }
+
+    def version(self, v):
+        return {
+            "id": v.id,
+            "version": v.version,
+            "state": v.state,
+            "productId": v.product_id,
+            "productName": self.products[v.product_id].name,
+            "operations": [
+                {
+                    "id": s["id"],
+                    "name": s["name"],
+                    "stationId": s["stationId"],
+                    "stationCode": self.stations[s["stationId"]].code,
+                }
+                for s in v.operations
+            ],
+            "files": [
+                {"id": fid, "name": self.files[fid].name, "version": self.files[fid].version}
+                for fid in v.file_ids
+                if self.actor.can_view_file(fid)
+            ],
+        }
+
+    @staticmethod
+    def package_info(v):
+        return {
+            "id": v.package_id,
+            "code": v.version,
+            "drawing": v.drawing,
+            "route": v.version,
+            "state": "disabled" if v.state == "archived" else "published",
+        }
+
+    def evidence(self, p):
+        return {
+            "id": p.id,
+            "relations": [{"id": p.id, "customer": p.customer, "drawingNo": p.drawing_no, "partNo": p.code}],
+            "packages": [
+                self.package_info(v) for v in self.routes[p.id] if v.package_id and self.can("packages.read")
+            ],
+            "revisions": [self.revision_info(doc.id) for doc in self.originals[p.id]],
+        }
+
+    def package(self, v):
+        return {
+            **self.package_info(v),
+            "productId": v.product_id,
+            "publishedAt": iso(v.published_at),
+            "scope": "按生产批次锁定",
+            "revisions": [self.revision_info(fid) for fid in v.file_ids],
+            "batches": self.package_batches[v.package_id] if self.can("orders.detail") else [],
+        }
+
+    def setups(self, v, oid):
+        step = next((s for s in v.operations if s["id"] == oid), None)
+        ensure(step, "not_found", 404)
+        return {
+            "id": oid,
+            "processVersionId": v.id,
+            "stationId": step["stationId"],
+            "setups": [
+                {
+                    "id": m.setup_id,
+                    "name": step["name"],
+                    "version": v.version,
+                    "validation": m.payload["validation"],
+                    "camTarget" if m.payload["purpose"] == "cam" else "simulationTarget": m.payload["target"],
+                    "reason": m.payload["reason"],
+                }
+                for m in self.manifests.values()
+                if m.payload["operationId"] == oid
+            ],
+        }
+
+    def manifest(self, m):
+        v = self.allowed_versions[m.version_id]
+        return {**m.payload, "revisions": [self.revision_info(fid) for fid in v.file_ids]}
+
+    def asset_state(self, a):
+        if not a.active or not self.resources[a.resource_id].active:
+            return "disabled"
+        if self.resources[a.resource_id].kind == "gauge" and (
+            not a.valid_until or a.valid_until < self.actor.business_date
+        ):
+            return "unconfirmed"
+        if a.id in self.busy and self.resources[a.resource_id].kind != "material":
+            return "inUse"
+        return "available" if a.balance else "disabled"
+
+    @staticmethod
+    def model_ref(m):
+        return {
+            "id": m.id,
+            "version": m.version,
+            "purpose": m.purpose,
+            "target": m.target,
+            "validation": m.validation,
+        }
+
+    def model(self, m):
+        return {
+            **self.model_ref(m),
+            "resourceId": m.resource_id,
+            "unit": m.unit,
+            "license": m.license,
+            "source": m.source,
+            "sha256": self.files[m.file_id].sha256,
+        }
+
+    def spec(self, r, live=False):
+        assets = []
+        for a in self.by_spec[r.id]:
+            state = self.asset_state(a)
+            item = {
+                "id": a.id,
+                "code": a.code,
+                "stationId": a.station_id,
+                "source": a.source,
+                "state": state,
+                "available": a.balance if state == "available" else 0,
+            }
+            if live:
+                item.update(
+                    active=a.active,
+                    location=a.location,
+                    balance=a.balance,
+                    validUntil=a.valid_until,
+                    calibrations=[
+                        {
+                            "certificate": c.certificate,
+                            "validUntil": c.valid_until,
+                            "actor": self.people[c.inspector],
+                            "at": iso(c.recorded_at),
+                        }
+                        for c in self.certificates[a.id]
+                    ],
+                )
+            assets.append(item)
+        data = {
+            "id": r.id,
+            "code": r.code,
+            "name": r.name,
+            "type": r.kind,
+            "unit": r.unit,
+            "assets": assets,
+            "models": [self.model_ref(m) for m in self.model_list[r.id]],
+        }
+        if live:
+            data.update(
+                specification=r.specification,
+                active=r.active,
+                models=[
+                    {**self.model(m), "fileId": m.file_id if self.actor.can_view_file(m.file_id) else None}
+                    for m in self.model_list[r.id]
+                ],
+            )
+        return data
+
+    def usage(self, tid):
+        task, batch, _ = self.details[tid]
+        return {
+            "id": task.id,
+            "batchId": task.batch_id,
+            "stationId": task.station_id,
+            "operationId": task.operation_id,
+            "packageId": self.versions[batch.version_id].package_id if self.can("packages.read") else None,
+            "requirements": [{k: r[k] for k in ("id", "resourceId", "code")} for r in task.requirements],
+            "uses": [
+                {
+                    "id": u.id,
+                    "assetCode": u.asset_code,
+                    "resourceId": self.used_specs[u.asset_id],
+                    "source": u.source,
+                    "quantity": u.quantity,
+                    "unit": u.unit,
+                    "reason": u.reason,
+                    "startedAt": iso(u.started_at),
+                    "endedAt": iso(u.ended_at) if u.ended_at else None,
+                }
+                for u in self.uses[tid]
+            ],
+        }
+
+    def library_data(self):
+        data = {}
+        if self.can("products.read"):
+            data["products"] = [
+                {
+                    **self.product(p),
+                    "customer": p.customer,
+                    "category": p.category,
+                    "drawingNo": p.drawing_no,
+                    "active": p.active,
+                    "files": [
+                        self.file_info(f) for f in self.originals[p.id] if self.actor.can_view_file(f.id)
+                    ],
+                }
+                for p in self.products.values()
+            ]
+        if self.can("versions.read"):
+            data["versions"] = [
+                {
+                    **self.version(v),
+                    "operations": v.operations,
+                    "restrictedFiles": any(not self.actor.can_view_file(fid) for fid in v.file_ids),
+                    "drawing": v.drawing,
+                    "decisions": v.decisions,
+                    "packageId": v.package_id,
+                    "publishedAt": iso(v.published_at) if v.published_at else None,
+                }
+                for v in self.allowed_versions.values()
+            ]
+        if self.can("manifests.read"):
+            data["manifests"] = [self.manifest(m) for m in self.manifests.values()]
+        if self.can("resources.read"):
+            data["resources"] = [self.spec(r, True) for r in self.resources.values()]
+        return data

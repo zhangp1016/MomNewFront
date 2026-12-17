@@ -243,10 +243,11 @@ export function mountScene(root, machines, select, onMove) {
     refreshBounds=true;dirty=true;
     if(!manual&&changes.some(c=>!extras.includes(c.target)))fit=true;
   });
-  for(const node of [...Object.values(panels),...Object.values(showPanels),...extras])observer.observe(node);
+  for(const node of [...Object.values(panels),...Object.values(showPanels),...extras])if(node)observer.observe(node);
   function measure(){
     const rects={};
     for(const [name,node] of Object.entries(presenting?showPanels:panels)){
+      if(!node)continue;
       const rect=node.getBoundingClientRect();
       if(rect.width&&rect.height)rects[name]=rect;
     }

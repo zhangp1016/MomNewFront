@@ -34,11 +34,19 @@ def check_request(request: Request, settings: Settings) -> None:
     if len(request.scope["query_string"]) > 4096 or len(request.url.path) > 1024:
         raise Problem(414, "request_too_long")
     if request.method == "POST":
-        # The only body accepted today is a small same-origin login document.
+        # Limit login, typed business commands and immutable uploads independently.
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             raise Problem(415, "json_required")
         length = headers.get("content-length", "")
-        if not length.isdigit() or len(length) > 4 or int(length) > 512:
+        path = request.url.path
+        limit = 512
+        if path.startswith("/api/v1/account/"):
+            limit = 2048
+        elif path.endswith("/commands"):
+            limit = 128 * 1024
+        elif path.endswith("/uploads"):
+            limit = 15 * 1024 * 1024
+        if not length.isascii() or not length.isdigit() or len(length) > 8 or int(length) > limit:
             raise Problem(413, "body_limit")
 
 

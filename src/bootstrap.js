@@ -16,6 +16,12 @@ async function start(){
   const source=sourceFor({apiOnly:__MOM_API_ONLY__,offline:__MOM_OFFLINE__||location.protocol==='file:',
     samples:import.meta.env.DEV,search:location.search});
   document.body.dataset.source=source;
+  if(__MOM_API_ONLY__ && document.querySelector('meta[name="minimom-service"][content="factory"]') &&
+     new URLSearchParams(location.search).get('view')!=='readonly'){
+    const {mountFactory}=await import('./factory/app.js');
+    await mountFactory();
+    return;
+  }
   if(!__MOM_API_ONLY__&&source==='demo'){
     if(new URLSearchParams(location.search).get('case')==='valve-ready'){
       const {initializeExample}=await import('./engineering/pilot.js');

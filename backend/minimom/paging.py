@@ -3,16 +3,21 @@ import hmac
 import json
 import secrets
 
-from ..errors import Problem
-from ..identity.service import Actor
-from ..modules import Query
+from .errors import Problem
+from .identity.service import Actor
+from .modules import Query
 
 
 class Pager:
-    """Short opaque IDs for one immutable preview data set and one access scope."""
+    """Scope cursor and snapshot signatures to the authorized data revision."""
 
     def __init__(self):
         self._key = secrets.token_bytes(32)
+
+    def at(self, revision: int):
+        page = Pager()
+        page._key = hmac.digest(self._key, str(revision).encode(), "sha256")
+        return page
 
     def _sign(self, value) -> str:
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()

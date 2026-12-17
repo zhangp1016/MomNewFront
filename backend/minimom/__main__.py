@@ -5,10 +5,14 @@ import asyncio
 import logging
 import os
 import re
+import sqlite3
+from getpass import getpass
+from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import uvicorn
+from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -16,9 +20,11 @@ from .app import create_app, create_preview
 from .config import Settings
 from .db import Database
 from .errors import Problem
+from .factory.accounts import Setup, initialize
 from .identity.service import issue_ticket, log_event
 from .identity.tables import LoginSession, LoginTicket, Membership, Person, Workshop, key, now
 from .modules import GRANTS
+from .snapshot import SnapshotError, snapshot
 
 
 def identifier(value: str) -> str:
@@ -43,6 +49,18 @@ def arguments() -> argparse.Namespace:
         serve.add_argument("--web", action="store_true", help="serve the dist-api build on the same origin")
         serve.add_argument("--port", type=int, default=8101 if cmd == "preview" else 8100)
     actions.add_parser("migrate", help="upgrade the configured database to head")
+    backup = actions.add_parser("backup", help="verify and copy a local SQLite database to a new file")
+    backup.add_argument("--output", type=Path, required=True)
+    restore = actions.add_parser("restore", help="restore into a new, unused SQLite database path")
+    restore.add_argument("--input", type=Path, required=True)
+    setup = actions.add_parser("init-workshop", help="initialize a new workshop and its administrator")
+    setup.add_argument("--workshop", type=identifier, required=True)
+    setup.add_argument("--workshop-name", type=name, required=True)
+    setup.add_argument("--login", type=identifier, default="admin")
+    setup.add_argument("--name", type=name, default="管理员")
+    setup.add_argument(
+        "--use-existing", action="store_true", help="use a matching legacy identity-only workshop"
+    )
     actions.add_parser("prune", help="remove expired sessions and tickets")
     for cmd in ("create-member", "ticket", "revoke"):
         admin = actions.add_parser(cmd)
@@ -61,6 +79,17 @@ def arguments() -> argparse.Namespace:
 
 
 async def administer(args: argparse.Namespace, db: Database) -> str:
+    if args.command in {"backup", "restore"}:
+        restoring = args.command == "restore"
+        path = args.input if restoring else args.output
+        try:
+            return await asyncio.to_thread(snapshot, db, path, restore=restoring)
+        except SnapshotError as error:
+            raise SystemExit(str(error)) from None
+        except sqlite3.Error:
+            raise SystemExit(
+                "Cannot verify or copy the SQLite database. Destination not published."
+            ) from None
     if args.command == "migrate":
         await db.migrate()
         return f"Schema ready at {db.head}."
@@ -68,6 +97,22 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
         raise SystemExit("Database not ready. Run python -m minimom migrate.")
     request_id = "cli-" + key()
     async with db.transaction() as session:
+        if args.command == "init-workshop":
+            password = getpass("Administrator password (10–128 characters): ")
+            if getpass("Repeat password: ") != password:
+                raise SystemExit("Passwords differ.")
+            try:
+                data = Setup(
+                    workshop=args.workshop,
+                    name=args.workshop_name,
+                    manager=args.name,
+                    login=args.login,
+                    password=password,
+                )
+            except ValidationError:
+                raise SystemExit("Check the workshop ID, login and password length.") from None
+            await initialize(session, data, request_id, adopt=args.use_existing)
+            return "Workshop and administrator created."
         if args.command == "prune":
             for table in (LoginSession, LoginTicket):
                 await session.execute(delete(table).where(table.expires_at <= now()))

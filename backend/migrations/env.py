@@ -7,6 +7,7 @@ from sqlalchemy.engine import Connection
 
 from minimom.config import Settings
 from minimom.db import Base, Database
+from minimom.factory import tables as production_tables  # noqa: F401
 from minimom.identity import tables  # noqa: F401
 
 cfg = context.config

@@ -1,0 +1,183 @@
+"""Command IDs are unique per operator and workshop, including across browser restarts."""
+
+import hashlib
+import json
+from typing import Annotated
+
+from fastapi import APIRouter, Request
+from pydantic import Field
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..config import API
+from ..errors import Problem
+from ..identity.api import Principal
+from ..identity.service import current
+from .context import Job
+from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
+from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
+from .fields import Input, ensure
+from .files import UploadFile, UploadModel
+from .production import (
+    AssignTask,
+    ChangeVersion,
+    CreateOrder,
+    Dispatch,
+    Disposition,
+    Report,
+    TaskAction,
+    UpdateOrder,
+    UseAsset,
+)
+from .resources import Calibrate, RevokeModel, SaveAsset, SaveResource
+from .tables import Change, Task, Trace, Workspace
+
+router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
+Command = (
+    SavePerson
+    | PersonStatus
+    | RenameWorkshop
+    | SaveStation
+    | StationTemplate
+    | AssignStation
+    | SaveProduct
+    | SaveVersion
+    | VersionDecision
+    | ArchiveSetup
+    | CreateOrder
+    | UpdateOrder
+    | Dispatch
+    | ChangeVersion
+    | TaskAction
+    | AssignTask
+    | UseAsset
+    | Report
+    | Disposition
+    | SaveResource
+    | SaveAsset
+    | Calibrate
+    | RevokeModel
+)
+
+
+class RequestFields(Input):
+    nonce: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{16,36}$")]
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class Envelope(RequestFields):
+    command: Annotated[Command, Field(discriminator="kind")]
+
+
+class Upload(RequestFields):
+    command: Annotated[UploadFile | UploadModel, Field(discriminator="kind")]
+
+
+def receipt(event: Change, replay: bool = False):
+    return {"revision": event.revision, "id": event.entity_id, "kind": event.action, "replay": replay}
+
+
+async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelope | Upload) -> None:
+    """Allow concurrent floor work on independent batches, under the same workshop lock.
+
+    Every action in the allowlist appends a Trace in the business transaction.
+    Changes to reference data, permissions, quality or the target batch still
+    require an explicit review. Inventory and station locks are checked at execution.
+    """
+    if data.revision == space.revision:
+        return
+    command = data.command
+    ensure(
+        data.revision < space.revision and isinstance(command, (TaskAction, AssignTask, UseAsset, Report)),
+        "revision_conflict",
+    )
+    non_task_change = await db.scalar(
+        select(Change.revision)
+        .where(
+            Change.workshop_id == space.workshop_id,
+            Change.revision > data.revision,
+            Change.action.not_in(("task.act", "task.assign", "task.use", "task.report")),
+        )
+        .limit(1)
+    )
+    ensure(non_task_change is None, "revision_conflict")
+    task = await db.get(Task, command.id)
+    ensure(
+        task and task.workshop_id == space.workshop_id and actor.can_view_station(task.station_id),
+        "revision_conflict",
+    )
+    change = await db.scalar(
+        select(Trace.id)
+        .where(
+            Trace.workshop_id == space.workshop_id,
+            Trace.batch_id == task.batch_id,
+            Trace.revision > data.revision,
+        )
+        .limit(1)
+    )
+    ensure(change is None, "revision_conflict")
+
+
+async def commit(request: Request, actor: Principal, workshop_id: str, data: Envelope | Upload):
+    cmd = data.command
+    actor.require(cmd.right, workshop_id)
+    ensure(not request.query_params, "invalid_query", 422)
+    ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
+    state = request.app.state
+    # SecretStr stays masked. Never store a fast hash of a password in an audit record.
+    fingerprint = hashlib.sha256(json.dumps(cmd.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    async with state.database.transaction() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            await db.execute(text("BEGIN IMMEDIATE"))
+        space = await db.scalar(
+            select(Workspace).where(Workspace.workshop_id == workshop_id).with_for_update()
+        )
+        ensure(space, "module_not_connected", 503)
+        # Re-check after the workshop lock. An earlier command may have revoked the session.
+        fresh = await current(db, request.cookies.get(state.settings.cookie, ""))
+        ensure(fresh == actor, "scope_changed", 403)
+        prior = await db.scalar(
+            select(Change).where(
+                Change.workshop_id == workshop_id,
+                Change.actor_id == actor.person_id,
+                Change.nonce == data.nonce,
+            )
+        )
+        if prior:
+            ensure(prior.fingerprint == fingerprint, "idempotency_conflict")
+            return receipt(prior, True)
+        await check_revision(db, actor, space, data)
+        space.revision += 1
+        job = Job(db, actor, space.revision)
+        entity, description = await cmd.execute(job)
+        event = Change(
+            workshop_id=workshop_id,
+            revision=space.revision,
+            nonce=data.nonce,
+            fingerprint=fingerprint,
+            actor_id=actor.person_id,
+            actor_name=actor.name,
+            action=cmd.kind,
+            entity_id=entity,
+            description=description[:400],
+            request_id=request.state.request_id,
+        )
+        db.add(event)
+        return receipt(event)
+
+
+@router.post("/commands")
+async def apply_command(request: Request, actor: Principal, workshop_id: str, data: Envelope) -> dict:
+    try:
+        return await commit(request, actor, workshop_id, data)
+    except IntegrityError:
+        raise Problem(409, "duplicate_record") from None
+
+
+@router.post("/uploads")
+async def upload(request: Request, actor: Principal, workshop_id: str, data: Upload) -> dict:
+    try:
+        return await commit(request, actor, workshop_id, data)
+    except IntegrityError:
+        raise Problem(409, "duplicate_record") from None

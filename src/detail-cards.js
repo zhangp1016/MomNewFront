@@ -1,5 +1,5 @@
 import { icon } from './surfaces.js';
-import { escapeHtml as esc } from './workflow.js';
+import { escapeHtml as esc } from './components/html.js';
 
 export function card(key, symbol, title, summary, content, open=false){
   return `<details class="detail-card" data-section="${key}" ${open?'open':''}>

@@ -1,0 +1,244 @@
+"""Scope first, then project the same records for the workbench and public contracts."""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Request
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..config import API
+from ..identity.api import Principal
+from ..identity.service import Actor
+from ..identity.tables import Membership, Person
+from ..modules import Query
+from ..order_queries import order_rows
+from ..paging import Pager
+from .context import iso
+from .fields import ensure
+from .fulfillment import Fulfillment
+from .library import Library
+from .roles import templates
+from .tables import Account, Change, Station, Workspace
+
+router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
+
+
+async def begin(db: AsyncSession, workshop_id: str) -> int:
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(text("BEGIN"))
+    revision = await db.scalar(
+        select(Workspace.revision).where(Workspace.workshop_id == workshop_id).with_for_update(read=True)
+    )
+    ensure(revision is not None, "module_not_connected", 503)
+    return revision
+
+
+def station_item(s: Station):
+    manual = s.kind == "qc"
+    return {
+        "id": s.id,
+        "code": s.code,
+        "name": s.name,
+        "state": ("manual" if manual else "unknown") if s.active else "offline",
+        "quality": ("manual" if manual else "missing") if s.active else "offline",
+    }
+
+
+class Book(Fulfillment, Library):
+    def __init__(self, db: AsyncSession, actor: Actor, revision: int):
+        self.db = db
+        self.actor = actor
+        self.shop = actor.workshop_id
+        self.revision = revision
+        self.meta = {"workshopId": self.shop, "asOf": datetime.now(UTC).isoformat()}
+
+    def can(self, grant: str):
+        return grant in self.actor.grants
+
+    async def rows(self, table):
+        return list(
+            await self.db.scalars(select(table).where(table.workshop_id == self.shop).order_by(table.id))
+        )
+
+    async def load(self, operation: str = "workspace"):
+        self.stations = {s.id: s for s in await self.rows(Station) if self.actor.can_view_station(s.id)}
+        if operation == "listStations":
+            return
+        self.people = {
+            p.id: p.name
+            for p in await self.db.scalars(
+                select(Person).join(Membership).where(Membership.workshop_id == self.shop)
+            )
+        }
+
+        await self.load_library()
+        if operation in {
+            "listOrders",
+            "orderSummary",
+            "orderDetail",
+            "listTasks",
+            "readPackage",
+            "readUsage",
+        } or (operation == "workspace" and (self.can("orders.read") or self.can("tasks.read"))):
+            await self.load_orders(history=operation == "workspace")
+
+    async def workbench(self):
+        data = {**self.meta, "revision": self.revision}
+        if self.can("stations.read"):
+            data["stations"] = [
+                {
+                    **station_item(s),
+                    "type": s.kind,
+                    "x": s.x,
+                    "z": s.z,
+                    "angle": s.angle,
+                    "active": s.active,
+                    "ownerId": s.owner_id,
+                    "owner": self.people.get(s.owner_id),
+                }
+                for s in sorted(self.stations.values(), key=lambda s: s.code)
+            ]
+        if self.can("people.manage") or self.can("tasks.assign"):
+            rows = (
+                await self.db.execute(
+                    select(Person, Membership, Account)
+                    .select_from(Membership)
+                    .join(Person, Person.id == Membership.person_id)
+                    .join(Account, Account.membership_id == Membership.id)
+                    .where(Membership.workshop_id == self.shop)
+                    .order_by(Account.code)
+                )
+            ).all()
+            if self.can("people.manage"):
+                data["roles"] = templates()
+                data["people"] = [
+                    {
+                        "id": p.id,
+                        "name": p.name,
+                        "code": a.code,
+                        "login": a.login,
+                        "roles": a.roles,
+                        "active": p.active and m.active,
+                        "stationIds": m.station_ids,
+                    }
+                    for p, m, a in rows
+                ]
+            data["operators"] = [
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "code": a.code,
+                    "stationIds": [
+                        sid for sid in self.stations if m.station_ids is None or sid in m.station_ids
+                    ],
+                }
+                for p, m, a in rows
+                if p.active
+                and m.active
+                and "operator" in a.roles
+                and any(m.station_ids is None or sid in m.station_ids for sid in self.stations)
+            ]
+        if self.can("audit.read") and self.actor.stations is None:
+            events = await self.db.scalars(
+                select(Change)
+                .where(Change.workshop_id == self.shop)
+                .order_by(Change.revision.desc())
+                .limit(100)
+            )
+            data["changes"] = [
+                {
+                    "id": e.entity_id,
+                    "kind": e.action,
+                    "description": e.description,
+                    "actor": e.actor_name,
+                    "revision": e.revision,
+                    "at": iso(e.recorded_at),
+                }
+                for e in events
+            ]
+        return {**data, **self.library_data(), **self.live_orders()}
+
+    def project(self, query: Query, pager: Pager):
+        if query.operation == "listStations":
+            items = [station_item(s) for s in sorted(self.stations.values(), key=lambda s: s.code)]
+            return pager.page(self.actor, query, items, self.meta)
+        op = query.operation
+        path = query.path
+        if op in {"listOrders", "orderSummary"}:
+            return order_rows(self.actor, query, [row[0] for row in self.orders.values()], self.meta, pager)
+        if op == "listTasks":
+            return pager.page(self.actor, query, list(self.work.values()), self.meta)
+        if op == "listProducts":
+            return pager.page(self.actor, query, [self.product(p) for p in self.products.values()], self.meta)
+        if op == "readResources":
+            items = []
+            for resource in self.resources.values():
+                if query.params.get("type", resource.kind) != resource.kind:
+                    continue
+                row = self.spec(resource)
+                criteria = {k: query.params[k] for k in ("purpose", "target") if k in query.params}
+                if criteria and not any(
+                    all(model.get(k) == v for k, v in criteria.items()) for model in row["models"]
+                ):
+                    continue
+                items.append(row)
+            return pager.page(self.actor, query, items, self.meta)
+        item = None
+        if op == "orderDetail" and path["orderId"] in self.orders:
+            item = self.detail(path["orderId"])
+        if op == "versionDetail" and path["versionId"] in self.allowed_versions:
+            item = self.version(self.allowed_versions[path["versionId"]])
+        if op == "readProductFiles" and path["productId"] in self.products:
+            item = self.evidence(self.products[path["productId"]])
+        if op == "readPackage":
+            version = next(
+                (v for v in self.allowed_versions.values() if v.package_id == path["packageId"]), None
+            )
+            if version:
+                item = self.package(version)
+        if op == "readModel":
+            model = self.models.get(path["modelVersionId"])
+            if model and model.resource_id == path["resourceId"]:
+                item = self.model(model)
+        if op == "readUsage" and path["taskId"] in self.work:
+            item = self.usage(path["taskId"])
+        if op == "readSetups" and path["versionId"] in self.allowed_versions:
+            item = self.setups(self.allowed_versions[path["versionId"]], path["operationId"])
+        if op == "readArchive" and path["manifestId"] in self.manifests:
+            item = self.manifest(self.manifests[path["manifestId"]])
+        if op == "readSetupInput":
+            for manifest in self.manifests.values():
+                if manifest.setup_id == path["setupRevisionId"] and all(
+                    query.params[k] == manifest.payload[k] for k in ("purpose", "target")
+                ):
+                    item = self.manifest(manifest)
+                    break
+        ensure(item is not None, "not_found", 404)
+        return {**self.meta, "item": item}
+
+
+class FactoryReader:
+    def __init__(self):
+        self.pager = Pager()
+
+    async def read(self, actor: Actor, query: Query, db: AsyncSession) -> dict:
+        book = Book(db, actor, await begin(db, actor.workshop_id))
+        await book.load(query.operation)
+        return book.project(query, self.pager.at(book.revision))
+
+
+@router.get("/workspace")
+async def workspace(request: Request, actor: Principal, workshop_id: str) -> dict:
+    ensure(actor.workshop_id == workshop_id and actor.grants, "access_denied", 403)
+    ensure(not request.query_params, "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        book = Book(db, actor, await begin(db, workshop_id))
+        await book.load()
+        return await book.workbench()
+
+
+@router.get("/revision")
+async def revision(request: Request, actor: Principal, workshop_id: str) -> dict:
+    ensure(actor.workshop_id == workshop_id and actor.grants, "access_denied", 403)
+    async with request.app.state.database.sessions() as db:
+        return {"revision": await begin(db, workshop_id)}
