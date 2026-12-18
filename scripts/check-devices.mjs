@@ -31,9 +31,12 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   const asset=async ()=>{
     await view('resources');
     await q('tr[data-do]').filter({hasText:'VMC-850'}).first().click();
+    await q('.fx-drawer [data-section=machine]:not([open]) > summary').click();
     await waitText('.fx-drawer','EQ-02');
   };
   await asset();
+  const network=(where,state)=>waitText(where+' [data-state-key=network] dd',state);
+  await network('.fx-drawer','未联网');
   await click('device.open');
   await fill({serial:'LAB-001',controller:'通用只读',source:'隔离联调网关',staleSeconds:300});
   await q('.fx-modal [type=submit]').click();
@@ -44,6 +47,7 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await key.locator('[type=submit]').click();
   await key.waitFor({state:'detached'});
   await waitText('.fx-drawer','隔离联调网关');
+  await network('.fx-drawer','待采样');
   assert.ok(!await page.evaluate(value=>JSON.stringify([localStorage,sessionStorage]).includes(value),token));
   await snap('101-readonly');
   const post=async(samples,status=200)=>{
@@ -67,6 +71,14 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   });
   assert.equal(JSON.parse(report).accepted,50);
   assert.equal((await post([data[25]])).duplicates,1);
+  await network('.fx-drawer','已联网');
+  await snap('install-online');
+  await click('account');await click('view','.fx-menu','stations');
+  await q('.st-objects button').filter({hasText:'CNC-02'}).click();
+  await network('#layout-editor','已联网');
+  await q('#world .machine-tag[data-state="运行"]').filter({hasText:'CNC-02'}).waitFor();
+  await snap('install-online-layout');
+  await q('[data-tool=exit]').click();
   await view('workshop');
   await open('CNC-02');
   await waitText('.fx-drawer','隔离联调网关');
@@ -186,11 +198,29 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await ask('查看设备状态','本地规则查证');
   await q('#mom-assistant [data-close]').click();
   await asset();
+  await network('.fx-drawer','已离线');
   await click('asset-monitor');
   await waitText('#monitor-state','离线');
   await asset();
+  // The inspector stays mounted while the device sends new readings.
+  await click('account');await click('view','.fx-menu','stations');
+  await q('.st-objects button').filter({hasText:'CNC-02'}).click();
+  await network('#layout-editor','已离线');
+  await q('[data-tool=edit]').click();
+  const coordinate=q('[data-field=x]');
+  await coordinate.fill('-5.9');
+  await post([sample(53,{capturedAt:new Date().toISOString(),state:'idle'})]);
+  await network('#layout-editor','已联网');
+  await q('#world .machine-tag[data-state="待机"]').filter({hasText:'CNC-02'}).waitFor({state:'attached'});
+  assert.equal(await coordinate.inputValue(),'-5.9');
+  assert.ok(await coordinate.evaluate(el=>el===document.activeElement));
+  assert.ok(await q('[data-tool=binding]').isDisabled());
+  await q('[data-tool=cancel]').click();await q('.st-dialog [value=discard]').click();
+  await q('[data-tool=exit]').click();
+  await network('.fx-drawer','已联网');
   await click('device.close');await edit({});
   await q('[data-do="device.open"]').waitFor();
+  await network('.fx-drawer','未联网');
   await post([sample(49)],401);
   await click('account');
   await click('view','.fx-menu','audit');

@@ -1,6 +1,7 @@
 import {cell,head,facts,link as gotoTab} from '../monitor/sections.js';
 import {bar,btn,esc,icon,link,lookup,tag,when} from './ui.js';
 import {coverage,monitorKinds,signalLabel,sampleText,timeLabel} from './measurements.js';
+import {labPanel} from './collection.js';
 
 const details=rows=>facts(rows.map(args=>cell(...args)));
 const labels={report:'现场上报',request:'请求核验',verify:'人工核验',close:'归档',reopen:'重新核查',
@@ -37,7 +38,7 @@ function incident(ctx,info,item){
     <header>${tag(caseState[state],state==='closed'?'neutral':'warn')}<strong>${monitorKinds[item.category]}</strong>
       <span>${esc(item.ref||'现场上报')} · ${esc(when(signal?.capturedAt||item.openedAt))}</span>
     </header>
-    <p>${esc(signal?.incident?.detail||item.events[0]?.note)}${old?' · 原绑定设备':''}</p>
+    <p>${esc(signal?.incident?.detail||item.events[0]?.note)}${old?' · 原安装设备':''}</p>
     <div class="fx-evidence-line"><span>${icon('sliders')}${esc(signal?.incident?.source||e.source)}
       ${signal?' · '+esc(signal.incident?.policy||'上报时最近采样')+' · #'+signal.seq+' '+sampleText(signal):''}</span>
       <span>${icon('tasks')}${task?esc(task.batchNo+' · '+task.name):'影响范围待核实'}</span>
@@ -61,6 +62,7 @@ export function guardPanel(ctx,info){
   const source=info.channel?info.channel.source+' · '+signalLabel(info.station):'未开通采集';
   return head('shield','加工监护','只读 · 不能下发控制指令',ctx.can('guard.report')?
     btn('guard.report','上报事件',info.station.id,'plus','ui-secondary'):'')+
+    labPanel(ctx,info)+
     `<div class="fx-monitor-banner">${icon('machine')}<span>${esc(source)}</span>
       <span>${can?'待核查 '+(info.station.openCases||0)+' 项':'无处置记录查看权限'}</span>
       ${can?gotoTab('events','异常与质量'):''}</div>
@@ -88,7 +90,7 @@ export function programEvidence(ctx,info){
   const different=returned.filter(r=>r.state==='different');
   const stage=pending.length===1?(pending[0].expired?'交接已过期':issued[pending[0].state]):
     pending.length?pending.length+' 单待办':rows.length?'已处理':'—';
-  const caption=!task?'暂无所选工序':!asset?'未绑定实物':!observations?'等待读取':
+  const caption=!task?'暂无所选工序':!asset?'未安装设备':!observations?'等待读取':
     rows.length?'本工序可见 '+rows.length+' 单':'暂无可见交接单';
   const result=different.length?different.length+' 份待复核':returned.length===1?
     issued[returned[0].state]:returned.length?returned.length+' 份已核对':'—';
@@ -130,12 +132,12 @@ export function handoffPanel(ctx,info,files){
   const current=issues.filter(i=>i.taskId===task?.id);
   const history=issues.filter(i=>i.taskId!==task?.id);
   const allowed=ctx.can('programs.issue');
-  const reason=!task?'尚未选择生产任务':!asset?'请先在资源库登记并绑定机床实物':
+  const reason=!task?'尚未选择生产任务':!asset?'请先在资源库登记设备并选择安装工位':
     info.occupied?'工位正由其他批次占用':task.technicalHold?'所选批次处于技术暂停':
     !['running','ready'].includes(task.state)?'仅待开工或执行中的工序可交接':
       !files.length?'当前工序没有批准版程序附件':'';
   const ready=allowed&&!reason?files.filter(file=>!current.some(item=>item.fileId===file.id&&[...active,'different'].includes(item.state))):[];
-  return head('program','程序交接',station.code+' · '+(asset?.code||'未绑定实物'))+
+  return head('program','程序交接',station.code+' · '+(asset?.code||'未安装设备'))+
     (reason?`<p class="monitor-note">${esc(reason)}。</p>`:'')+
     (issues.length===50?'<p class="monitor-note">仅展示 50 条可见记录，优先列出未完交接及待复核差异。</p>':'')+
     ready.map(file=>`<div class="fx-program-ready"><b>${esc(file.name)} · ${esc(file.version)}</b>

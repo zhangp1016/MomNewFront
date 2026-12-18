@@ -250,6 +250,85 @@ async def preview(
             ensure(False, "preview_unavailable", 422)
 
 
+@router.get("/scene-models/{model_id}/{level}")
+async def display_model(
+    request: Request, actor: Principal, workshop_id: str, model_id: Id, level: Literal["shop", "detail"]
+) -> Response:
+    """Resolve a published GLB by scene, never by an arbitrary original file ID."""
+    from .layouts import catalogue, current_plan, revisions
+    from .read import begin
+    from .tables import Station
+
+    actor.require("stations.read", workshop_id)
+    ensure(not request.query_params, "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        await begin(db, workshop_id)
+        models = await catalogue(db, workshop_id)
+        scene = models.get(model_id)
+        ensure(scene and scene.active, "not_found", 404)
+        source_id = scene.detail_source_id if level == "detail" else scene.source_id
+        facility = level == "shop" and scene.facility_file_id
+        if facility:
+            fid = scene.facility_file_id
+        else:
+            ensure(source_id, "not_found", 404)
+            source = await db.scalar(
+                select(ResourceModel)
+                .join(Resource)
+                .where(
+                    ResourceModel.id == source_id,
+                    ResourceModel.workshop_id == workshop_id,
+                    ResourceModel.purpose == "display",
+                    ResourceModel.validation != "revoked",
+                    Resource.active,
+                )
+            )
+            ensure(source, "not_found", 404)
+            fid = source.file_id
+        # The published visual may be previewed in the authorized catalogue. This does
+        # not expose the engineering original or grant permission to download files.
+        catalogue_view = "models.read" in actor.grants and (
+            actor.area_full or ("documents.download" in actor.grants and actor.can_view_file(fid))
+        )
+        if actor.stations is not None or not catalogue_view:
+            areas = [actor.area_id] if actor.area_id else actor.areas
+            stations = list(
+                await db.scalars(
+                    select(Station).where(
+                        Station.workshop_id == workshop_id, Station.active, Station.area_id.in_(areas)
+                    )
+                )
+            )
+            visible = False
+            for rev in await revisions(db, workshop_id, areas):
+                local = [s for s in stations if s.area_id == rev.area_id and actor.can_view_station(s.id)]
+                current = current_plan(rev.plan, local, models)
+                items = current["stations"] + (current["fixtures"] if actor.area_full else [])
+                if any(i["modelId"] == scene.id for i in items):
+                    visible = True
+                    break
+            if not visible:
+                ensure(catalogue_view, "not_found", 404)
+                if not facility:
+                    await Job(db, actor, 0).get(ResourceModel, source_id)
+        doc = await db.scalar(
+            select(FileRevision)
+            .options(undefer(FileRevision.content))
+            .where(
+                FileRevision.workshop_id == workshop_id,
+                FileRevision.id == fid,
+                FileRevision.kind == ("facility" if facility else "model"),
+            )
+        )
+        ensure(doc and doc.name.lower().endswith(".glb"), "not_found", 404)
+        ensure(hashlib.sha256(doc.content).hexdigest() == doc.sha256, "file_damaged", 500)
+        return Response(
+            doc.content,
+            media_type="model/gltf-binary",
+            headers={"Cache-Control": "private, no-store", "X-Content-SHA256": doc.sha256},
+        )
+
+
 @router.get("/files/{file_id}")
 async def download(request: Request, actor: Principal, workshop_id: str, file_id: Id) -> Response:
     actor.require("documents.download", workshop_id)
@@ -262,8 +341,9 @@ async def download(request: Request, actor: Principal, workshop_id: str, file_id
             .where(FileRevision.workshop_id == workshop_id, FileRevision.id == file_id)
         )
         ensure(doc and doc.kind != "ncReturn", "not_found", 404)
-        if doc.kind == "model":
+        if doc.kind in {"model", "facility"}:
             actor.require("models.read", workshop_id)
+        if doc.kind == "model":
             mid = await db.scalar(select(ResourceModel.id).where(ResourceModel.file_id == doc.id))
             ensure(mid, "not_found", 404)
             await downloadable(Job(db, actor, 0), mid)

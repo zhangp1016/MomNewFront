@@ -1,7 +1,7 @@
 import {signalLabel} from './measurements.js';
 import {esc,icon} from './ui.js';
-import {modelPanel} from '../monitor/overview.js';
-import {modelSymbol} from './model-library.js';
+import {modelPanel,partButtons} from '../monitor/overview.js';
+import {modelLabel,thumbnail} from './appearance-data.js';
 
 // A single long-lived model host survives changes to the task, tab, theme and
 // workspace revision. Discard pending loads whenever the authorized object changes.
@@ -10,6 +10,7 @@ export function createStationModel(onPart){
   function clear(){
     const old=active;
     active=null;
+    old?.abort?.abort();
     old?.view?.dispose();
     old?.host.remove();
   }
@@ -18,7 +19,7 @@ export function createStationModel(onPart){
     const {host,station}=item;
     item.view?.dispose();
     item.view=null;item.part=null;
-    host.innerHTML=`<div class="monitor-model-fallback eq-unavailable">${modelSymbol(station.type)}<b>${esc(station.code)}</b>
+    host.innerHTML=`<div class="monitor-model-fallback eq-unavailable">${thumbnail(item.model||{type:station.type})}<b>${esc(station.code)}</b>
       <span>三维视图暂不可用，仍可查阅业务记录。</span>
       <button type="button" class="ui-secondary">${icon('reset')}重试加载</button></div>`;
     host.querySelector('button').onclick=()=>load(item);
@@ -28,14 +29,24 @@ export function createStationModel(onPart){
     const {host,station,part,view}=item;
     const center=host.closest('.monitor-center');
     if(!center)return;
-    if(item.failedCustom&&center.querySelector('.eq-model-tag').textContent==='资源库模型'){
+    if(item.failedCustom&&!item.appearance&&center.querySelector('.eq-model-tag').textContent!=='内置外观 · 原模型不可用'){
       center.outerHTML=modelPanel({kind:station.type},{readOnly:true,phase:'内置外观 · 原模型不可用'});
       item.panel.querySelector('.monitor-stage-slot').replaceChildren(host);
       return controls(item);
     }
+    if(item.appearance&&item.model){
+      center.querySelector('.eq-model-tag').textContent=item.failedCustom?'内置外观 · 原模型不可用':
+        modelLabel(item.model)+(item.reduced?' · 精细版不可用，显示车间版':item.model.detailed?' · 精细版':'');
+      const side=center.querySelector('[data-mapped-parts]');
+      if(!view?.parts.length)side?.remove();
+      else if(!side)center.insertAdjacentHTML('beforeend',
+        `<div class="monitor-parts monitor-side" data-mapped-parts role="group" aria-label="部件定位">
+          ${partButtons(station.type,view.parts,item.model.shape)}
+        </div>`);
+    }
     const info=center.querySelector('#monitor-part-info');
     const notes={spindle:(station.type==='lathe'?'卡盘':'主轴')+' · 转速与负载',
-      table:(station.type==='lathe'?'刀塔':'工作台')+' · 进给速度',
+      table:(station.type==='lathe'?(item.model?.shape==='flat'?'刀架':'刀塔'):'工作台')+' · 进给速度',
       tool:item.reading?.tool?'刀具 · '+item.reading.tool:'刀具未采集',panel:item.reading?.block?'程序段 · '+item.reading.block:'控制台 · 无程序位置反馈'};
     info.hidden=!part;
     info.innerHTML=part?`<span>${esc(notes[part])}</span>
@@ -51,7 +62,7 @@ export function createStationModel(onPart){
     const item=active;
     if(!item?.view||item.expanded)return;
     const {view,part}=item;
-    if(action==='monitor-part'&&!item.appearance&&item.station.type!=='qc'){
+    if(action==='monitor-part'&&(!item.appearance||view.parts.includes(id))&&item.station.type!=='qc'){
       item.part=id;view.selectPart(id);controls(item);
       onPart(id);
       return;
@@ -59,7 +70,7 @@ export function createStationModel(onPart){
     item.part=null;
     view.selectPart(null);
     if(action==='monitor-part-focus'&&part){
-      item.mode=part==='panel'?'panel':'inside';
+      item.mode=part==='panel'&&!item.appearance?'panel':'inside';
       view.mode(item.mode);view.focus(part);
     }else if(action==='monitor-mode'){
       item.mode=id;view.mode(id);
@@ -97,24 +108,40 @@ export function createStationModel(onPart){
       const {mountMonitorModel}=await import('../monitor-scene.js');
       if(item!==active)return;
       let appearance;
-      if(model?.fileId){
+      item.abort?.abort();
+      item.abort=new AbortController();
+      item.reduced=false;
+      if(model?.custom){
         const {loadAppearance}=await import('./display-glb.js');
         if(item!==active)return;
-        try{
-          appearance=await loadAppearance(person,{fileId:model.fileId,modelWidth:model.width,modelDepth:model.depth});
-        }catch{/* An unavailable original must never block the station's business data. */}
+        for(const level of model.detailed?['detail','shop']:['shop']){
+          try{
+            appearance=await loadAppearance(person,{...model,modelId:model.id},level,item.abort.signal);
+            item.reduced=model.detailed&&level==='shop';
+            break;
+          }catch{if(item!==active)return;}
+        }
         if(item!==active){
           if(appearance)(await import('../workshop-graphics.js')).disposeParts(appearance);
           return;
         }
       }
+      item.failedCustom=!!model?.custom&&!appearance;
+      if(!appearance){
+        const {presetShape,hasPresetShape}=await import('../machines/presets.js');
+        if(item!==active)return;
+        const shape=model?.shape||station.type;
+        if(hasPresetShape(shape))appearance=presetShape(shape,station.code,model.width,model.depth,{inspection:true});
+      }
       host.replaceChildren();
       item.appearance=!!appearance;
-      item.failedCustom=!!model?.fileId&&!appearance;
       item.zoomed=null;
       item.view=mountMonitorModel(host,{id:station.code,kind:station.type},
         part=>click('monitor-part',part),()=>fallback(item),{appearance});
       host.querySelector('canvas').setAttribute('aria-label',station.code+' · 三维模型，可拖动旋转和缩放');
+      host.dataset.modelId=model?.id||'';
+      host.dataset.shape=model?.shape||station.type;
+      host.dataset.appearance=item.failedCustom?'fallback':model?.custom?model.detailed&&!item.reduced?'detail':'glb':'builtin';
       place(item);
     }catch{fallback(item);}
   }

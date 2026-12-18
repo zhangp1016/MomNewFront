@@ -32,6 +32,19 @@ class Settings(BaseSettings):
     ai_daily: int = Field(default=200, ge=1, le=10000)
     serve_ui: bool = False
     ui_build: Path = ROOT / "dist-api"
+    mdc_directory: Path | None = None
+
+    @property
+    def local_lab(self) -> Path | None:
+        # Only a commissioned local workspace can expose simulation controls.
+        if self.environment != "local":
+            return None
+        if self.mdc_directory is not None:
+            return self.mdc_directory
+        default = BACKEND / ".local" / "mdc"
+        if self.database_url.get_secret_value() == LOCAL_DB and (default / "sources.json").is_file():
+            return default
+        return None
 
     @model_validator(mode="after")
     def validate_site(self):

@@ -1,15 +1,18 @@
 import {bar,btn,confirm,data,esc,fields,fileInput,hint,icon,input,link,lookup,row,select,when} from './ui.js';
+import {channelFor,installedAt} from './installation.js';
 import {binding,stationInfo} from './station-data.js';
-import {monitorKinds,signalLabel} from './measurements.js';
+import {monitorKinds} from './measurements.js';
 
 export function captureSetting(d,can,asset,station){
-  if(!asset.active||!station?.active||station.type==='qc')return '';
-  const channel=d.channels?.find(c=>c.assetId===asset.id);
-  const labels=channel?row('只读采集',signalLabel(station)+' · '+channel.source)+
+  if(!installedAt(asset,station)||station.type==='qc')return '';
+  const channel=channelFor(d,station,asset);
+  const labels=channel?row('采集来源',channel.source)+
+    (channel.adapter?row('点位配置',channel.adapter.profile+' · '+channel.adapter.points+' 项'):'')+
     row('控制系统',channel.controller)+row('设备序列号',channel.serial)+
     `<div class="fx-line"><span>最后采样</span><b data-last-at="${esc(station.id)}">${station.capturedAt?esc(when(station.capturedAt)):'等待首条数据'}</b></div>`:'';
   if(!can('devices.configure'))return labels;
-  return labels+bar(channel?link('device.close','撤销通道',channel.id):link('device.open','配置只读采集',station.id));
+  return labels+bar(channel&&link('mc-check','采集诊断',channel.id),
+    channel?link('device.close','撤销通道',channel.id):link('device.open','配置只读采集',station.id));
 }
 
 const description=label=>input('note',label,'','text','required maxlength="120"',true);
@@ -20,14 +23,14 @@ export function deviceForm(ctx,kind,id,extra){
   const {d,s}=ctx;
   if(kind==='device.open'){
     const station=lookup(d.stations,id),{asset}=binding(d,id);
-    if(!asset||!station?.active)throw Error('请先启用工位并绑定机床实物。');
+    if(!asset||!station?.active)throw Error('请先启用工位并安装设备。');
     return fields('配置只读采集',kind,
       hint(asset.code+' · '+station.code+'。每个通道只允许一台网关上报此设备的观测值。')+
       input('serial','设备序列号','','text','required maxlength="120"')+
       input('controller','控制系统及版本','','text','required maxlength="120"')+
       input('source','采集来源','','text','required maxlength="120" placeholder="如 一车间网关 01"')+
       input('staleSeconds','过期时间（秒）',15,'number','min="3" max="900" required')+
-      hint('保存后仅展示一次通道密钥。创建配置不会连接机床，收到有效采样后才显示运行状态。'),
+      hint('保存后仅展示一次通道密钥。在「采集诊断」下载 OPC UA 或 MTConnect 点位模板，配置本地采集器。收到有效采样后才显示已联网。'),
       '','开通采集',form=>({...data(form),assetId:asset.id,stationId:id}));
   }
   if(kind==='device.close'){

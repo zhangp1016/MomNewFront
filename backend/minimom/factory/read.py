@@ -90,6 +90,9 @@ class Book(Fulfillment, Library):
             await self.load_orders(history=operation == "workspace")
 
     async def workbench(self):
+        from .appearances import choices
+
+        self.appearances = await choices(self.db, self.shop, limit=10) if self.can("models.read") else {}
         data = {**self.meta, "revision": self.revision}
         plant = await self.db.get(Factory, self.shop)
         directory = (
@@ -306,6 +309,10 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
         from ..model_planner import capability
 
         data = await book.workbench()
+        for channel in data.get("channels", []):
+            source = request.app.state.mdc.get(channel["id"])
+            if source and source.matches(book.channels[channel["stationId"]]):
+                channel["adapter"] = source.public()
         data["assistant"] = capability(request.app.state.settings, actor)
         return data
 

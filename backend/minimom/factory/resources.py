@@ -17,6 +17,7 @@ class SaveResource(Action):
     type: Literal["machine", "fixture", "toolAssembly", "gauge", "material"]
     unit: Annotated[Name, Field(max_length=16)]
     specification: Note = ""
+    brand: Annotated[Note, Field(max_length=120)] = ""
     active: bool = True
     consumable: bool = False
 
@@ -36,7 +37,7 @@ class SaveResource(Action):
                 ensure(
                     not await job.db.scalar(
                         select(SceneModel.id)
-                        .join(ResourceModel)
+                        .join(ResourceModel, SceneModel.source_id == ResourceModel.id)
                         .where(SceneModel.active, ResourceModel.resource_id == spec.id)
                     ),
                     "scene_source_in_use",
@@ -46,6 +47,8 @@ class SaveResource(Action):
             spec = Resource(workshop_id=job.shop, kind=self.type, unit=self.unit, consumable=self.consumable)
         spec.code = self.code
         spec.name = self.name
+        if "brand" in self.model_fields_set:
+            spec.brand = self.brand or None
         spec.specification = self.specification
         spec.active = self.active
         await job.put(spec)
@@ -121,12 +124,18 @@ class SaveAsset(Action):
             ensure(target == job.actor.area_id, "area_denied", 403)
         if target:
             ensure(target in job.actor.areas, "area_denied", 403)
+        prior_station = asset.station_id if asset.active else None
         asset.area_id = target
         asset.source = self.source
         asset.location = self.location
         asset.station_id = self.stationId
         asset.active = self.active
         await job.put(asset)
+        installed = asset.station_id if asset.active else None
+        if spec.kind == "machine" and installed != prior_station:
+            from .appearances import install
+
+            await install(job, spec, asset, prior_station, installed)
         return asset.id, f"{spec.code} · {asset.code} · {asset.location}" + (
             " · 采集已撤销" if disconnected else ""
         )
@@ -168,7 +177,10 @@ class RevokeModel(Action):
         ensure(model.validation != "revoked", "invalid_state")
         ensure(
             not await job.db.scalar(
-                select(SceneModel.id).where(SceneModel.source_id == model.id, SceneModel.active)
+                select(SceneModel.id).where(
+                    (SceneModel.source_id == model.id) | (SceneModel.detail_source_id == model.id),
+                    SceneModel.active,
+                )
             ),
             "scene_source_in_use",
         )

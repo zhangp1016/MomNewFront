@@ -218,6 +218,16 @@ class Library:
             "sha256": self.files[m.file_id].sha256,
         }
 
+    def appearance_info(self, rid, aid=None):
+        records = self.appearances.get((rid, aid), ())
+        return {
+            "appearanceId": records[0].model_id if records else None,
+            "appearanceHistory": [
+                dict(modelId=rev.model_id, revision=rev.revision, actor=rev.actor, at=iso(rev.recorded_at))
+                for rev in records[:10]
+            ],
+        }
+
     def spec(self, r, live=False):
         assets = []
         for a in self.by_spec[r.id]:
@@ -233,6 +243,7 @@ class Library:
             if live:
                 item.update(
                     areaId=a.area_id,
+                    **self.appearance_info(r.id, a.id),
                     active=a.active,
                     location=a.location,
                     balance=a.balance,
@@ -260,6 +271,8 @@ class Library:
         if live:
             data.update(
                 specification=r.specification,
+                brand=r.brand or "",
+                **self.appearance_info(r.id),
                 consumable=r.consumable,
                 active=r.active,
                 models=[

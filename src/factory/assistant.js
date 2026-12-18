@@ -60,7 +60,7 @@ function models(d,p,q){
   const show=selected.length||exact?selected:rows;
   return {title:'可用工程模型 · '+show.length+' 份',rows:show.slice(0,8).map(m=>fact(m.r.code+' · '+m.r.name,
     text([m.version,m.format,m.preferred?'推荐':'']),text([m.target,m.unit,m.fileName]))),
-    links:[...show.slice(0,3).map(m=>link('model',m.id,'查看 '+m.r.code+' · '+m.version)),link('model','','工程模型库')],
+    links:[...show.slice(0,3).map(m=>link('model',m.id,'查看 '+m.r.code+' · '+m.version)),link('model','','工程文件检索与取件')],
     note:'仅查询已登记的模型版本。下载权限和停用状态在取件时复核。'};
 }
 function readiness(d,p,q){

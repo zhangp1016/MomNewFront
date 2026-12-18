@@ -23,3 +23,31 @@ def seed_models(factory):
             builtin=True,
             active=True,
         )
+
+
+def additional_models(factory, taken=()):
+    """0009 adds four distinct shapes without replacing the original six IDs."""
+    for code, kind, shape, name, width, depth in (
+        ("TC", "lathe", "compact", "紧凑型数控车床", 2.85, 2.10),
+        ("FLAT", "lathe", "flat", "平床身车床", 4.10, 1.50),
+        ("GANTRY", "mill", "gantry", "龙门加工中心", 4.30, 4.00),
+        ("DRILL", "drill", "drill", "立式钻床", 0.90, 1.40),
+    ):
+        key = "SYS-" + code
+        # Enterprise-defined codes were unrestricted before this upgrade.
+        index = 1
+        while key in taken:
+            index += 1
+            key = f"SYS-{code}-{index}"
+        yield dict(
+            id=uuid4().hex,
+            workshop_id=factory,
+            code=key,
+            name=name,
+            kind=kind,
+            shape=shape,
+            width=width,
+            depth=depth,
+            builtin=True,
+            active=True,
+        )

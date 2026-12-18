@@ -189,7 +189,7 @@ export function directoryForm({d,p},kind,id){
       input('name','工位名称',station.name,'text','required maxlength="120"')+
       select('type','设备结构',Object.entries(stationTypes),station.type)+
       select('active','启用状态',[['true','启用'],['false','停用']],active)+placement+
-      hint(active?'在布局中调整坐标和朝向。停用或更改结构前，请先处理未完成任务并解除实物绑定。':
+      hint(active?'在布局中调整坐标和朝向。停用或更改结构前，请先处理未完成任务并卸下设备。':
         '启用前请核对原位置是否仍可使用。'),id,'保存工位',form=>{
         const values=data(form);
         return {x,z,angle,...values,active:values.active==='true'};

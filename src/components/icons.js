@@ -62,6 +62,7 @@ const paths = {
   process:'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v7a2 2 0 0 0 2 2H14M17.5 15V8a2 2 0 0 0-2-2H10',
   machine:'M3 4h18v13H3zM8 21h8m-4-4v4M6 11h3l2-4 3 7 2-4h2',
   download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  upload:'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
   close:'M6 6l12 12M18 6 6 18',
   check:'m4 12 5 5L20 6',
   warning:'M12 3 2 21h20L12 3Zm0 6v5m0 3v.3',

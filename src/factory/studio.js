@@ -2,13 +2,15 @@ import {esc,icon,lookup} from './ui.js';
 import {activeAreas,currentArea} from './areas.js';
 import {buildPlan,canDesign,deviceKind,draftPlan,freePosition,modelOf,newElement,planCommand,point,problems,restorePlan,roomPlan,round} from './floor-plan.js';
 import {inspector,palette,tool,toolbar,viewportTools} from './studio-panels.js';
+import {binding} from './station-data.js';
+import {installationStatus} from './installation.js';
 import {planMap} from './workshop.js';
 
 const narrow=()=>matchMedia('(max-width: 960px)').matches;
 const transferType='application/x-minimom-model';
 
 // Keep the panel containers stable so Three.js can frame the usable viewport.
-export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain,toast}){
+export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,onMaintain,toast}){
   const root=document.createElement('section');
   root.className='fx-studio';root.hidden=true;
   root.setAttribute('aria-label','车间布局');
@@ -60,7 +62,8 @@ export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain
       search:'',historyOpen:false,move,select,fallback};
     document.body.dataset.editing='true';
     document.body.dataset.page='workshop';
-    root.hidden=false;root.dataset.pane='';
+    root.hidden=false;root.dataset.pane=narrow()&&state.selected&&!editing?'inspect':'';
+    onStart();
     draw();
     head.querySelector('.st-left button').focus({preventScroll:true});
   }
@@ -69,6 +72,16 @@ export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain
     const area=currentArea(d())||lookup(areas,lookup(d().stations,id)?.areaId)?.id||areas[0]?.id;
     if(!roomPlan(d(),area))return toast('暂无可查看的车间布局，请核对车间授权。',true);
     start(area,id,ctx().s.view==='workshop'&&ctx().s.plan?'plan':'');
+  }
+  // Polling must not re-create the scene or interrupt an in-progress coordinate edit.
+  function paintSignals(){
+    if(!state)return;
+    // The scene controller reuses unchanged layout geometry and camera position.
+    if(state.camera!=='plan')scene.sync(ctx(),state);
+    const target=side.querySelector('[data-install-status]'),item=selected();
+    if(!target||!item?.stationId)return;
+    const station=lookup(d().stations,item.stationId);
+    target.outerHTML=installationStatus(d(),station,binding(d(),station.id).asset,item.placed);
   }
   function reload(){
     if(!state||state.draft.dirty)return;
@@ -145,7 +158,9 @@ export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain
       scratch.innerHTML=inspector(payload,state);
       side.querySelector('.st-validation').replaceWith(scratch.querySelector('.st-validation'));
       side.querySelector('.st-preview b').textContent=selected().code||selected().name;
-      side.querySelectorAll('.st-maintain button').forEach(b=>{b.disabled=draft.dirty;});
+      side.querySelectorAll('.st-maintain button,.st-install button').forEach(b=>{b.disabled=draft.dirty;});
+      const locked=side.querySelector('[data-install-locked]');
+      if(locked)locked.hidden=!draft.dirty;
     }
     map.hidden=camera!=='plan';
     map.inert=!!state.preview;
@@ -235,7 +250,8 @@ export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain
       onCancel();
     });
     if(['station.save','station.assign','binding'].includes(key)){
-      if(state.editing&&item?.stationId&&!state.draft.dirty)return onMaintain(key,item.stationId);
+      const allowed=key==='binding'?state.can('assets.edit')&&state.can('resources.read')&&!item?.inactive:state.editing;
+      if(allowed&&item?.stationId&&!state.draft.dirty&&!state.preview)return onMaintain(key,item.stationId);
       return;
     }
     if(key==='preview'){
@@ -446,5 +462,5 @@ export function createStudio({ctx,scene,onExit,onCancel,onSave,onArea,onMaintain
     if(dialog.open)dialog.close();
     root.remove();
   }
-  return {open,reload,closeSession,get active(){return !!state;},get dirty(){return !!state?.draft.dirty;}};
+  return {open,reload,paintSignals,closeSession,get active(){return !!state;},get dirty(){return !!state?.draft.dirty;}};
 }

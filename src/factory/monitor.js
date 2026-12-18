@@ -1,4 +1,5 @@
 import {heading,modelPanel,taskPanel,telemetryPanel} from '../monitor/overview.js';
+import {modelLabel,usesWholeModel} from './appearance-data.js';
 import {analysisDock,monitorTabs,stationTabs} from '../monitor/dock.js';
 import {trendPanel} from '../monitor/trend.js';
 import {areaName} from './areas.js';
@@ -28,7 +29,9 @@ function jobOptions(ctx,info,options){
   return {business:true,manual,noTasks,order,operation,route,operator:task?.operator||'待分配',
     batchQuantity:task?.quantity,batchId:task?.batchNo,batchPicker,
     remainingCount:task?Math.max(0,task.quantity-task.done):0,fault:stateOf(task)==='blocked',
-    source:manual?areaName(ctx.d,station.areaId):stationSource(ctx,info),
+    simulated:!!info.channel?.adapter?.simulated,
+    source:manual?areaName(ctx.d,station.areaId):info.channel?.adapter?.simulated?
+      [info.channel.adapter.protocol,info.asset?.code].filter(Boolean).join(' · '):stationSource(ctx,info),
     jobLabel:manual?'检验任务':'生产任务',routeLabel:order?'工序路线':'可见工序',
     orderLink:orderAction(info,true)||(task?`<small>${esc(task.orderNo)}</small>`:''),
     taskLinks:task?occupation(info)+(info.channel?hint('采样属于当前设备，不作为本批加工凭据。'):'')+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
@@ -94,7 +97,7 @@ function trend(ctx,info,options){
     .filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join('');
   return trendPanel({...options,observed:true},{offline:true,focus,pending:canRead?pending(info):restricted,
     program:options.analysis==='joint'?(canRead?programPosition(task,info):restricted):'',
-    stats:options.analysis==='efficiency'?(canRead?counts(info):restricted):''});
+    stats:options.analysis==='efficiency'?(canRead?counts(info,options):restricted):''});
 }
 
 export function monitor(ctx){
@@ -113,7 +116,7 @@ export function monitor(ctx){
   const status=jobOptions(ctx,info,options);
   const overview=expanded?'':`<div class="monitor-overview">
     ${taskPanel(status)}
-    ${modelPanel(device,{readOnly:true,custom:!!model?.fileId,phase:model?.fileId?'资源库模型':'结构示意'})}
+    ${modelPanel(device,{readOnly:true,custom:usesWholeModel(model),phase:model?modelLabel(model):'结构示意'})}
     ${telemetryPanel(status)}</div>`;
   const content=tab==='trend'?trend(ctx,info,options):analysis(ctx,info,options);
   const dock=analysisDock(tabs,options,{content,count:info.issues.length+(station.openCases||0),investigation:expanded?investigation(ctx,info):null});

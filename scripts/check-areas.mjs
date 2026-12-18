@@ -42,7 +42,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   const saveStation=async (code,name,type)=>{
     await click('view','.fx-start','stations');
     await q('.fx-studio[data-mode=browse] [data-tool=edit]').click();
-    await q('.st-tiles button').filter({hasText:{lathe:'数控车床',mill:'立式加工中心',qc:'检验工位'}[type]}).click();
+    await q('.st-tiles button').filter({hasText:{lathe:'标准数控车床',mill:'立式加工中心',qc:'检验工作台'}[type]}).click();
     for(const [key,value] of Object.entries({code,name,x:'-5',z:'0'})){
       await q('[data-field='+key+']').fill(value);
       await q('[data-field='+key+']').press('Enter');

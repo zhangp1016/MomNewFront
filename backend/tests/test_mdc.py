@@ -1,0 +1,275 @@
+"""V0.99.5–9. Exercise real factory boundaries using only the disposable site fixture."""
+
+import json
+from contextlib import closing
+from uuid import uuid4
+
+import pytest
+from test_areas import choose, login
+from test_devices import channel, machine, panel, sample, send
+from test_factory import SHOP, STAFF, checked, http, me, workspace, write
+from test_factory import site as _site
+
+from minimom.factory.machine_stats import Summary
+from minimom.mdc.commission import commission
+from minimom.mdc.guard import LabObserver
+from minimom.mdc.outbox import WINDOW, Outbox
+from minimom.mdc.profiles import Source, normalize, registry, sim_source
+from minimom.mdc.runtime import Runtime, millis, prepare
+from minimom.mdc.signals import CYCLES, production, signal
+
+pilot = _site
+
+
+def virtual(index=3):
+    return sim_source(index, channel="unit", station="machine", asset="asset", factory="test")
+
+
+@pytest.mark.parametrize("name", CYCLES)
+def test_cycle_frequency_and_segment_load_are_distinct_from_work_reports(name):
+    summary = Summary(5)
+    for second in range(900):
+        summary.add(second * 1000, production(name, second))
+    data = summary.result()
+    assert data["median"] == CYCLES[name][0]
+    assert data["cycles"] + 1 == data["parts"]
+    assert data["coverage"] == 100 and 81 < data["utilization"] < 93
+    assert len(data["comparisons"]) == 2
+    assert not data["events"]
+    assert all(c["program"] == CYCLES[name][-1] for c in data["comparisons"])
+
+
+def test_monitor_findings_are_distinct_from_machine_alarms():
+    summary = Summary(5)
+    alert = {"ref": "A", "category": "chipping"}
+    summary.add(0, {"state": "running", "incident": alert})
+    summary.add(1000, {"state": "running", "incident": alert})
+    first = summary.result()
+    assert first["incidents"] == 1 and first["alarms"] == 0 and len(first["events"]) == 1
+    summary.add(2000, {"state": "alarm", "alarm": "A01", "incident": {"ref": "B", "category": "breakage"}})
+    summary.add(3000, {"state": "alarm", "alarm": "A01"})
+    second = summary.result()
+    assert second["incidents"] == 2 and second["alarms"] == 1
+    assert second["events"][0] == {"at": 2000, "alarm": "A01", "kind": "breakage"}
+
+
+def test_stats_preserve_missing_values_and_exclude_unknown_periods_and_resets():
+    summary = Summary(5, engineering=False)
+    for sec, status, count in (
+        (1, "running", 1),
+        (2, "idle", 2),
+        (3, "offline", None),
+        (5, "unknown", None),
+        (6, "running", 7),
+        (8, "running", 0),
+        (9, "running", 4),
+        (11, "alarm", 5),
+        (18, "running", 6),
+    ):
+        summary.add(sec * 1000, {"state": status, "counter": count, "rpm": 0})
+    result = summary.result(start=0, end=24000)
+    assert result["seconds"] == dict(running=6, idle=1, offline=2, unknown=1, gap=14, alarm=0)
+    assert result["coverage"] == 29.2 and result["utilization"] == 85.7
+    assert result["resets"] == 1 and result["jumps"] == 1 and result["parts"] == 2
+    assert result["alarms"] == 1 and result["cycles"] == 0 and result["median"] is None
+    assert result["missing"]["loadPct"] and not result["missing"]["rpm"]
+    assert result["comparisons"] == []
+
+
+@pytest.mark.parametrize(
+    "scenario,expected",
+    [("breakage", "accepted"), ("chipping", "accepted"), ("timeout", "timeout"), ("reject", "rejected")],
+)
+def test_detector_request_and_independent_feedback_are_not_conflated(tmp_path, scenario, expected):
+    prepare(tmp_path)
+    site = virtual()
+    with closing(Runtime(tmp_path)) as rt:
+        task = rt.schedule(site.channel, scenario, "admin", "start")
+        watch = LabObserver(rt, site)
+        start = millis()
+        events, feedback = [], []
+        for i in range(21):
+            at = start + i * 1000
+            raw = signal(site, rt, at)
+            row = normalize(site, raw)
+            if scenario == "chipping":
+                for key in ("experiment", "event", "eventRef"):
+                    if key in raw:
+                        raw[key] = raw[key].upper()
+            watch.evaluate(row, raw, at)
+            if "incident" in row:
+                events.append(row["incident"])
+            if "feedback" in row:
+                feedback.append(row["feedback"]["state"])
+        run = rt.last(site.channel)[0]
+        assert len(events) == 1 and events[0]["ref"] == task
+        assert events[0]["category"] == ("breakage" if scenario == "breakage" else "chipping")
+        assert run["decision"] == expected and run["detected"] == start + 5000 and run["finished"]
+        if expected == "accepted":
+            assert run["detected"] < run["acknowledged"] < run["moving"] < run["stopped"]
+            assert feedback == ["moving", "stopped"]
+        else:
+            assert not (run["moving"] or run["stopped"] or feedback)
+            assert bool(run["acknowledged"]) == (scenario == "reject")
+
+
+def test_reference_is_80_seconds_with_gaps_and_does_not_create_fake_zeroes(tmp_path):
+    prepare(tmp_path)
+    site = virtual()
+    with closing(Runtime(tmp_path)) as rt:
+        token = rt.schedule(site.channel, "reference", "admin", "fixture")
+        watch = LabObserver(rt, site)
+        summary = Summary(5)
+        start = millis()
+        for i in range(81):
+            at = start + i * 1000
+            frame = signal(site, rt, at)
+            if frame is None:
+                continue
+            sample = normalize(site, frame)
+            watch.evaluate(sample, frame, at)
+            summary.add(at, sample)
+            if i in (53, 55, 57):
+                assert (sample.get("incident") or sample["feedback"])["ref"] == token
+        r = summary.result()
+        assert r["samples"] == 74 and r["seconds"]["running"] == 45
+        assert r["seconds"]["idle"] == 13 and r["seconds"]["alarm"] == 8
+        assert r["coverage"] == 82.5 and r["utilization"] == 68.2
+        assert r["missing"]["loadPct"] > 0
+        assert len(rt.last(site.channel)) == 1
+
+
+def test_outbox_survives_restart_expiry_and_replay(tmp_path):
+    at = millis()
+    with closing(Outbox(tmp_path)) as q:
+        assert q.append("1", at - WINDOW - 2, dict(state="running"))
+        assert q.append("1", at, dict(state="running", rpm=0))
+        assert not q.append("1", at, dict(state="alarm"))
+        assert q.append("2", at, dict(state="offline"))
+    with closing(Outbox(tmp_path)) as q:
+        assert q.stats("1")["pending"] == 2 and q.expire("1", at) == 1
+        batch = q.batch("1")
+        assert len(batch) == 1 and batch[0]["rpm"] == 0
+        with pytest.raises(ValueError):
+            q.confirm("1", batch, dict(accepted=0, duplicates=0, late=0), at)
+        assert q.batch("1") == batch
+        q.confirm("1", batch, dict(accepted=0, duplicates=1, late=0), at + 1)
+        assert not q.batch("1") and q.stats("1")["duplicates"] == 1 and q.stats("1")["quarantined"] == 1
+        assert q.stats("2")["pending"] == 1 and not q.append("1", at - 2, dict(state="idle"))
+
+
+async def test_real_channel_templates_not_activated_as_simulation(pilot):
+    app, a = pilot
+    sid, aid, _ = await machine(a)
+    auth = await channel(a, sid, aid)
+    fields = dict(stationId=sid, channelId=auth[0])
+    info = await checked(a.get(SHOP + "/device-diagnostics", params=fields))
+    assert info["quality"] == "missing"
+    assert "health" not in info and auth[1] not in json.dumps(info)
+    assert set(info["templates"]) == {"OPC UA", "MTConnect"}
+    for profile in info["templates"].values():
+        site = Source.model_validate(profile)
+        assert not site.simulated and site.channel == auth[0] and site.station == sid and site.asset == aid
+        assert "change-me.invalid" in site.endpoint
+    await checked(
+        a.post(SHOP + "/device-simulation", json={**fields, "scenario": "offline", "nonce": uuid4().hex}), 403
+    )
+    await checked(a.get(SHOP + "/device-statistics", params={**fields, "seconds": 300}), 422)
+    assert (await panel(a, sid))["samples"] == []
+
+
+async def test_trend_window_uses_seconds_on_fast_machine(pilot):
+    app, admin = pilot
+    sid, aid, _ = await machine(admin)
+    auth = await channel(admin, sid, aid)
+    async with http(app) as sender:
+        for batch in range(0, 360, 120):
+            readings = [sample(i, (i - 359) / 4, loadPct=i % 100) for i in range(batch, batch + 120)]
+            await checked(send(sender, auth, *readings))
+    info = await checked(admin.get(SHOP + "/devices", params={"stationId": sid, "window": 60}))
+    assert 241 <= len(info["samples"]) <= 245
+    assert info["samples"][-1]["seq"] == 359
+    assert info["samples"][0]["seq"] <= 119
+    assert len((await panel(admin, sid))["samples"]) == 120
+
+
+async def test_commission_reentry_real_ingestion_permissions_and_nonce(tmp_path, pilot):
+    app, a = pilot
+    folder = tmp_path / "lab"
+    origin = (await workspace(a))["areas"][0]["id"]
+    assert await commission(app.state.settings, folder, "main", "admin")
+    assert not await commission(app.state.settings, folder, "main", "admin")
+    app.state.mdc = registry(folder)
+    app.state.mdc_directory = folder
+    private = folder / "credentials.json"
+    assert private.stat().st_mode & 0o077 == 0
+    credentials = json.loads(private.read_text())
+    await me(a)
+    area = next(x["id"] for x in (await workspace(a))["areas"] if x["code"] == "SIM-MDC")
+    await choose(a, area)
+    space = await workspace(a)
+    assert len(space["stations"]) == len(space["channels"]) == len(space["tasks"]) == 3
+    assert all(x["state"] == "running" and x["done"] == 0 for x in space["tasks"])
+    assert len(space["orders"]) == 1 and all(x["adapter"]["simulated"] for x in space["channels"])
+    items = list(app.state.mdc.values())
+    site = items[0]
+    sid = site.station
+    fields = dict(stationId=sid, channelId=site.channel)
+    command = {**fields, "nonce": uuid4().hex, "scenario": "chipping"}
+    path = SHOP + "/device-simulation"
+    await checked(a.post(path, json=command), 503)
+    with closing(Runtime(folder)) as rt:
+        for error in (dict(inputError="network"), dict(outputError="401"), dict(lastSource=millis() - 10000)):
+            rt.health(site.channel, {"lastSource": millis(), **error})
+            await checked(a.post(path, json=command), 503)
+        rt.health(site.channel, dict(disabled=False, period=1, sent=2, lastSource=millis()))
+    scope = a.headers.pop("X-MiniMOM-Scope")
+    await checked(a.post(path, json=command), 428)
+    a.headers["X-MiniMOM-Scope"] = scope
+    await checked(a.post(path, json={**command, "endpoint": "opc.tcp://not-used.invalid"}), 422)
+    await checked(a.post(path, json={**command, "scenario": "stop"}), 422)
+    await checked(a.post(path, json={**command, "scenario": "reference"}), 422)
+    await checked(a.post(path, json={**command, "stationId": items[1].station}), 409)
+    first = await checked(a.post(path, json=command))
+    assert await checked(a.post(path, json=command)) == first
+    await checked(a.post(path, json={**command, "scenario": "timeout"}), 409)
+    await checked(a.post(path, json={**command, "nonce": uuid4().hex}), 409)
+    await checked(a.post(path, json={**command, "nonce": uuid4().hex, "scenario": "production"}))
+    async with http(app) as sender:
+        for start in (0, 120, 240):
+            rows = [
+                sample(i, i - 359, program="O4201", block="N0003", loadPct=45, rpm=1200)
+                for i in range(start, start + 120)
+            ]
+            await checked(send(sender, (site.channel, credentials[site.channel]), *rows))
+    info = await checked(a.get(SHOP + "/devices", params={"stationId": sid, "window": 360}))
+    assert info["adapter"]["simulated"] and len(info["samples"]) == 360
+    assert info["health"]["connected"] and len(info["trials"]) == 2
+    await checked(a.get(SHOP + "/devices", params={"stationId": sid, "window": 9999}), 422)
+    await checked(a.get(SHOP + "/devices", params={"stationId": sid, "board": 1}), 422)
+    b = await checked(a.get(SHOP + "/devices?board=1"))
+    assert 50 <= len(b["trends"][sid]) <= 61 and b["trends"][items[1].station] == []
+    diagnostics = await checked(a.get(SHOP + "/device-diagnostics", params=fields))
+    assert diagnostics["templates"] == {} and diagnostics["seq"] == 359
+    assert not any(secret in json.dumps(diagnostics) for secret in credentials.values())
+    report = await checked(a.get(SHOP + "/device-statistics", params={**fields, "seconds": 900}))
+    assert report["channelId"] == site.channel
+    await choose(a, origin)
+    await checked(a.get(SHOP + "/device-diagnostics", params=fields), 403)
+    await checked(a.get(SHOP + "/device-statistics", params={**fields, "seconds": 900}), 403)
+    await checked(a.post(path, json=command), 403)
+    assert (await checked(a.get(SHOP + "/devices?board=1")))["stations"] == []
+    await choose(a, None)
+    user = {k: v for k, v in STAFF.items() if k not in ("roles", "stationIds")}
+    await write(
+        a, "person.save", **user, assignments=[dict(areaId=area, roles=["operator"], stationIds=[sid])]
+    )
+    async with http(app) as op:
+        await login(op, "zhang", area)
+        await checked(op.get(SHOP + "/device-diagnostics", params=fields), 403)
+        await checked(op.post(path, json=command), 403)
+        b = await checked(op.get(SHOP + "/devices?board=1"))
+        assert len(b["stations"]) == 1 and set(b["trends"]) == {sid}
+        assert "program" not in b["stations"][0]["readings"]
+        current = await panel(op, sid)
+        assert "trials" not in current and "health" not in current

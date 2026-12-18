@@ -1,7 +1,9 @@
 import {guardPanel,handoffPanel,programEvidence,runStats} from './device-records.js';
+import {analytics} from './collection.js';
 import {signalLabel,sampleText} from './measurements.js';
 import {cell,head as section,facts,link as gotoTab} from '../monitor/sections.js';
 import {areaName} from './areas.js';
+import {appearanceSource,assignmentLabel,families,modelLabel} from './appearance-data.js';
 import {ledger} from './orders.js';
 import {orderAction} from './station-detail.js';
 import {pauseReason,stateOf,workStatus} from './station-data.js';
@@ -14,10 +16,10 @@ const stationTasks=info=>[...info.work,...info.past];
 export const recordsOf=info=>stationTasks(info).flatMap(task=>task.records.map(r=>({...r,task})))
   .sort((a,b)=>b.at.localeCompare(a.at));
 
-export function counts(info){
+export function counts(info,options){
   const {work,past,manual}=info;
   const total=state=>work.filter(t=>stateOf(t)===state).length;
-  return (manual?'':runStats(info))+
+  return (manual?'':info.channel?analytics(info,options):runStats(info))+
     section('chart',manual?'检验作业统计':'工序执行统计','按当前可见工序统计')+
     cells([['执行中',total('running')],['暂停',total('blocked')],['待判定',total('pendingInspection')],
       [manual?'已完成检验':'已完成工序',past.length]]);
@@ -66,16 +68,17 @@ function archive(ctx,{manual,station,asset,spec,model,pose,channel}){
     asset?btn('open-resource','查看资源档案',spec.id,'layers',''):'');
   const position=pose?.placed?pose.x+' , '+pose.z+' m · '+pose.angle+'°':'待摆放';
   return heading+cells([
-    ['资产编号',asset?.code??(access?'未绑定':'—'),asset?.location||area],
-    [manual?'工位类型':'设备类型',station.name,manual?'人工检验':station.type==='lathe'?'车削':'立式加工'],
+    ['已安装设备',asset?.code??(access?'未安装设备':'—'),asset?.location||area],
+    [manual?'工位类型':'设备类型',station.name,manual?'人工检验':families[station.type]],
     [manual?'检验仪器':'控制系统',channel?.controller||'待登记',manual?'型号与校准信息':channel?.serial||'型号与序列号'],
     ['数据来源',manual?'人工记录':channel?.source||'未采集',manual?'现场报工':signalLabel(station)]
-  ])+(channel?`<p class="monitor-note">只读采集 · ${channel.staleSeconds} 秒过期 · 最近采样 <time data-read-time>—</time></p>`:
+  ])+(channel?`<p class="monitor-note">只读采集 · ${channel.staleSeconds} 秒过期 · 最近采样 <time data-read-time>—</time>
+    ${ctx.can('devices.configure')?link('mc-check','采集诊断',channel.id):''}</p>`:
       note(manual?'检验结果以现场报工记录为准。':'可在资源库的机床实物档案配置只读采集。'))+
-    note('模型来源 · '+(model?.name||'MiniMOM 分件模型')+'　结构为展示示意。')+
+    note('三维外观 · '+(model?[modelLabel(model),appearanceSource(model),asset&&ctx.can('models.read')&&assignmentLabel(spec,asset,model)].filter(Boolean).join(' · '):'MiniMOM 分件模型')+'　结构仅供展示。')+
     cells([['工位编号',station.code,area],['默认负责人',station.owner||'未分配'],['布局位置',position,model?.code],
       ['设备规格',spec?.code,spec?.specification||spec?.name]])+
-    (!access?note('当前账号无实物查看权限。'):!asset?note('可在车间布局的编辑模式中绑定资源库实物。'):note('实物来源 · '+asset.source));
+    (!access?note('当前账号无实物查看权限。'):!asset?note('可在车间布局选中工位后安装资源库中的设备。'):note('实物来源 · '+asset.source));
 }
 
 function tooling(ctx,info){

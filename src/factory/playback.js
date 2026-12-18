@@ -38,14 +38,15 @@ const eventName=row=>row.incident?monitorKinds[row.incident.category]:
   row.feedback?'反馈 · '+({stopped:'停止',moving:'运动',unknown:'未知'})[row.feedback.state]:row.alarm;
 const stateLabel={running:'运行',idle:'待机',alarm:'告警',unknown:'未知',offline:'离线'};
 const title='回放联调';
-export function openPlayback(ctx,handle,incidentId){
+export function openPlayback(ctx,handle,incidentId,at){
   const dialog=document.createElement('dialog');
   dialog.className='fx-playback';
   dialog.setAttribute('aria-label',title);
   const stored=ctx.d.observations?.stationId===ctx.s.id&&ctx.d.observations?.samples.length?ctx.d.observations:null;
   const channel=ctx.d.channels?.find(c=>c.stationId===ctx.s.id);
   const incident=stored?.incidents?.find(c=>c.id===incidentId);
-  const signal=incident?.evidence.sample||incident?.evidence.atReport;
+  const signal=incident?.evidence.sample||incident?.evidence.atReport||
+    (Number.isFinite(at)?{capturedAt:new Date(at).toISOString()}:null);
   const localTime=value=>{
     const date=new Date(value);
     return new Date(date-date.getTimezoneOffset()*60000).toISOString().slice(0,19);

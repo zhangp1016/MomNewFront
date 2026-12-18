@@ -20,7 +20,11 @@ export function matches(d,query,can=()=>false){
   for(const x of d.transfers||[])add('transfers','交接','process',x.id,x.batchNo,x.sourceArea+' → '+x.targetArea,x.product,x.orderNo);
   for(const x of d.inspections||[])add('quality','质检','shield',x.batch.id,x.batch.batchNo,x.productName,x.orderNo);
   for(const p of d.products||[])add('products','产品','product',p.id,p.code,p.name+' · '+p.drawingNo,p.customer,p.material,p.partNo,...(p.files||[]).map(f=>f.name));
-  for(const r of d.resources||[])add('resources','资源','layers',r.id,r.code,r.name,...r.assets.flatMap(a=>[a.code,a.location]));
+  for(const r of d.resources||[])add('resources','资源','layers',r.id,r.code,r.name,r.brand,...r.assets.flatMap(a=>[a.code,a.location]),
+    ...(r.active&&can('models.read')?(r.models||[]).filter(m=>m.purpose==='display'&&m.validation!=='revoked'&&/\.glb$/i.test(m.fileName)).map(m=>m.fileName):[]));
+  if(can('models.read'))for(const m of d.sceneModels||[]){
+    if(!m.builtin&&!m.resourceId)add('resources','三维外观','product',m.id,m.code,m.name);
+  }
   if(can('models.read'))for(const r of d.resources||[])for(const m of r.models||[]){
     if(m.purpose==='display'||!r.active||m.validation==='revoked')continue;
     add('resources','工程模型','layers',m.id,m.fileName||r.name,[r.code,m.version,purposes[m.purpose],m.target,m.preferred?'推荐':''].filter(Boolean).join(' · '),
@@ -36,7 +40,8 @@ export function quickFind(dialog,context,go){
   let results=[],index=0;
   function openSelected(i){
     const hit=results[i];
-    if(hit){dialog.close();go(hit.view,hit.id,'',hit.kind==='工程模型'?{resourceTab:'engineering',modelTarget:'',modelState:'',modelFormat:'',modelPurpose:''}:{});}
+    if(hit){dialog.close();go(hit.view,hit.id,'',hit.kind==='工程模型'?{resourceTab:'engineering',modelTarget:'',modelState:'',modelFormat:'',modelPurpose:''}:
+      hit.kind==='三维外观'?{resourceTab:'models',filter:'all'}:{});}
   }
   function mark(i){
     index=i;

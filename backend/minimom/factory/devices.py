@@ -117,7 +117,7 @@ async def ingest(
         401,
     )
     digest = hashlib.sha256(auth.credentials.encode()).hexdigest()
-    async with request.app.state.database.transaction() as db:
+    async with request.app.state.telemetry_writer, request.app.state.database.transaction() as db:
         if db.get_bind().dialect.name == "sqlite":
             await db.execute(text("BEGIN IMMEDIATE"))
         channel = await db.scalar(
@@ -253,30 +253,46 @@ async def outstanding(db, actor, stations):
 
 
 @router.get("/workshops/{workshop_id}/devices")
-async def readings(request: Request, actor: Principal, workshop_id: str, stationId: Id | None = None):
+async def readings(
+    request: Request,
+    actor: Principal,
+    workshop_id: str,
+    stationId: Id | None = None,
+    window: int | None = None,
+    board: Literal["1"] | None = None,
+    fleet: Literal["1"] | None = None,
+):
     from .programs import issues
     from .read import begin
 
     actor.require("stations.read", workshop_id)
     ensure(
-        set(request.query_params) <= {"stationId"} and len(request.query_params.getlist("stationId")) <= 1,
+        set(request.query_params) <= {"stationId", "window", "board", "fleet"}
+        and len(request.query_params.getlist("fleet")) <= 1
+        and (not fleet or stationId)
+        and len(request.query_params.getlist("board")) <= 1
+        and not (stationId and board)
+        and len(request.query_params.getlist("stationId")) <= 1
+        and len(request.query_params.getlist("window")) <= 1
+        and (window is None or (stationId and window in (30, 60, 120, 180, 360))),
         "invalid_query",
         422,
     )
     async with request.app.state.database.sessions() as db:
         rev = await begin(db, workshop_id)
+        ids = []
         if stationId:
             station = await Job(db, actor, rev).station(stationId, active=False)
             ids = [station.id]
-        else:
-            ids = [
+        if not stationId or fleet:
+            ids += [
                 sid
                 for sid in await db.scalars(
                     select(Station.id).where(
                         Station.workshop_id == workshop_id, Station.active, Station.kind != "qc"
                     )
                 )
-                if actor.can_view_station(sid)
+                if sid != stationId and actor.can_view_station(sid)
             ]
         active = await channels(db, actor, ids, stable=bool(stationId))
         pending = await outstanding(db, actor, ids)
@@ -292,20 +308,46 @@ async def readings(request: Request, actor: Principal, workshop_id: str, station
             channel = active.get(stationId)
             history = []
             if channel:
+                # A window is measured in seconds. Include the full range even at
+                # the fastest supported 250 ms interval, bounded for other gateways.
+                since = at - 7 * DAY * 1000
+                limit = 120
+                if window and channel.last_sample:
+                    latest = time_ms(channel.last_sample["capturedAt"])
+                    since = max(since, latest - (window + 1) * 1000)
+                    limit = 4 * (window + 1) + 1
                 last = await db.scalars(
                     select(MachineSample)
                     .where(
                         MachineSample.channel_id == channel.id,
-                        MachineSample.captured_ms >= at - 7 * DAY * 1000,
+                        MachineSample.captured_ms >= since,
                     )
                     .order_by(MachineSample.captured_ms.desc(), MachineSample.seq.desc())
-                    .limit(120)
+                    .limit(limit)
                 )
                 history = [visible_sample(actor, m.sample) for m in last][::-1]
             result.update(channel=channel_info(channel, actor) if channel else None, samples=history)
+            if channel:
+                from .protocol_api import live_context
+
+                result.update(await live_context(request, actor, channel))
             if "tasks.read" in actor.grants:
                 result["incidents"] = await incidents(db, actor, stationId, channel, at)
                 result["issues"] = await issues(Job(db, actor, rev), stationId)
+        elif active:
+            for summary in result["stations"]:
+                current = active.get(summary["id"])
+                if current and summary.get("quality") == "valid":
+                    keys = ("rpm", "loadPct", "feedMmMin", "powerKw")
+                    if board:
+                        keys += ("counter", "tool", "alarm")
+                        if "engineering.read" in actor.grants:
+                            keys += ("program", "block")
+                    summary["readings"] = {k: current.last_sample.get(k) for k in keys}
+            if board:
+                from .machine_stats import recent_load
+
+                result["trends"] = await recent_load(db, active, at)
         return result
 
 

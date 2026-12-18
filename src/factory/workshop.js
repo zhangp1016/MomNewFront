@@ -1,4 +1,5 @@
 import {signalLabel} from './measurements.js';
+import {liveCaption} from './collection.js';
 import {stats,filterMatch,stateOf,routeFor,displayPanel,applyDisplay,studioView} from './shop-view.js';
 import {bar,btn,esc,hint,icon,link,lookup,primary} from './ui.js';
 import {stationDrawer} from './station-detail.js';
@@ -36,12 +37,17 @@ export function workshop(ctx){
     const filtered=s.workFilter&&tasks?.filter(t=>t.stationId===st.id&&stateOf(t)===s.workFilter);
     if(filtered?.length)return filtered.map(t=>`<div class="fx-pair">${link('locate',st.code,st.id,t.id)}${esc(t.batchNo+' · '+t.name)}</div>`).join('');
     const label=st.openCases?st.openCases+' 项监护待核查':st.quality!=='missing'&&st.type!=='qc'?signalLabel(st):st.name;
-    return `<div class="fx-pair">${link('locate',st.code,st.id)}${esc(label)}</div>`;
+    const adapter=d.channels?.find(c=>c.stationId===st.id)?.adapter;
+    return `<div class="mc-station"><div class="fx-pair">${link('locate',st.code,st.id)}${esc(label)}</div>`+
+      (adapter||st.quality==='valid'?`<div class="mc-live"><small data-telemetry="${esc(st.id)}">${esc(liveCaption(st))}</small>
+        <small>${esc(adapter?.protocol||'')}</small></div>`:'')+'</div>';
   }).join('')||hint('当前筛选下没有匹配的工位。');
   const overview=`<h2 class="workshop-heading"><button type="button" data-do="toggle-overview"
     aria-expanded="${!station}" aria-controls="overview-body">${esc(areaLabel(d))}${icon('chevron')}</button></h2>
     <div id="overview-body" ${station?'hidden':''}>
     <div id="kpis" class="fx-stats">${stats(tasks,stations,s.workFilter)}</div>
+    ${d.channels?.length?`<button type="button" data-do="mc-board" class="mc-shop"><span>${icon('machine')}多机监测</span>
+      <b>${stations.filter(st=>st.quality==='valid').length} / ${d.channels.length} 数据有效</b>${icon('arrow')}</button>`:''}
     ${stations.some(st=>st.openCases)?bar(...stations.filter(st=>st.openCases).slice(0,3).map(st=>btn('monitor-incidents',st.code+' · '+st.openCases+' 项监护待核查',st.id,'warning','ui-link'))):''}
     ${pendingCount(d)?bar(btn('view','待交接 · '+pendingCount(d)+' 批','transfers','process','ui-link')):''}
     ${unplaced.length?hint(unplaced.length+' 个工位待摆放，可从工位列表查看'):''}
@@ -61,7 +67,7 @@ export function workshop(ctx){
   return result;
 }
 
-// Keep one Three.js context for the lifetime of a signed-in page. No simulated machine signals.
+// Keep one Three.js context per page. All signals come from the authenticated service.
 export function sceneController(select,fallback){
   let scene,mounting,latest,machines=[],lastLayout='',lastPrefs='',focus='',scope,failed=false;
   const root=document.querySelector('#world');

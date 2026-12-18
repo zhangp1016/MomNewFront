@@ -47,7 +47,7 @@ export function confirm(title,kind,id,label,content,values={}){
   return fields(title,kind,hint(content),id,label,()=>values);
 }
 export const formatSize=size=>size>=1048576?(size/1048576).toFixed(1)+' MB':Math.max(1,Math.round(size/1024))+' KB';
-export const stationTypes={mill:'立式加工中心',lathe:'数控车床',qc:'人工检验工位'};
+export const stationTypes={mill:'铣削与加工中心',lathe:'车床',drill:'立式钻床',qc:'人工检验工位'};
 export const fileTypes={drawing:'图纸',route:'工艺路线',program:'加工程序',inspection:'检验资料',fixture:'夹具图',part:'零件模型',process:'工艺文件'};
 export const resourceTypes={machine:'制造设备',fixture:'工装夹具',toolAssembly:'刀具与刀柄',material:'材料与毛坯',gauge:'检测与量具'};
 export const versionStates={draft:'草稿',submitted:'待审核',approved:'待发布',returned:'已退回',published:'已发布',archived:'已停用'};

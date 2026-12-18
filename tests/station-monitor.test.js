@@ -61,12 +61,12 @@ test('同号订单不能代替授权记录，跨车间只向有全厂权限的�
   assert.doesNotMatch(analyze(ctx,'archive'),/EQ-01|L-850|查看资源档案/);
 });
 
-test('未采集和未绑定都可以看全景，不能把工序当作机床运行信号',()=>{
+test('未采集和未安装设备都可以看全景，不能把工序当作机床运行信号',()=>{
   const ctx=setup();
   ctx.d.resources=[];
   const drawer=stationDrawer(ctx,station);
   assert.match(drawer.body,/未接入采集/);
-  assert.match(drawer.body,/未绑定/);
+  assert.match(drawer.body,/未安装设备/);
   assert.doesNotMatch(drawer.actions,/订单/);
   assert.match(drawer.actions,/设备全景监控/);
   assert.match(monitor(ctx).body,/暂无在制任务/);

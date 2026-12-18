@@ -1,6 +1,10 @@
 import {request,sitePath} from './api.js';
 import {lookup,when} from './ui.js';
 import {timeLabel} from './measurements.js';
+import {labReady,paintStations} from './collection.js';
+import {watchingBoard,paintBoard,closeBoard} from './machine-board.js';
+
+const overviewViews=['workshop','resources','studio'];
 
 // The workspace revision tracks business changes, not sample frequency. Never paint a late response
 // over a different workshop, machine, signed-in identity or revision.
@@ -9,6 +13,7 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
   function stop(){
     active?.controller.abort();
     clearTimeout(active?.timeout);
+    clearTimeout(active?.statsTimer);
     clearTimeout(deadline);
     active=null;
   }
@@ -35,31 +40,69 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
       if(ms>0)delay=Math.min(delay,ms);
       else{f.fresh=false;dirty=true;}
     }
-    if(Number.isFinite(delay)&&['workshop','monitor','resources'].includes(s.view)){
+    if(Number.isFinite(delay)&&(s.view==='monitor'||overviewViews.includes(s.view))){
       deadline=setTimeout(()=>{if(expire())render();},Math.ceil(delay)+1);
     }
+    if(dirty)paintBoard(d);
     return dirty;
   }
   function sync(){
     const {p,d,s,can}=context();
+    if(s.view!=='workshop')closeBoard();
     const sid=s.view==='monitor'?s.id:'';
     const st=lookup(d.stations,sid);
     const watch=can('stations.read')&&(sid?st?.active&&st.type!=='qc':
-      ['workshop','resources'].includes(s.view)&&d.channels?.length);
-    if(active&&watch&&active.d===d&&active.sid===sid&&active.p===p)return;
+      overviewViews.includes(s.view)&&d.channels?.length);
+    const window=sid&&s.monitor.tab==='trend'&&s.monitor.analysis==='efficiency'&&can('tasks.read')?
+      (s.monitor.statisticsWindow||900):0;
+    if(active&&watch&&active.d===d&&active.sid===sid&&active.p===p){
+      syncStatistics(active,window);
+      return;
+    }
     active?.controller.abort();
     clearTimeout(active?.timeout);
+    clearTimeout(active?.statsTimer);
     active=null;
-    if(d.observations?.stationId!==sid)delete d.observations;
+    if(d.observations?.stationId!==sid){delete d.observations;delete d.statistics;}
     if(!watch)return;
     const feed={d,p,sid,controller:new AbortController()};
     active=feed;
+    syncStatistics(feed,window);
     feed.timeout=setTimeout(()=>read(feed),0);
+  }
+  function syncStatistics(feed,window){
+    const {d,p,sid}=feed;
+    if(feed.window===window)return;
+    feed.window=window;
+    clearTimeout(feed.statsTimer);
+    feed.report?.abort();
+    const channel=d.channels?.find(c=>c.stationId===sid);
+    if(!window||!channel)return;
+    const report=new AbortController();
+    feed.report=report;
+    const query=new URLSearchParams({stationId:sid,channelId:channel.id,seconds:window});
+    const valid=()=>current(feed)&&!report.signal.aborted;
+    async function load(){
+      try{
+        if(!valid()||blocked()||document.hidden)return;
+        const result=await request(sitePath(p)+'/device-statistics?'+query,{person:p,
+          signal:AbortSignal.any([report.signal,feed.controller.signal,AbortSignal.timeout(6500)])});
+        if(!valid()||blocked())return;
+        d.statistics=result;render();
+      }catch(error){
+        if(!valid())return;
+        if(error.status===401||error.code==='scope_changed')return handle(error);
+        d.statistics={error:true,window,channelId:channel.id};render();
+      }finally{
+        if(valid())feed.statsTimer=setTimeout(load,window<=3600?10000:30000);
+      }
+    }
+    feed.statsTimer=setTimeout(load,0);
   }
   function current(feed){
     const {p,d,s}=context();
     return active===feed&&feed.d===d&&p===feed.p&&
-      (feed.sid?s.view==='monitor'&&s.id===feed.sid:['workshop','resources'].includes(s.view));
+      (feed.sid?s.view==='monitor'&&s.id===feed.sid:overviewViews.includes(s.view));
   }
   function update(d,sid,next){
     const previous=d.observations;
@@ -68,20 +111,23 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     for(const row of next.stations){
       const st=lookup(d.stations,row.id);
       if(!st)continue;
-      if(st.quality!==(row.quality||'missing')||st.state!==(row.state||'unknown')||st.openCases!==row.openCases)layout=true;
-      Object.assign(st,{quality:'missing',state:'unknown',capturedAt:null},row);
+      if(st.quality!==(row.quality||'missing')||st.state!==(row.state||'unknown')||
+        Boolean(st.capturedAt)!==Boolean(row.capturedAt)||st.openCases!==row.openCases)layout=true;
+      Object.assign(st,{quality:'missing',state:'unknown',capturedAt:null,readings:null},row);
     }
+    if(!sid)paintBoard(d,next);
     if(sid){
-      const signature=payload=>JSON.stringify([payload?.channel,payload?.incidents,payload?.issues]);
+      const signature=payload=>JSON.stringify([payload?.channel,payload?.incidents,payload?.issues,
+        payload?.trials,payload?.health?.connected,payload?.health?.disabled,labReady(payload)]);
       const tab=context().s.monitor.tab;
       const a=previous?.samples.at(-1),b=next.samples.at(-1);
       if(signature(next)!==signature(previous)||a?.tool!==b?.tool||a?.program!==b?.program||
-        (tab==='program'||tab==='trend'&&context().s.monitor.analysis==='joint')&&a?.block!==b?.block||
-        (tab==='trend'&&context().s.monitor.analysis==='efficiency'&&a?.seq!==b?.seq))layout=true;
+        (tab==='program'||tab==='trend'&&context().s.monitor.analysis==='joint')&&a?.block!==b?.block)layout=true;
     }
     if(expire()||layout)render();
     else if(sid)paint();
     else {
+      paintStations(d);
       const el=document.querySelector('[data-latest-signal]');
       if(el)el.textContent=timeLabel(lookup(d.stations,context().s.id)?.capturedAt);
       for(const stamp of document.querySelectorAll('[data-last-at]')){
@@ -95,10 +141,14 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     try{
       if(!current(feed)||document.hidden||blocked())return;
       const start=performance.now();
-      const next=await request(sitePath(p)+'/devices'+(sid?'?stationId='+encodeURIComponent(sid):''),
+      const range=context().s.monitor?.range||180;
+      const query=sid?new URLSearchParams({stationId:sid,window:range}):new URLSearchParams();
+      if(sid&&d.channels?.length>1)query.set('fleet','1');
+      if(!sid&&watchingBoard())query.set('board','1');
+      const next=await request(sitePath(p)+'/devices'+(query.size?'?'+query:''),
         {person:p,signal:AbortSignal.any([feed.controller.signal,AbortSignal.timeout(5000)])});
       if(!current(feed)||blocked())return;
-      if(next.revision!==d.revision)return changed();
+      if(next.revision!==d.revision){closeBoard();return changed();}
       clock={d,offset:Date.parse(next.asOf)-start};
       update(d,sid,next);
     }catch(error){
@@ -110,9 +160,10 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
         st.state='unknown';st.quality='stale';dirty=true;
       }
       for(const {feedback:f} of d.observations?.incidents||[])if(f?.fresh){f.fresh=false;dirty=true;}
+      if(!sid)paintBoard(d,null,true);
       if(dirty)render();
     }finally{
-      if(current(feed))feed.timeout=setTimeout(()=>read(feed),sid?2200:4000);
+      if(current(feed))feed.timeout=setTimeout(()=>read(feed),sid?1000:2000);
     }
   }
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active&&expire())render();});

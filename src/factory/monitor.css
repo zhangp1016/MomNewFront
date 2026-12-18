@@ -34,9 +34,9 @@
 .fx #monitor .monitor-program .fx-item .fx-pair>div { min-width:0; }
 .fx #monitor .monitor-case-row { overflow-wrap:anywhere; }
 .fx #monitor #monitor-chart { cursor:default; }
-.fx #monitor .monitor-model-fallback .fx-model-symbol { width:115px; max-height:78px; }
+.fx #monitor .monitor-model-fallback .rs-thumb { width:115px; max-height:78px; }
 .fx #monitor-zoom .monitor-model-fallback { min-height:0; padding:3px; gap:3px; font-size:12px; }
-.fx #monitor-zoom .monitor-model-fallback .fx-model-symbol { display:none; }
+.fx #monitor-zoom .monitor-model-fallback .rs-thumb { display:none; }
 .fx #monitor-zoom .monitor-model-fallback b { font-size:13px; }
 .fx #monitor .monitor-program .eq-event { display:grid; grid-template-columns:minmax(110px,1fr) 3fr; gap:12px; align-items:center; }
 .fx #monitor .eq-event .ui-link { justify-self:start; white-space:normal; text-align:left; overflow-wrap:anywhere; }

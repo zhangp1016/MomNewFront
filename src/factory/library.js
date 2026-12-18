@@ -1,9 +1,10 @@
-import {captureSetting} from './device-actions.js';
+export {resources} from './resource-ledger.js';
+import {installationFields} from './installation-form.js';
 import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,table,tag,text,title,tools,when} from './ui.js';
 
 import {approvalBook,decisions,drawingForm,productBook,receiptBook} from './product-book.js';
 import {grid,panel} from './book.js';
-import {catalog,catalogFilter,catalogForm,modelName,manifestModels} from './model-catalog.js';
+import {catalogForm,modelName,manifestModels} from './model-catalog.js';
 import {bulk} from './preparation.js';
 function versionCard(ctx,v){
   const {d,can}=ctx;
@@ -86,55 +87,7 @@ export function products(ctx){
     actions:bar(btn('open-book','完整档案','product','product'),can('products.edit')&&btn('product.save','编辑档案',p.id,'edit'),p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id))}};
 }
 
-import {activeAreas,areaFilter,isPlant,placeLabel,stationLabel} from './areas.js';
-import {modelLibrary,resourceTabs} from './model-library.js';
-
-const assetState={available:'可用',inUse:'领用中',disabled:'停用或已耗尽',unconfirmed:'待校准'};
-const tone={available:'ok',inUse:'info',disabled:'neutral',unconfirmed:'warn'};
-function assetCard({d,can},r,a){
-  const station=lookup(d.stations,a.stationId);
-  return group(a.code,[placeLabel(d,a),a.location,a.source].join(' · '),tag(assetState[a.state],tone[a.state]),
-    (station?row('工位',station.code):'')+(bulk(r)?row('库存',a.balance+' '+r.unit):'')+
-    (r.type==='gauge'?row('校准有效期',a.validUntil)+a.calibrations.map(c=>row(c.certificate,c.actor+' · '+c.validUntil)).join(''):'')+
-    (r.type==='machine'?captureSetting(d,can,a,station):'')+
-    bar(can('assets.edit')&&(!d.factory.areaId||a.areaId===d.factory.areaId)&&link('asset.save','编辑实物',a.id,r.id),
-      r.type==='gauge'&&can('gauges.calibrate')&&a.active&&link('gauge.calibrate','登记校准',a.id),station&&link('locate','车间定位',station.id),station?.active&&r.type==='machine'&&link('asset-monitor','设备全景',station.id)));
-}
-
-export function resources(ctx){
-  const {d,s,can}=ctx;
-  if(s.resourceTab==='engineering'&&can('models.read'))return catalog(ctx);
-  if(s.resourceTab==='models'&&can('models.read'))return modelLibrary(ctx);
-  const pool=s.areaFilter?d.resources.map(r=>({...r,assets:r.assets.filter(a=>!a.areaId||a.areaId===s.areaFilter)})).filter(r=>r.assets.length):d.resources;
-  const matches=r=>!s.availability||(s.availability==='empty'?!r.assets.some(a=>a.available):r.assets.some(a=>a.state===s.availability));
-  const list=pool.filter(r=>matches(r)&&(!s.filter||r.type===s.filter)&&match(s.q,r.code,r.name,r.specification,...r.assets.flatMap(a=>[a.code,a.source,a.location,placeLabel(d,a)])));
-  const rows=list.map(r=>{
-    const available=r.assets.reduce((n,a)=>n+a.available,0);
-    const check=r.assets.filter(a=>a.state==='unconfirmed').length;
-    return [r.id,text(r.name,r.code),esc(resourceTypes[r.type]),tag(!r.active?'已停用':available+' '+r.unit+'可用',available?'ok':'neutral')+(check?' '+tag(check+' 待校准','warn'):''),
-      esc(r.assets.map(a=>[isPlant(d)&&placeLabel(d,a),lookup(d.stations,a.stationId)?.code||a.location].filter(Boolean).join(' · ')).slice(0,3).join(' / ')||'—'),r.models.length+' 份'];
-  });
-  const assets=d.resources.flatMap(r=>r.assets);
-  const body=title('layers','制造资源库',`${d.resources.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`,
-      bar(resourceTabs(ctx),can('resources.edit')&&primary('resource.save','新增规格')))+
-    tools(find(s.q,'搜索规格、实物编号或批号'),areaFilter(d,s),filter('资源类别',[['','全部类别'],...Object.entries(resourceTypes)],s.filter),
-      catalogFilter('availability','可用情况',[['','全部状态'],['available','有可用'],['inUse','领用中'],['unconfirmed','待校准'],['empty','无可用']],s.availability))+
-    table(['名称 / 编号','分类','可用情况','工位 / 位置','模型'],rows,s.id,'暂无符合条件的资源','先建规格，再登记该规格下的实物或材料批次。');
-  const r=lookup(pool,s.id);
-  if(!r)return {body};
-  const uses=d.tasks?.flatMap(t=>t.uses.filter(u=>u.resourceId===r.id).map(u=>group(u.assetCode,t.batchNo+' · '+t.name,
-    link('open-task','查看任务',t.id),row(u.endedAt?'已结束':'使用中',u.quantity+' '+u.unit))))||[];
-  return {body,drawer:{title:'资源详情',symbol:'layers',ref:r.code,
-    body:section('clipboard',r.name,resourceTypes[r.type],row('规格说明',r.specification||'—')+row('单位',r.unit)+row('状态',r.active?'启用':'停用'))+
-      section('machine',bulk(r)?'材料批次':'实物',r.assets.length+' 项',r.assets.map(a=>assetCard(ctx,r,a)).join('')||hint('尚未登记实物。'))+
-      section('history','使用与引用',uses.length+' 条',uses.join('')||hint('暂无记录。'),false)+
-      section('layers','模型与文件',r.models.length+' 份',r.models.map(m=>group(modelName(m),m.source+' · '+m.license,
-        tag(m.validation==='revoked'?'已停用':m.preferred?'推荐':m.purpose==='display'?'展示':'可选',m.preferred?'ok':'neutral'),
-        row('单位',m.unit)+row('SHA-256',m.sha256)+bar(m.purpose!=='display'&&link('model-card','版本详情',m.id),r.active&&m.validation!=='revoked'&&can('documents.download')&&m.fileId&&link('download','下载',m.fileId,m.fileName),
-          m.validation!=='revoked'&&m.fileId&&can('resources.edit')&&link('model.revoke','停用模型',m.id)))).join('')+
-        bar(can('resources.edit')&&r.active&&btn('model.upload','上传模型',r.id,'plus')),false),
-    actions:bar(can('resources.edit')&&btn('resource.save','编辑规格',r.id,'edit'),can('assets.edit')&&r.active&&primary('asset.new',bulk(r)?'登记批次':'登记实物',r.id))}};
-}
+import {activeAreas,isPlant,stationLabel} from './areas.js';
 
 function requirement(d,r){
   const specs=(d.resources||[]).filter(a=>a.active);
@@ -202,18 +155,30 @@ export function libraryForm({d,can,s},kind,id,extra){
     const r=lookup(d.resources,id);
     return fields(r?'编辑规格':'新增资源规格',kind,codeField(r?.code)+input('name','名称',r?.name)+
       select('type','资源类别',Object.entries(resourceTypes).filter(([k])=>!r||k===r.type))+
-      input('unit','单位',r?.unit,'text','required maxlength="16"'+(r?' readonly':''))+
+      input('brand','品牌（选填）',r?.brand,'text','maxlength="120"')+
+      input('unit','计量单位',r?.unit??'台','text','required maxlength="16"'+(r?' readonly':''))+
       input('specification','规格说明',r?.specification,'text','maxlength="240"',true)+boolSelect(r?.active)+
       (!r?choices('刀具管理',check('consumable','刀片等耗材按数量扣减，未勾选时逐件追溯','yes')):hint(bulk(r)?'按数量管理':'逐件追溯')),
       id,'保存规格',form=>({...enabled(form),consumable:r?r.consumable:new FormData(form).has('consumable')}));
   }
   if(kind==='asset.save'||kind==='asset.new'){
     const r=lookup(d.resources,extra||id),a=lookup(r.assets,id);
-    return fields(a?'编辑实物':'登记实物或批次','asset.save',
-      (a?.stationId&&r.type==='machine'?hint('换绑或停用会立即撤销采集密钥和未完成的程序交接。'):'')+codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
-      (isPlant(d)?select('areaId','存放范围',[['','全厂共享'],...items(activeAreas(d))],a?.areaId||'',false,false):'')+
-      select('stationId','绑定工位',[['','不绑定'],...items(d.stations.filter(s=>s.active||s.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false)+
-      (!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active),a?.id,'保存',form=>({...enabled(form),resourceId:r.id,areaId:lookup(d.stations,data(form).stationId)?.areaId||data(form).areaId||d.factory.areaId||null,stationId:data(form).stationId||null}));
+    const machine=r.type==='machine';
+    const site=isPlant(d)?select('areaId','存放范围',[['','全厂共享'],...items(activeAreas(d))],a?.areaId||'',false,false):'';
+    const station=machine?installationFields(d,r,a):select('stationId','绑定工位',[['','不绑定'],
+      ...items(d.stations.filter(st=>st.active||st.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false);
+    const title=machine?(a?'编辑实物与安装':'登记实物与安装'):a?'编辑实物':'登记实物或批次';
+    const form=fields(title,'asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
+      site+(machine?boolSelect(a?.active)+station:station+(!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active)),
+      a?.id,'保存',el=>{
+        const values=enabled(el);
+        const stationId=machine&&!values.active?null:values.stationId||null;
+        // A hidden area selector must not turn a removed machine into shared stock.
+        const areaId=lookup(d.stations,stationId)?.areaId||
+          (site?values.areaId:machine&&a?a.areaId:d.factory.areaId)||null;
+        return {...values,resourceId:r.id,areaId,stationId};
+      });
+    return machine?{...form,install:{spec:r,asset:a}}:form;
   }
   if(kind==='gauge.calibrate')return fields('登记校准',kind,input('certificate','证书编号')+input('validUntil','有效期至','','date'),id,'登记校准');
   if(kind.startsWith('model.'))return catalogForm({d,s},kind,id,extra);
@@ -224,7 +189,7 @@ export function libraryForm({d,can,s},kind,id,extra){
       (type!=='machine'||r.assets.some(a=>a.active&&a.stationId===stationId))).flatMap(r=>r.models.filter(m=>m.fileId&&m.purpose!=='display'&&m.validation!=='revoked')
       .sort((a,b)=>Number(b.preferred)-Number(a.preferred)).map(m=>[m.id,r.code+' · '+modelName(m)+(m.preferred?' · 推荐':'')]));
     const parts=p.files.filter(f=>f.kind==='part'&&[...v.commonFileIds,...(lookup(v.operations,extra)?.fileIds||[])].includes(f.id));
-    if(!models('machine').length||!models('material').length||!parts.length)throw Error('需先绑定机床实物、上传机床与毛坯工程模型，并在工艺中关联零件模型。');
+    if(!models('machine').length||!models('material').length||!parts.length)throw Error('需先在工位安装机床、上传机床与毛坯工程模型，并在工艺中关联零件模型。');
     return fields('归档装夹输入',kind,select('modelId','工位机床模型',models('machine'),'',true)+select('stockModelId','毛坯模型',models('material'),'',true)+
       select('partFileId','零件模型',items(parts,f=>f.name), '',true)+
       choices('刀具与刀柄（选填）',models('toolAssembly').map(([key,label])=>check('tool',label,key)).join('')||hint('暂无授权模型。'))+

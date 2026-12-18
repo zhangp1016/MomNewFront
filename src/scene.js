@@ -3,6 +3,7 @@ import {floorReflection} from './workshop-reflection.js';
 import {routeLayer} from './route-layer.js';
 import {stationVisual,signalTexture,advanceStation} from './workshop-motion.js';
 import {createMachine} from './machines/machine.js';
+import {hasPresetShape,presetShape} from './machines/presets.js';
 import {fitEquipment} from './workshop-equipment.js';
 import {contactTexture,decal,disposeParts,stationFootprint} from './workshop-graphics.js';
 import { frameWorkshop,blocksFocus } from './workshop-camera.js';
@@ -83,7 +84,7 @@ export function mountScene(root, machines, select, onMove, loadModel) {
   let lastStates=null,lastIds=[],lastSelected=null,lastRoute=null;
   function createEntry(item){
     const p=new T.Group();scene.add(p);
-    const [baseWidth,baseDepth]=({qc:[3,1.4],mill:[3.55,2.34],lathe:[4.07,2.08],rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1]})[item.type];
+    const [baseWidth,baseDepth]=({qc:[3,1.4],mill:[3.55,2.34],lathe:[4.07,2.08],drill:[.9,1.4],rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1]})[item.type];
     const w=item.modelWidth||baseWidth,d=item.modelDepth||baseDepth;
     const appearance=new T.Group();p.add(appearance);
     appearance.scale.set(w/baseWidth,Math.min(1.5,Math.sqrt(w*d/baseWidth/baseDepth)),d/baseDepth);
@@ -91,7 +92,10 @@ export function mountScene(root, machines, select, onMove, loadModel) {
     shadow.material.opacity=item.device?.68:.46;
     shadow.raycast=()=>{};
     let signal=null;
-    if(item.type==='mill'||item.type==='lathe'){
+    if(hasPresetShape(item.shape||item.type)){
+      appearance.scale.setScalar(1);
+      appearance.add(presetShape(item.shape||item.type,item.label||item.id,w,d));
+    }else if(item.type==='mill'||item.type==='lathe'){
       const asset=createMachine({kind:item.type,id:item.label||item.id,glow:glowMap});
       appearance.add(asset.root);p.userData.importedAsset=asset;
       signal=asset.signal;
@@ -103,8 +107,9 @@ export function mountScene(root, machines, select, onMove, loadModel) {
     }
     const footprint=stationFootprint(p,item);
     const tag=document.createElement('button');tag.className='machine-tag';tag.type='button';tag.onclick=()=>select(item.id);root.append(tag);
-    if(item.custom)tag.dataset.appearance=item.fileId?'loading':'builtin';
-    if(item.fileId&&loadModel)loadModel(item).then(model=>{
+    if(item.modelId){tag.dataset.modelId=item.modelId;tag.dataset.shape=item.shape||item.type;}
+    if(item.custom)tag.dataset.appearance='loading';
+    if(item.custom&&loadModel)loadModel(item).then(model=>{
       if(!p.parent){disposeParts(model);return;}
       appearance.visible=false;
       tag.dataset.appearance='glb';

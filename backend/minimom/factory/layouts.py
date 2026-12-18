@@ -12,12 +12,12 @@ from .context import Action, Job, iso
 from .fields import Code, Id, Input, Name, ensure
 from .tables import FileRevision, LayoutRevision, Resource, ResourceModel, SceneModel, Station
 
-MACHINES = {"mill", "lathe", "qc"}
+MACHINES = {"mill", "lathe", "drill", "qc"}
 ROOM = {"width": 24, "depth": 22, "walls": ["left", "back", "right"], "markings": True}
 Dimension = Annotated[float, Field(ge=0.3, le=12, allow_inf_nan=False)]
 FloorSize = Annotated[float, Field(ge=8, le=80, allow_inf_nan=False)]
 Coordinate = Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
-Kind = Literal["mill", "lathe", "qc", "rack", "bench", "cart"]
+Kind = Literal["mill", "lathe", "drill", "qc", "rack", "bench", "cart"]
 
 
 async def revisions(db, factory, area_ids, limit=1):
@@ -116,7 +116,7 @@ def validate_glb(content):
     import json
     import struct
 
-    ensure(len(content) > 28 and content[:4] == b"glTF", "scene_source")
+    ensure(28 < len(content) <= 10 * 1024 * 1024 and content[:4] == b"glTF", "scene_source")
     version, size, length, chunk = struct.unpack_from("<4I", content, 4)
     ensure(
         version == 2
@@ -162,12 +162,60 @@ def validate_glb(content):
         )
         ensure(
             len(data.get("nodes", [])) <= 2500
-            and all(isinstance(a["count"], int) and a["count"] > 0 for a in data["accessors"])
+            and all(type(a["count"]) is int and a["count"] > 0 for a in data["accessors"])
             and sum(a["count"] for a in data["accessors"]) <= 4_000_000,
             "scene_source",
         )
+        validate_meshes(data)
     except (TypeError, KeyError, IndexError, ValueError, RecursionError, AttributeError):
         ensure(False, "scene_source")
+
+
+def validate_meshes(data):
+    """Reject cycles, missing geometry and oversized instanced scenes before publication."""
+
+    def item(collection, key):
+        ensure(type(key) is int and 0 <= key < len(collection), "scene_source")
+        return collection[key]
+
+    weights = []
+    for mesh in data["meshes"]:
+        weight = 0
+        for prim in mesh["primitives"]:
+            accessor = item(data["accessors"], prim["attributes"]["POSITION"])
+            ensure(accessor["type"] == "VEC3" and accessor["count"] >= 3, "scene_source")
+            view = item(data["bufferViews"], accessor["bufferView"])
+            width = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5126: 4}[accessor["componentType"]] * 3
+            stride = view.get("byteStride", width)
+            offset = accessor.get("byteOffset", 0)
+            ensure(
+                stride >= width
+                and offset >= 0
+                and offset + (accessor["count"] - 1) * stride + width <= view["byteLength"],
+                "scene_source",
+            )
+            if prim.get("mode", 4) in (4, 5, 6):
+                weight += accessor["count"]
+        weights.append(weight)
+    remaining = 4_000_000
+    visits = 0
+    for index, scene in enumerate(data["scenes"]):
+        seen = set()
+        stack = [(key, 0) for key in scene.get("nodes", [])]
+        geometry = 0
+        while stack:
+            key, depth = stack.pop()
+            node = item(data["nodes"], key)
+            visits += 1
+            ensure(depth < 96 and key not in seen and visits <= 10000, "scene_source")
+            seen.add(key)
+            if "mesh" in node:
+                geometry += item(weights, node["mesh"])
+            stack.extend((child, depth + 1) for child in node.get("children", []))
+        if index == data.get("scene", 0):
+            ensure(geometry, "scene_source")
+        remaining -= geometry
+        ensure(remaining >= 0, "scene_source")
 
 
 class SceneStatus(Action):
@@ -182,9 +230,14 @@ class SceneStatus(Action):
         ensure(not (model.builtin and model.kind in MACHINES), "scene_default")
         ensure(model.active != self.active, "invalid_state")
         if not self.active:
+            from .appearances import selected
+
+            ensure(not await selected(job, model.id), "appearance_in_use")
             ensure(not await in_layout(job, model.id), "scene_in_use")
-        if self.active and model.source_id:
-            source = await job.get(ResourceModel, model.source_id)
+        for source_id in (model.source_id, model.detail_source_id):
+            if not self.active or not source_id:
+                continue
+            source = await job.get(ResourceModel, source_id)
             ensure(
                 source.validation != "revoked" and (await job.get(Resource, source.resource_id)).active,
                 "scene_source",
@@ -263,15 +316,21 @@ async def catalogue(db, factory):
     return {
         m.id: m
         for m in await db.scalars(
-            select(SceneModel).where(SceneModel.workshop_id == factory).order_by(SceneModel.code)
+            select(SceneModel)
+            .where(SceneModel.workshop_id == factory)
+            .order_by(SceneModel.shape.is_not(None), SceneModel.code)
         )
     }
+
+
+def standard_models(models):
+    return {m.kind: m.id for m in models.values() if m.builtin and (not m.shape or m.shape == m.kind)}
 
 
 def current_plan(plan, stations, models):
     # A station may have been created, renamed, disabled or retyped from the ledger
     # since the last layout revision. Its business record always takes precedence.
-    defaults = {m.kind: m.id for m in models.values() if m.builtin}
+    defaults = standard_models(models)
     saved = {s["id"]: s for s in plan["stations"]} if plan else {}
     positions = []
     for station in sorted(stations, key=lambda row: row.code):
@@ -330,6 +389,19 @@ class SaveLayout(Action):
         ensure(len(ids) == len(set(ids)) and set(ids) == set(active), "layout_stations")
         ensure(len(self.fixtures) == len({f.id for f in self.fixtures}), "layout_duplicate")
         ensure(len(set(self.room.walls)) == len(self.room.walls), "invalid_state")
+        from .appearances import check_pinned
+
+        await check_pinned(job, area.id, active, self.stations, models)
+        # A restricted layout editor can retain a visible placement, but must not introduce a
+        # private display model belonging to a specification outside their current catalogue.
+        if job.actor.stations is not None:
+            previous = await latest(job.db, job.shop, area.id)
+            retained = {i["modelId"] for i in layout_items(previous)} if previous else set()
+            for mid in {i.modelId for i in [*self.stations, *self.fixtures]} - retained:
+                scene = models.get(mid)
+                if scene and scene.source_id:
+                    job.require("models.read")
+                    await job.get(ResourceModel, scene.source_id)
         entries = []
         for pose in self.stations:
             model = models.get(pose.modelId)
@@ -413,11 +485,16 @@ async def layout_data(book):
         if not book.can("models.read") and m.id not in used:
             continue
         source = book.models.get(m.source_id)
-        file_id = (
-            source.file_id
-            if source and book.can("documents.download") and actor.can_view_file(source.file_id)
-            else None
-        )
+        if m.source_id and not source and m.id not in used:
+            continue
+        file_id = source.file_id if source else m.facility_file_id
+        if not (
+            file_id
+            and book.can("models.read")
+            and book.can("documents.download")
+            and actor.can_view_file(file_id)
+        ):
+            file_id = None
         catalogue_items.append(
             dict(
                 id=m.id,
@@ -428,7 +505,14 @@ async def layout_data(book):
                 depth=m.depth,
                 builtin=m.builtin,
                 active=m.active,
-                custom=bool(m.source_id),
+                custom=bool(m.source_id or m.facility_file_id),
+                facilityFile=bool(m.facility_file_id),
+                shape=m.shape or m.kind,
+                front=m.front,
+                detailed=bool(m.detail_source_id),
+                resourceId=source.resource_id if source else None,
+                version=source.version if source else None,
+                detailSourceId=m.detail_source_id if m.detail_source_id in book.models else None,
                 fileId=file_id,
                 sourceId=source.id if source else None,
             )

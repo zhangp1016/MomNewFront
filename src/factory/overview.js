@@ -63,7 +63,8 @@ export function overview({d,can}){
     <small>${when(x.events.at(-1).at)}</small>${icon('arrow')}</button>`;
   const tasks=can('tasks.read');
   const sections=`<div class="fx-area-grid">${m.areas.map(a=>areaCard(a,can)).join('')}</div>`;
-  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位')+
+  const simulation=d.channels?.some(c=>c.adapter?.simulated)?' · 含模拟车间数据':'';
+  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位'+simulation)+
     (tasks?`<div class="fx-totals">
       ${can('orders.read')?metric('open-orders','orders','未交付订单',m.openOrders,'clipboard'):''}
       ${metric('filter-tasks','wip','在制批次',m.wip,'layers')}

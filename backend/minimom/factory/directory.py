@@ -195,7 +195,7 @@ class SaveStation(Action):
     areaId: Id | None = None
     name: Name
     code: Code
-    type: Literal["mill", "lathe", "qc"]
+    type: Literal["mill", "lathe", "drill", "qc"]
     x: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
     z: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
     angle: Annotated[int, Field(ge=-360, le=360)]

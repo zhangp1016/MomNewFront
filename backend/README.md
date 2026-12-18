@@ -1,6 +1,10 @@
 # MiniMOM 后端运行说明
 
-适用于 V0.99.1。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+适用于 V0.99.9。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+
+V0.99.9 沿用 `0009_appearances` 和现有单机只读通道。OPC UA 与 MTConnect 适配器、模拟车间初始化、并发测试及诊断见[通用协议采集与模拟车间](../docs/V0.99.9通用协议采集与模拟车间.md)。本机模拟车间需要显式创建，会在 8100 本地工厂生成带 `SIM-` 标识的记录。常规服务不自动创建任何样例。共用虚拟环境时，下面的 `uv sync` 和 `uv run` 均需保留 `--group mdc`，也可同步依赖后直接运行 `.venv/bin/python`。
+
+V0.99.4 在 `0008_devices` 后增加 `0009_appearances`，保留原有工位、外观和场景布局。新增规格品牌、外观选择历史、车间与全景展示文件关联，并为每个工厂补齐四种预置外观。详见[资源台账与三维外观](../docs/V0.99.4资源台账与三维外观.md)。
 
 V0.99.1 在 `0007_workbench` 后增加 `0008_devices`，包含只读通道、采样、监护事件、程序交接和助手调用记录。配置、字段与验收详见[联网试点指南](../docs/V0.99.1设备采集与程序交接.md)。默认未配置采集，未启用外部模型。
 
@@ -74,7 +78,7 @@ uv run --locked python -m minimom init-workshop --workshop main --factory-name �
 
 常规启动只在 127.0.0.1 提供 HTTP。生产部署使用专用系统账号和 PostgreSQL 数据库，通过受保护的服务环境文件设置上表变量。发布包保留 `backend/`、`dist-api/` 和 `docs/minimom-*.openapi.json` 的相对目录。上线前用同一配置执行数据库迁移、管理员初始化和就绪检查，按现场要求配置凭据、网关限流、日志保留和备份策略。不要复制开发机的 `.local`、`.venv` 或演示数据。
 
-同机网关负责 HTTPS，保留外部 Host 和浏览器 Origin，把根路径及其子路径全量转发至 127.0.0.1:8100。网页由应用注入工作台入口标志。网关请求体上限设为 64 MiB。一般原件和车间展示 GLB 限 10 MiB。较大的工程模型经 `model-originals` 以二进制提交，单件限 64 MiB，元数据在 `X-MiniMOM-Model` 请求头中。访问日志排除该头、Authorization、查询字符串、Cookie 和请求响应正文。采集端必须保留对应的 Origin 和 Authorization 请求头。参见 [systemd 服务模板](deploy/minimom.service) 与 [网关配置片段](deploy/nginx-location.conf)。
+同机网关负责 HTTPS，保留外部 Host 和浏览器 Origin，把根路径及其子路径全量转发至 127.0.0.1:8100。网页由应用注入工作台入口标志。网关请求体上限设为 64 MiB。一般原件和车间展示 GLB 限 10 MiB。较大的工程模型经 `model-originals` 以二进制提交，单件限 64 MiB，元数据在 `X-MiniMOM-Model` 请求头中。批量发布外观时该头只传 `json:<字节数>`，请求体依次放置 UTF-8 元数据（最多 32 KiB）、车间版和可选的全景版。每份 GLB 独立限 10 MiB。访问日志排除该头、Authorization、查询字符串、Cookie 和请求响应正文。采集端必须保留对应的 Origin 和 Authorization 请求头。参见 [systemd 服务模板](deploy/minimom.service) 与 [网关配置片段](deploy/nginx-location.conf)。
 
 在 `backend/` 内执行。
 
@@ -90,7 +94,7 @@ uv run --locked alembic check
 
 从项目根目录执行 `npm run check:service` 可以用 Playwright 检查 8101 上的预览服务。需要本地可用的 Playwright 和 Chromium，也可通过 `PLAYWRIGHT_MODULE`、`PLAYWRIGHT_EXECUTABLE_PATH` 指向已有安装。`FRONTEND_SERVICE_URL` 可指定其他本机预览端口。测试限定在回环地址，使用独立浏览器上下文。
 
-构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory`、`npm run check:areas`、`npm run check:layouts`、`npm run check:monitor`、`npm run check:workbench` 和 `npm run check:devices`，分别覆盖单车间、三车间协同、可视化编辑与 GLB 回显、设备详情与全景、工程模型与订单交付、只读采集与回放、程序交接、监护和助手。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
+构建 `dist-api` 后，在 Linux 或 WSL 运行 `npm run check:factory`、`npm run check:areas`、`npm run check:layouts`、`npm run check:monitor`、`npm run check:workbench`、`npm run check:devices` 和 `npm run check:resources`，分别覆盖单车间、三车间协同、可视化编辑与 GLB 回显、设备详情与全景、工程模型与订单交付、只读采集与回放、程序交接、监护和助手，以及资源台账、预置外观、单机覆盖、选择性同步与双文件 GLB 展示。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
 
 ## 4　备份与恢复
 
@@ -108,30 +112,30 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/restored.sqlite3" \
 
 工具默认只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的会话和登录码。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
 
-### V0.99.0 升级到 V0.99.1
+### V0.99.0 或 V0.99.1 升级到 V0.99.4
 
-以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。仅当源版本为 `0007_workbench` 时使用 `--from-v099`。先在后端目录运行 `uv sync --locked`。
+以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。示例针对 V0.99.1 的 `0008_devices`。如果源版本为 V0.99.0 的 `0007_workbench`，请将两处 `--from-v0991` 换为 `--from-v099`。先在后端目录运行 `uv sync --locked`。
 
 ```bash
 set -eu
 umask 077
-release=$(mktemp -d "$PWD/.local/devices-upgrade-XXXXXXXX")
+release=$(mktemp -d "$PWD/.local/appearances-upgrade-XXXXXXXX")
 export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3"
-uv run --locked python -m minimom backup --from-v099 --output "$release/source.sqlite3"
+uv run --locked python -m minimom backup --from-v0991 --output "$release/source.sqlite3"
 (
   export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$release/trial.sqlite3"
-  uv run --locked python -m minimom restore --from-v099 --input "$release/source.sqlite3"
+  uv run --locked python -m minimom restore --from-v0991 --input "$release/source.sqlite3"
   uv run --locked python -m minimom migrate
   uv run --locked alembic check
   uv run --locked python -m minimom backup --output "$release/verified.sqlite3"
 )
 ```
 
-核对 `0008_devices`、业务数据和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级不会开通机床通道、写入样例或启用模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
+核对 `0009_appearances`、业务数据和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级保留所有已有选择，旧工位不会按名称自动换型。升级不会开通机床通道、写入演示实物或启用大模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
 
 恢复已开通采集的新版库时，快照也包含通道密钥摘要。先隔离网关流量，核对备份时间点后发生的撤销、换绑和程序交接，必要时撤销旧通道并重新开通，再允许采集端发送。
 
-### V0.87 至 V0.90 升级到 V0.99.1
+### V0.87 至 V0.90 升级到 V0.99.4
 
 旧库版本为 `0006_layouts` 时先演练副本升级。以下示例适用默认 SQLite 路径。
 
@@ -152,7 +156,7 @@ uv run --locked python -m minimom backup --from-v090 --output "$release/source.s
 
 核对版本号、表数据和附件。正式升级时先暂停写入，再用 `--from-v090` 备份到另一个新文件，执行原库迁移和 `alembic check`。同步发布 `dist-api`，重启并核对 `/health/ready`。升级不会推测旧加工程序与工序的关系。技术人员需在新工艺中逐道选定程序，历史批次保留原依据。回退时请保留新版库并用对应旧代码和升级前备份另行恢复。
 
-### V0.86 升级到 V0.99.1
+### V0.86 升级到 V0.99.4
 
 旧库版本为 `0005_handoffs` 时，在 `backend/` 下先用副本验证。以下命令使用默认路径，原服务指定其他 SQLite 文件时，请用实际文件路径。
 
@@ -170,9 +174,9 @@ uv run --locked python -m minimom backup --from-v086 --output "$release/source.s
 )
 ```
 
-核对原工位、车间和模型数。切换时暂停原服务，使用 `--from-v086` 再备份一份最新数据，在原库执行 `migrate` 和 `alembic check`。同步更新前端，启动后检查 `/health/ready`。经 `0006_layouts` 初始化模型目录与布局修订表后继续升级到 `0008_devices`。需要回退时保留新版库，另用 V0.86 代码恢复升级前备份，避免丢弃新增的业务记录。
+核对原工位、车间和模型数。切换时暂停原服务，使用 `--from-v086` 再备份一份最新数据，在原库执行 `migrate` 和 `alembic check`。同步更新前端，启动后检查 `/health/ready`。经 `0006_layouts` 初始化模型目录与布局修订表后继续升级到 `0009_appearances`。需要回退时保留新版库，另用 V0.86 代码恢复升级前备份，避免丢弃新增的业务记录。
 
-### V0.80 升级到 V0.99.1
+### V0.80 升级到 V0.99.4
 
 在受保护的目录预演。以下命令在 `backend/` 运行，假定原服务使用默认本机路径。`--from-v080` 明确要求源为 `0003_inspection`。先复制再迁移，原库保持不变。
 
@@ -191,7 +195,7 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3" uv run --
 )
 ```
 
-核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0008_devices`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
+核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0009_appearances`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
 
 ### 多人 PostgreSQL
 

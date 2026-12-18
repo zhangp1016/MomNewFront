@@ -46,6 +46,11 @@ async function verify(){
     pilot=await startPilot(base,env);
   }
   execFileSync(python,[...run,'migrate'],{cwd,env});
+  if(process.argv.includes('--mdc')){
+    assert.ok(!pg,'Use the temporary SQLite database for the protocol lab.');
+    const {prepareLab}=await import('./check-mdc.mjs');
+    pilot=await prepareLab({base,cwd,python,temp,env,secret});
+  }
   service=spawn(python,[...run,'serve','--port',String(port),'--web'],{cwd,env,stdio:['ignore','ignore','pipe']});
   let diagnostic='';
   service.stderr.on('data',part=>{diagnostic=(diagnostic+part).slice(-1800);});
@@ -73,17 +78,32 @@ async function verify(){
   };
   const edit=async values=>{
     await fill(values);
+    const installing=await q('.fx-modal [data-install-preview]').count();
     const response=page.waitForResponse(r=>/\/(commands|uploads|model-originals)$/.test(r.url()));
     await q('.fx-modal [type=submit]').click();
     const result=await response;
     const payload=await result.json();
     assert.equal(result.status(),200,JSON.stringify(payload).slice(0,150));
     await q('.fx-modal').waitFor({state:'hidden'});
-    await q('.fx-toast').filter({hasText:new RegExp('^已保存 · 修订 '+payload.revision+'$')}).waitFor();
+    const caption=installing?'(?:已保存|设备 .+ 已(?:安装到|从).+)':'已保存';
+    await q('.fx-toast').filter({hasText:new RegExp('^'+caption+' · 修订 '+payload.revision+'$')}).waitFor();
     await page.waitForFunction(()=>!document.querySelector('.fx-modal').open);
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--mdc')){
+    await pilot.check({page,q,view,click,fill,snap,secret,service});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: mixed protocol lab, diagnostics, charts, simulated monitoring, playback and recovery.');
+    return;
+  }
+  if(process.argv.includes('--resources')){
+    const {checkResources}=await import('./check-resources.mjs');
+    await checkResources({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: unified ledger, selectable presets, linked assets, selective updates and two-level GLB.');
+    return;
+  }
   if(process.argv.includes('--workbench')){
     const {checkWorkbench}=await import('./check-workbench.mjs');
     await checkWorkbench({page,q,view,click,fill,edit,snap,secret});

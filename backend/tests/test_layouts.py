@@ -32,7 +32,19 @@ def prop(mid, x=5, z=1):
 async def test_catalogue_and_station_changes_are_atomic(site):
     _, admin = site
     initial = await workspace(admin)
-    assert len(initial["sceneModels"]) == 6
+    assert len(initial["sceneModels"]) == 10
+    assert {m["shape"] for m in initial["sceneModels"]} == {
+        "lathe",
+        "compact",
+        "flat",
+        "mill",
+        "gantry",
+        "drill",
+        "qc",
+        "rack",
+        "cart",
+        "bench",
+    }
     assert scene(initial)["stations"] == [] and not initial["resources"]
     assert (
         await write(admin, "scene.status", id=model(initial, "mill"), active=False, expected=409)

@@ -10,7 +10,6 @@
 .fx-model-card>div { display:flex; align-items:center; gap:15px; }
 .fx-model-card b { font-size:16px; }
 .fx-model-card>div:last-child { justify-content:space-between; color:var(--muted); font-size:13px; }
-.fx-model-symbol { width:60px; height:46px; flex-shrink:0; pointer-events:none; }
 .fx[data-editing=true] #app>:not(.fx-toast,dialog),.fx[data-editing=true] .machine-peek { display:none!important; }
 .fx[data-editing=true] .machine-tag[data-invalid=true] { color:var(--status-danger-text); background:var(--status-danger-bg); border-color:var(--status-danger-text); }
 .fx[data-editing=true] #world canvas { cursor:grab; }
@@ -60,7 +59,6 @@
 .st-objects button[aria-pressed=true] { border-color:var(--selected-border); }
 .st-objects button[data-invalid=true] { background:var(--status-danger-bg); color:var(--status-danger-text); }
 .st-objects button>span:first-child { background:var(--panel-inset); display:grid; place-items:center; width:42px; height:38px; flex-shrink:0; border-radius:8px; }
-.st-objects svg.fx-model-symbol { width:37px; height:32px; }
 .st-objects button>span:nth-child(2) { flex:1; min-width:0; }
 .st-objects b { font-size:14px; }
 .st-objects small,.st-tiles small { font-weight:400; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -68,7 +66,6 @@
 .st-tiles button { position:relative; padding:12px 3px 9px; flex-direction:column; border:1px solid var(--panel-rule); background:var(--page-surface); gap:2px; border-radius:10px; min-width:0; }
 .st-tiles b { font-size:12px; line-height:1.4; }
 .st-tiles .ui-icon { position:absolute; right:4px; top:4px; color:var(--icon-accent); width:14px; height:14px; }
-.st-tiles .fx-model-symbol { margin:1px 0 5px; }
 .st-tiles small { font-size:11px; max-width:100%; }
 .fx-studio [draggable=true] { cursor:grab; }
 .st-inner { padding:17px; }
@@ -76,7 +73,6 @@
 .fx-studio .st-close { position:absolute; right:9px; top:10px; padding:8px; }
 .st-close span { display:none; }
 .st-preview { display:flex; gap:10px; align-items:center; background:var(--panel-inset); padding:11px; border-radius:10px; }
-.st-preview .fx-model-symbol { width:52px; }
 .st-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0; }
 .st-fields .fx-field { font-size:13px; min-width:0; }
 .fx-studio .st-fields .fx-field :is(input,select) { font-size:14px; min-height:36px; padding:7px 9px; }

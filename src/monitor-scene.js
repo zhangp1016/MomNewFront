@@ -2,6 +2,7 @@ import * as T from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createMachine} from './machines/machine.js';
+import {indexInspectionParts} from './machines/part-index.js';
 import {fitEquipment} from './workshop-equipment.js';
 import {signalTexture,stationVisual} from './workshop-motion.js';
 import {contactTexture,decal,disposeParts,paintedTexture} from './workshop-graphics.js';
@@ -86,6 +87,7 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
     customSize={width:size.x*k,height:size.y*k,depth:size.z*k};
   }
   scene.add(body);
+  const mapped=appearance&&!manual?indexInspectionParts(body):null;
   const trace=asset&&simulation?toolTrace(scene,asset,kind,simulation.motionAt):null;
   const controls=new OrbitControls(camera,canvas);
   controls.minDistance=.54;controls.maxDistance=17;
@@ -125,15 +127,18 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
       callout.style.top=Math.round(y)+'px';
     }
   };
-  const anchor=part=>asset?.anchor(part)??new T.Vector3(...(part==='panel'?[.98,1.8,-.14]:[-.48,1.53,.16]));
+  const anchor=part=>mapped?mapped.center(part):asset?.anchor(part)??new T.Vector3(...(part==='panel'?[.98,1.8,-.14]:[-.48,1.53,.16]));
   const invalidate=()=>{dirty=true;};
   controls.addEventListener('change',invalidate);
   function focus(part){
-    focused=part;
     const target=anchor(part);
-    if(part==='panel'&&!manual)target.y-=.147;
+    if(!target)return;
+    focused=part;
+    if(part==='panel'&&!manual&&!mapped)target.y-=.147;
     const direction=new T.Vector3(part==='panel'?.094:-.115,part==='table'?.246:.083,1).normalize();
-    const range=part==='panel'?2.74:part==='work'?(kind==='lathe'?2.78:2.24):2.05;
+    const extent=mapped?.extent(part);
+    const range=extent?Math.max(1.55,Math.max(extent.x,extent.y)*2.45+extent.z*.5):
+      part==='panel'?2.74:part==='work'?(kind==='lathe'?2.78:2.24):2.05;
     controls.target.copy(target);camera.position.copy(target).addScaledVector(direction,range*Math.max(1,1/camera.aspect));
     controls.update();invalidate();
   }
@@ -173,11 +178,18 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
   let down;
   canvas.onpointerdown=e=>{down=[e.clientX,e.clientY];};
   canvas.onclick=e=>{
-    if(root.parentElement?.id==='monitor-zoom'||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||!asset)return;
+    if(root.parentElement?.id==='monitor-zoom'||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5||
+      (!asset&&!mapped?.ids.length))return;
     const r=canvas.getBoundingClientRect();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)*2/r.width-1,1-(e.clientY-r.top)*2/r.height),camera);
     const names={panel:'panel',rotor:'spindle',spindle:'spindle',chuck:'spindle',table:'table',turret:'table'};
     for(const hit of ray.intersectObject(body)){
+      if(mapped){
+        const id=mapped.forMesh(hit.object);
+        if(id){onPart(id);return;}
+        if(!hit.object.material?.transparent)break;
+        continue;
+      }
       let node=hit.object;
       while(node&&node!==body){
         if(!node.visible)break;
@@ -213,7 +225,7 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
   }
   renderer.setAnimationLoop(loop);
   return {
-    view,focus,
+    view,focus,parts:mapped?.ids||[],
     visible(value){active=value;invalidate();},
     trajectory(value){trajectory=value;setTrace();},
     observed(state){
@@ -232,7 +244,12 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
         setTrace();
       }
     },
-    selectPart(part){highlight=part;marker.visible=Boolean(part);if(part)marker.position.copy(anchor(part));invalidate();},
+    selectPart(part){
+      const target=part&&anchor(part);
+      highlight=target?part:null;marker.visible=!!target;
+      if(target)marker.position.copy(target);
+      invalidate();
+    },
     mode(value){
       mode=value;asset?.mode(mode);
       renderer.shadowMap.needsUpdate=true;

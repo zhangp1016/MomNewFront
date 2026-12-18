@@ -3,14 +3,17 @@ import {identity} from '../services/contracts.js';
 const errors={
   program_retry:'此取件请求已处理，请核实后重新取件。',program_pending:'此程序存在未完成的交接或差异，请先处理。',
   program_expired:'交接单已过期，请撤销原单并重新核对目标设备及批准版。',
-  program_unavailable:'目标工序、批准版本或绑定设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
-  channel_exists:'此工位已有采集通道。换绑前请先撤销旧通道。',channel_closed:'此采集通道已经停用。',
+  program_unavailable:'目标工序、批准版本或已安装设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
+  channel_exists:'此工位已有采集通道。请先核对现有采集配置。',channel_closed:'此采集通道已经停用。',
   sample_clock:'请核对采集时间与时区。',sample_conflict:'相同采样序号的内容不一致。',
   program_scope:'请把加工程序分配给具体工序，不能作为通用文件。',missing_documents:'工序必需资料不齐，请补齐后再送审。',
   duplicate_file:'请勿重复选择共用资料与工序专用资料。',too_many_files:'每个工艺版本最多关联 80 份文件。',
   preview_unavailable:'该原件不支持在线预览，请联系工艺员提供 PDF、图片或文本作业卡。',
-  factory_required:'请切换到全厂范围维护车间模型。',scene_default:'默认工位模型须保留。',scene_source:'请选用有效的自包含 GLB 2.0 展示模型。',
-  scene_in_use:'该模型仍被车间布局引用，请先替换或移除。',scene_source_in_use:'请先在车间模型中停用相关外观。',scene_unavailable:'模型已停用或不适用于此元素。',
+  factory_required:'需全厂管理权限才能维护共享外观。',scene_default:'请保留系统预置的工位外观。',scene_source:'请使用本规格有效的自包含 GLB 2.0 文件。两份外观须为同一版本。',
+  scene_in_use:'该外观仍被车间布局引用，请先替换或移除。',scene_source_in_use:'请先停用引用此文件的外观。',scene_unavailable:'外观已停用或不适用于此元素。',
+  appearance_type:'外观结构与设备或安装工位不符，请核对设备类型。',appearance_pinned:'已安装设备的外观由资源库管理，请在资源详情中更换。',
+  appearance_override:'所选工位有单机例外，请先在实物详情中恢复沿用规格。',appearance_in_use:'当前外观仍为规格默认或单机指定，请先更换。',
+  appearance_unchanged:'当前选择已生效。若要更新已安装的设备，请勾选对应工位。',
   layout_outside:'模型占地超出车间边界，请调整位置或尺寸。',layout_overlap:'模型占地重叠或工位间距不足 2 米，请调整位置。',
   layout_stations:'请核对工位清单与模型类型。',layout_duplicate:'同一设施重复提交，请核对布局。',
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
@@ -20,13 +23,16 @@ const errors={
   last_area:'工厂至少需要保留一个启用的车间。',no_active_area:'没有可用车间，请联系管理员调整授权。',
   area_busy:'车间仍有未完工工序，请先完成生产和交接。',area_staff:'请先在人员与权限中调整此车间的人员授权。',
   area_history:'车间存在历史引用，请使用停用功能。',area_not_empty:'请先处理车间内的工位和实物。仅无关联的空车间可删除。',
-  station_area_fixed:'已有工位保留原车间归属。如需移机，请在资源库调整设备绑定。',wrong_area:'该实物属于其他车间，请先调整存放范围。',
+  station_area_fixed:'已有工位保留原车间归属。如需移机，请在资源库更改安装工位。',wrong_area:'该实物属于其他车间，请先调整存放范围。',
   transfer_count:'请按整批数量转出。',receipt_required:'请核对实收数量，数量不符时先登记差异。',handoff_required:'跨车间交接尚未完成，请先核对交接单。',
   scope_changed:'当前账号或授权已变化，正在重新读取。',try_later:'尝试次数过多，请一分钟后再试。',
   setup_closed:'初始化入口已关闭，请使用已有账号登录。',access_denied:'当前账号无此权限，请联系管理员。',
   invalid_roles:'请选择有效岗位。',password_required:'新建人员需要设置初始密码。',protected_account:'当前账号受保护。',
   operator_unavailable:'该员工未启用或没有此工位的作业权限。',handover_required:'该员工有在制任务，请先在现场任务中交接。',
-  station_denied:'没有该工位的权限。',station_in_use:'请先完成在制任务并解除设备绑定。',station_busy:'工位已有运行或暂停中的任务。',
+  station_denied:'没有该工位的权限。',station_in_use:'请先处理在制任务，停用工位前还需卸下设备。',station_busy:'工位已有运行或暂停中的任务。',
+  simulation_busy:'该机床正在联调，请等待完成或结束当前场景。',simulation_only:'仅已登记的本机模拟设备支持联调。',
+  simulator_offline:'模拟采集尚未就绪，请检查采集诊断。',
+  lathe_only:'80 秒样例仅用于模拟车床 SIM-03。',
   inactive_station:'此工位已停用。',order_scope:'当前工位权限不足以操作整张订单。',order_closed:'已交付的订单不可修改。',
   duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
   invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',
@@ -42,10 +48,10 @@ const errors={
   version_locked:'已提交的版本不可修改，请新建版本。',over_allocated:'下达数量超过订单行剩余数量。',file_size:'请上传 10 MB 以内的非空文件。',
   invalid_name:'文件名中不能有路径。',file_denied:'当前身份不能使用所选文件。',file_damaged:'文件校验失败，请联系管理员。',
   resource_identity:'实物编号、所属规格、计量单位和分类不可变更。',resource_in_use:'请先停用该规格下的实物。',asset_busy:'实物正在使用或领用数量不正确。',
-  resource_disabled:'资源已停用。',single_asset:'逐件管理的实物数量应为 1。',machine_bound:'此工位已绑定设备。',invalid_expiry:'有效期不能早于业务日期。',
-  invalid_asset:'所选实物不可用。',invalid_requirement:'资源需求重复或已停用。',wrong_station:'该实物绑定了其他工位。',gauge_overdue:'量具未校准或已过期。',
+  resource_disabled:'资源已停用。',single_asset:'逐件管理的实物数量应为 1。',machine_bound:'此工位已有设备，请先卸下原设备。',invalid_expiry:'有效期不能早于业务日期。',
+  invalid_asset:'所选实物不可用。',invalid_requirement:'资源需求重复或已停用。',wrong_station:'该实物已分配到其他工位。',gauge_overdue:'量具未校准或已过期。',
   stock_shortage:'库存不足，请核对材料批次。',missing_resources:'尚未领齐该工序要求的资源。',part_required:'需选择本版本的零件模型。',
-  machine_required:'请先核对工位绑定的机床实物及对应型号。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
+  machine_required:'请先核对工位已安装的设备及对应型号。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
   already_claimed:'任务已被领取或尚未就绪。',not_operator:'当前任务属于其他操作工，请先交接。',
   excess_report:'报工数量超过本工序剩余数量。',excess_inspection:'数量超过待检数量。',excess_freeze:'超过可冻结数量。',excess_unfreeze:'超过冻结数量。',
   excess_release:'超过可放行数量。',excess_delivery:'超过可交付数量，未登记本次交付。',
@@ -68,7 +74,12 @@ export async function request(path,{method='GET',person,body,binary=false,signal
   if(body)headers['Content-Type']='application/json';
   if(model){
     headers['Content-Type']='application/octet-stream';
-    headers['X-MiniMOM-Model']=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(body))));
+    const metadata=new TextEncoder().encode(JSON.stringify(body));
+    // A selection of 200 workstations can exceed a proxy's per-header limit.
+    if(body.command.kind==='appearance.upload'){
+      headers['X-MiniMOM-Model']='json:'+metadata.byteLength;
+      model=new Blob([metadata,model]);
+    }else headers['X-MiniMOM-Model']=btoa(String.fromCharCode(...metadata));
   }
   let response;
   try{
@@ -109,7 +120,7 @@ export async function readWorkspace(p,signal){
   return data;
 }
 export function commit(p,revision,nonce,command){
-  if(command.kind==='model.upload'&&command.file){
+  if(['model.upload','appearance.upload','facility.upload'].includes(command.kind)&&command.file){
     const {file,...metadata}=command;
     return request(sitePath(p)+'/model-originals',{method:'POST',person:p,model:file,body:{revision,nonce,command:metadata}});
   }

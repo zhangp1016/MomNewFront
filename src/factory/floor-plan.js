@@ -1,7 +1,7 @@
 // The resource catalogue owns dimensions and appearance. Only references and poses are saved.
-export const deviceKind=kind=>['mill','lathe','qc'].includes(kind);
+export const deviceKind=kind=>['mill','lathe','drill','qc'].includes(kind);
 export const defaultRoom={width:24,depth:22,walls:['left','back','right'],markings:true};
-export const modelTypes={mill:'立式加工中心',lathe:'数控车床',qc:'检验工位',rack:'物料货架',cart:'周转料车',bench:'工具工作台'};
+export const modelTypes={mill:'铣削与加工中心',lathe:'车床',drill:'立式钻床',qc:'检验工位',rack:'物料货架',cart:'周转料车',bench:'工具工作台'};
 export const roomPlan=(d,areaId)=>d.layouts?.find(p=>p.areaId===areaId);
 export const modelOf=(d,id)=>d.sceneModels?.find(m=>m.id===id);
 export const canDesign=({d,can})=>can('layout.edit')&&d.factory.areaFull&&d.layouts?.length>0;
@@ -42,6 +42,8 @@ export function buildPlan(d,areaId,snapshot=roomPlan(d,areaId)){
 // A historical plan can move current stations, but may never recreate or retire business records.
 export function restorePlan(d,areaId,snapshot){
   const current=roomPlan(d,areaId);
+  const pinned=new Set((d.resources||[]).filter(r=>r.type==='machine').flatMap(r=>
+    r.assets.filter(a=>a.active&&a.stationId&&(a.appearanceId||r.appearanceId)).map(a=>a.stationId)));
   const old=new Map(snapshot.stations.map(i=>[i.id,i]));
   let pending=0,skipped=old.size;
   const stations=current.stations.map(st=>{
@@ -50,7 +52,7 @@ export function restorePlan(d,areaId,snapshot){
       skipped--;
       const {id,modelId,placed,x,z,angle}=prev;
       if(!placed)return {...st,placed:false};
-      return {id,modelId,placed,x,z,angle};
+      return {id,modelId:pinned.has(id)?st.modelId:modelId,placed,x,z,angle};
     }
     pending++;
     return {...st,placed:false};
@@ -62,7 +64,7 @@ export function sceneItems(d,plan,invalid=new Map()){
   return plan.items.filter(i=>i.placed).map(i=>{
     const m=modelOf(d,i.modelId);
     return {id:i.key,label:i.code||i.name,name:i.name,device:i.device,kind:m.type,type:m.type,
-      modelId:m.id,modelWidth:m.width,modelDepth:m.depth,fileId:m.fileId,custom:m.custom,
+      modelId:m.id,modelWidth:m.width,modelDepth:m.depth,fileId:m.fileId,custom:m.custom,shape:m.shape,front:m.front,
       x:i.x,z:i.z,angle:i.angle,invalid:invalid.has(i.key)};
   });
 }
@@ -141,7 +143,7 @@ export function newElement(d,plan,model,uid,source,areaId=d.factory?.areaId){
   const device=deviceKind(model.type);
   // Station codes are unique across the factory, even when the account sees only one workshop.
   const area=(d.factory?.multi||d.factory?.factoryWide===false)&&d.areas?.find(a=>a.id===areaId);
-  const prefix=(area?.code?area.code.slice(0,29)+'-':'')+({mill:'VMC',lathe:'CNC',qc:'QC'}[model.type]||'');
+  const prefix=(area?.code?area.code.slice(0,29)+'-':'')+({mill:'VMC',lathe:'CNC',drill:'DR',qc:'QC'}[model.type]||'');
   const used=new Set([...d.stations,...plan.items].map(i=>i.code));
   let n=1;
   while(device&&used.has(prefix+'-'+String(n).padStart(3,'0')))n++;

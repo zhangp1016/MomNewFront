@@ -1,4 +1,3 @@
-import {resourceTabs} from './model-library.js';
 import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,formatSize,group,hint,input,items,link,lookup,match,primary,purposes,resourceTypes,row,section,select,table,tag,text,title,tools,when} from './ui.js';
 
 export const modelName=m=>[m.version,m.target,purposes[m.purpose]].join(' · ');
@@ -31,8 +30,8 @@ export function catalog(ctx){
     match(s.q,m.fileName,m.r.code,m.r.name,m.r.specification,m.version,m.target,m.notes,m.source,m.sha256,m.format,...m.r.assets.map(a=>a.code)));
   const rows=visible.map(m=>[m.id,text(m.r.name,m.r.code+' · '+resourceTypes[m.r.type]),text(m.fileName||'原件未授权',m.format+' · '+m.unit+' · '+formatSize(m.size)),
     text(m.version,purposes[m.purpose]),esc(m.target),label(m),toggle(ctx,m)]);
-  const actions=bar(resourceTabs(ctx),can('resources.edit')&&primary('model.upload','上传模型'));
-  const overview=title('layers','制造资源库','工程模型 · '+new Set(all.map(m=>m.r.id)).size+' 个规格 · '+all.length+' 份版本',actions);
+  const actions=bar(btn('resource-tab','返回台账','stock','undo'),can('resources.edit')&&primary('model.upload','上传工程模型'));
+  const overview=title('layers','工程文件检索与取件','工程模型 · '+new Set(all.map(m=>m.r.id)).size+' 个规格 · '+all.length+' 份版本',actions);
   const toolbar=tools(find(s.q,'规格、文件、版本、实物编号或校验值'),
     filter('模型分类',[['','全部类别'],...Object.entries(resourceTypes)],s.filter),
     catalogFilter('modelPurpose','用途',[['','全部用途'],...Object.entries(purposes).filter(([k])=>k!=='display')],s.modelPurpose),
@@ -70,7 +69,7 @@ export function catalog(ctx){
     actions:bar(r.active&&can('resources.edit')&&btn('model.upload','上传新版',r.id,'plus','ui-secondary',m.id),
       downloadable(ctx,m)&&primary('download','下载原件',m.fileId,'download',m.fileName))}};
 }
-export function catalogForm({d,s},kind,id,extra){
+export function catalogForm({d},kind,id,extra){
   if(kind==='model.prefer')return confirm('推荐版本',kind,id,extra==='off'?'取消推荐':'设为推荐',
     extra==='off'?'取消推荐后仍可按版次获取原件。':'同规格、同用途和适用环境只推荐一个版本。已有工艺引用保持不变。',{preferred:extra!=='off'});
   if(kind==='model.revoke')return confirm('停用模型',kind,id,'确认停用','保留历史引用和原件，停止下载与新增引用。');
@@ -78,15 +77,15 @@ export function catalogForm({d,s},kind,id,extra){
   const old=lookup(d.resources,id)?.models.find(m=>m.id===extra);
   const specs=d.resources.filter(r=>r.active&&(!id||id===r.id));
   if(!specs.length)throw Error('请先在资源台账新建或启用规格。');
-  return fields(old?'上传新版本':'上传模型',kind,
+  return fields(old?'上传新版本':'上传工程模型',kind,
     select('resourceId','归属规格',items(specs,r=>r.code+' · '+r.name+' / '+resourceTypes[r.type]),id,true)+
     input('version','模型版本','','text','required maxlength="40" placeholder="如 V1.0"')+
-    select('purpose','用途',Object.entries(purposes).filter(([k])=>(s?.resourceTab!=='engineering'||k!=='display')&&(!old||k===old.purpose)),old?.purpose)+
+    select('purpose','用途',Object.entries(purposes).filter(([k])=>k!=='display'&&(!old||k===old.purpose)),old?.purpose)+
     input('target','适用环境 / 版本',old?.target||'通用','text',old?'required readonly':'required maxlength="120"')+
     select('unit','模型单位',[['mm','毫米'],['m','米']],old?.unit)+input('source','文件来源',old?.source)+input('license','授权范围',old?.license)+
     input('notes','基准、装配关系或使用说明（选填）',old?.notes||'','text','maxlength="240"',true)+
-    input('file',s?.resourceTab==='engineering'?'模型原件 · 最大 64 MB':'原件 · 工程模型最大 64 MB，车间展示最大 10 MB','','file','required',true)+
+    input('file','模型原件 · 最大 64 MB','','file','required',true)+
     choices('版本推荐',check('preferred','推荐本版，替换同规格、用途和环境的旧推荐','yes'))+
-    hint('支持 STEP、STL、原生工程文件或装配压缩包等。用途仅作分类。'+(s?.resourceTab==='engineering'?'同一版的多个关联文件可打包为 ZIP 上传。':'用于车间展示时请选择 GLB。')),
+    hint('支持 STEP、STL、原生工程文件和 ZIP 包。按版本归档，不会替换车间或全景外观。'),
     '','保存模型',form=>({...data(form),preferred:new FormData(form).has('preferred')}));
 }

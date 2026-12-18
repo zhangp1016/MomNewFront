@@ -21,7 +21,7 @@ export function heading(machine,status,paused,machines,options={}){
     </div>`}
     <div class="monitor-head-actions">
       <button id="monitor-history" data-action="monitor-live" hidden>${icon('history')}<span id="monitor-review-time"></span>返回实时</button>
-      <span class="monitor-source" title="${esc(status.source)}">${status.manual?'人工记录':business?'业务数据':'模拟数据'}<span> · ${business?esc(status.source):'未连接实机'}</span></span>
+      <span class="monitor-source" title="${esc(status.source)}">${status.manual?'人工记录':status.simulated?'模拟采集':business?'业务数据':'模拟数据'}<span> · ${business?esc(status.source):'未连接实机'}</span></span>
       ${status.manual||business?'':`<time id="monitor-time"></time><button data-action="monitor-stop" ${!status.running?'disabled':''} title="暂停模拟数据" aria-label="暂停模拟数据">${icon(paused?'play':'pause')}</button>`}
       <button data-action="monitor-back" ${business?'data-do="return-workshop" data-id="'+esc(machine.value)+'"':''}>${icon('arrow')}返回车间</button>
     </div>
@@ -63,11 +63,16 @@ export function taskPanel({order,operation,operator,batchQuantity,route,remainin
   </aside>`;
 }
 
+export function partButtons(kind,available,shape){
+  const parts=[['spindle',kind==='lathe'?'卡盘':'主轴'],['table',kind==='lathe'?(shape==='flat'?'刀架':'刀塔'):'工作台'],['tool','刀具'],['panel','面板']];
+  return parts.filter(([id])=>!available||available.includes(id))
+    .map(([id,name])=>`<button data-action="monitor-part" data-id="${id}" aria-pressed="false">${name}</button>`).join('');
+}
+
 export function modelPanel(machine,options){
   const manual=machine.kind==='qc';
   const modes=options.custom?[['outside','外观'],['inside','正视']]:manual?[['outside','全貌'],['detail','测量区'],['panel','显示屏']]:
     [['outside','外观'],['inside','加工区'],['detail','特写'],['panel','控制台'],['透视','透视']];
-  const parts=[['spindle',machine.kind==='lathe'?'卡盘':'主轴'],['table',machine.kind==='lathe'?'刀塔':'工作台'],['tool','刀具'],['panel','面板']];
   const motionPaused=options.animationPaused;
   return `<section class="monitor-center" aria-label="设备三维示意">
     <div class="monitor-stage-slot">
@@ -83,7 +88,7 @@ export function modelPanel(machine,options){
     <div id="monitor-part-info" hidden></div>
     <div id="monitor-path-legend" hidden><span>已走过</span><span>后续路径</span><span>当前点</span></div>
     ${manual||options.custom?'':`<div class="monitor-parts monitor-side" role="group" aria-label="部件定位">
-      ${parts.map(([id,name])=>`<button data-action="monitor-part" data-id="${id}" aria-pressed="false">${name}</button>`).join('')}
+      ${partButtons(machine.kind)}
       <button data-action="monitor-trajectory" ${options.readOnly?'disabled title="未采集程序位置，无法查看轨迹"':''} aria-pressed="${!!options.trajectory}">轨迹</button>
       ${options.readOnly?'':`<button data-action="monitor-motion" title="${motionPaused?'恢复模型动画':'冻结模型动画'}" aria-label="${motionPaused?'播放动画':'暂停动画'}">${icon(motionPaused?'play':'pause')}</button>`}
     </div>`}

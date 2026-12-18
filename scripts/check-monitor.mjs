@@ -47,7 +47,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await capture('59-idle-drawer');
   await click('monitor');
   await model();
-  assert.match(await q('.eq-page').innerText(),/未绑定/);
+  assert.match(await q('.eq-page').innerText(),/未安装设备/);
   await capture('60-idle');
   await eq('return-workshop');
   await view('resources');await click('resource.save');

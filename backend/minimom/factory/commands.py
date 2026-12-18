@@ -16,6 +16,7 @@ from ..config import API
 from ..errors import Problem
 from ..identity.api import Principal
 from ..identity.service import current
+from .appearances import BinaryAppearance, BinaryFacility, LinkAppearance, SaveAppearance
 from .areas import AreaStatus, SaveArea, SaveFactory
 from .context import Job
 from .devices import CloseChannel, OpenChannel
@@ -58,6 +59,8 @@ Command = (
     | SaveStation
     | StationTemplate
     | SaveSceneModel
+    | SaveAppearance
+    | LinkAppearance
     | SceneStatus
     | SaveLayout
     | AssignStation
@@ -106,7 +109,7 @@ class Envelope(RequestFields):
 
 
 class ModelUpload(RequestFields):
-    command: BinaryModel
+    command: Annotated[BinaryModel | BinaryAppearance | BinaryFacility, Field(discriminator="kind")]
 
 
 class Download(RequestFields):
@@ -182,7 +185,7 @@ async def commit(
     state = request.app.state
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
-    if isinstance(cmd, BinaryModel):
+    if isinstance(cmd, (BinaryModel, BinaryAppearance, BinaryFacility)):
         payload["_sha256"] = hashlib.sha256(cmd.content).hexdigest()
     if actor.area_id:
         payload["_scope"] = actor.area_id
@@ -254,10 +257,24 @@ async def store_model(request: Request, actor: Principal, workshop_id: str) -> d
     raw = request.headers.get("X-MiniMOM-Model", "")
     ensure(0 < len(raw) <= 7000, "invalid_file", 422)
     try:
-        metadata = json.loads(base64.b64decode(raw, validate=True))
+        # Batch appearance updates carry the UTF-8 station list in front of the GLB
+        # bytes. Existing engineering clients keep the base64 metadata header.
+        framed = raw.startswith("json:")
+        if framed:
+            size = raw[5:]
+            ensure(size.isascii() and size.isdecimal() and len(size) <= 5, "invalid_file", 422)
+            offset = int(size)
+            ensure(0 < offset <= 32768, "invalid_file", 422)
+            body = await request.body()
+            ensure(offset < len(body), "invalid_file", 422)
+            metadata = json.loads(body[:offset].decode("utf-8"))
+        else:
+            metadata = json.loads(base64.b64decode(raw, validate=True))
         ensure(isinstance(metadata, dict) and isinstance(metadata.get("command"), dict), "invalid_file", 422)
-        ensure("content" not in metadata["command"], "invalid_file", 422)
-        metadata["command"]["content"] = await request.body()
+        command = metadata["command"]
+        ensure(not framed or command.get("kind") == "appearance.upload", "invalid_file", 422)
+        ensure("content" not in command, "invalid_file", 422)
+        command["content"] = body[offset:] if framed else await request.body()
         data = ModelUpload.model_validate(metadata)
         return await commit(request, actor, workshop_id, data)
     except (ValueError, ValidationError, binascii.Error, RecursionError):

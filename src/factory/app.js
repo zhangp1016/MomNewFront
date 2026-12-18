@@ -15,6 +15,12 @@ import '../styles/monitor-records.css';
 import './monitor.css';
 import './workbench.css';
 import './devices.css';
+import './collection.css';
+import {diagnostics,startTrial} from './collection.js';
+import {openBoard} from './machine-board.js';
+import './resources.css';
+import {drawerPreview} from './appearance-preview.js';
+import {editAppearance} from './appearance-editor.js';
 import {deviceForm,showChannelKey} from './device-actions.js';
 import {openPlayback} from './playback.js';
 import {sitePath,takeProgram} from './api.js';
@@ -29,7 +35,7 @@ import {createMonitor} from './monitor-controls.js';
 import {createStudio} from './studio.js';
 import {modelForm} from './model-library.js';
 import {buildPlan,canDesign,roomPlan,unchangedLayout} from './floor-plan.js';
-import {bindingForm} from './station-data.js';
+import {installationReceipt,stationInstallation,updateInstallation} from './installation-form.js';
 import {account,readWorkspace,request,revision,commit,download,logout,ServiceError,terminal,saveTerminal,chooseArea} from './api.js';
 import {isPlant,areaPicker,areaForm,settings,terminalStations} from './areas.js';
 import {accountMenu,headerMenus} from './navigation.js';
@@ -97,6 +103,7 @@ export async function mountFactory(){
   let display=optionsFor(p,d.factory.areaId);
   const ctx=()=>({d,p,s,can,prefs:display.current});
   const panorama=createMonitor(s,render);
+  const visualPreview=drawerPreview();
   let busy=false,loading=false,polling=false,toastTimer,editor,requestId,editorRevision,changed=false,offline=false;
   const scene=sceneController(id=>{s.id=id||'';s.taskId=s.routeBatch='';s.origin=null;s.displayOpen=false;render();},()=>{s.plan=true;render();toast('当前环境无法显示三维，已切换到平面图。');});
   const assistantContext=()=>{
@@ -142,7 +149,7 @@ export async function mountFactory(){
   const main=$('.fx-main'),drawer=$('.fx-drawer'),dialog=$('.fx-modal'),top=$('.fx-top');
   const menus=headerMenus(top);
   const frame=$('.fx-workarea'),overview=$('.workshop-info'),bottom=$('.bottom');
-  const studio=createStudio({ctx,scene,toast,onExit:()=>{
+  const studio=createStudio({ctx,scene,toast,onStart:()=>{feed.expire();feed.sync();},onExit:()=>{
     render();
     top.querySelector('[data-do=account]')?.focus();
     if(changed||offline)refresh();
@@ -189,8 +196,9 @@ export async function mountFactory(){
     }catch(e){handle(e);throw e;}
     finally{busy=false;}
   }});
-  const feed=deviceFeed({context:ctx,blocked:()=>studio.active||loading||busy||dialog.open||changed,
-    render:()=>{if(!studio.active)render();},paint:()=>panorama.paint(ctx()),handle,changed:()=>poll()});
+  const feed=deviceFeed({context:()=>studio.active?{...ctx(),s:{view:'studio'}}:ctx(),
+    blocked:()=>loading||busy||dialog.open||changed,
+    render:()=>studio.active?studio.paintSignals():render(),paint:()=>panorama.paint(ctx()),handle,changed:()=>poll()});
   const openSearch=quickFind($('.fx-quick'),ctx,go);
   function toast(message,error=false){
     clearTimeout(toastTimer);
@@ -226,8 +234,9 @@ export async function mountFactory(){
     const restoreMonitor=!reset?panorama.preserve():null;
     const previous=main.scrollTop,left=main.querySelector('.cockpit-scroll')?.scrollLeft||0;
     const scroll=drawer.querySelector('.fx-scroll')?.scrollTop||0;
-    const expanded=!reset&&drawer.dataset.key===s.view+'-'+s.id&&s.view==='workshop'?
-      new Map([...drawer.querySelectorAll('details')].map(el=>[el.dataset.section,el.open])):null;
+    const ledger=s.view==='resources'&&s.resourceTab==='stock';
+    const expanded=!reset&&drawer.dataset.key===s.view+'-'+s.id&&(s.view==='workshop'||ledger)?
+      new Map([...drawer.querySelectorAll('details[data-section]')].map(el=>[el.dataset.section,el.open])):null;
     const isWorld=s.view==='workshop';
     document.body.dataset.page=isWorld?'workshop':s.view==='monitor'?'monitor':'factory';
     header();
@@ -251,8 +260,20 @@ export async function mountFactory(){
       drawer.querySelector('.panel-close').dataset.do='close';
     }else drawer.innerHTML=info?`<header>${icon(info.symbol)}<h2>${esc(info.title)}</h2><small>${esc(info.ref)}</small>${back}${close('close')}</header>
       <div class="fx-scroll">${info.body}</div>${info.actions?'<footer>'+info.actions+'</footer>':''}`:'';
-    if(expanded)for(const el of drawer.querySelectorAll('details'))if(expanded.has(el.dataset.section))el.open=expanded.get(el.dataset.section);
+    if(expanded)for(const el of drawer.querySelectorAll('details[data-section]'))if(expanded.has(el.dataset.section))el.open=expanded.get(el.dataset.section);
     if(info)drawer.querySelector('.fx-scroll').scrollTop=reset||isWorld&&!expanded?0:scroll;
+    if(ledger&&info&&s.reveal){
+      const key={assets:'machine',engineering:'layers',appearance:'appearance'}[s.reveal];
+      const part=drawer.querySelector('details[data-section="'+key+'"]');
+      if(part){
+        part.open=true;
+        const asset=key==='machine'&&s.revealAsset&&[...part.querySelectorAll('[data-do="asset.save"]')]
+          .find(el=>el.dataset.id===s.revealAsset)?.closest('.fx-item');
+        (asset||part.querySelector('summary')).scrollIntoView({block:asset?'center':'nearest'});
+      }
+      s.reveal=s.revealAsset='';
+    }
+    visualPreview(drawer,ctx());
     const keepOverview=expanded&&overview.querySelector('#overview-body');
     const keepList=keepOverview?.querySelector('details')?.open;
     overview.hidden=!view.overview;
@@ -289,11 +310,21 @@ export async function mountFactory(){
       if(st)return switchArea(st.areaId,'workshop',st.id,extra);
       view='factory';
     }
+    // Keep older display-model links pointed at their owning specification.
+    if(view==='resources'&&id&&can('models.read')){
+      const owner=extra.resourceTab==='engineering'?
+        d.resources.find(r=>r.models.some(m=>m.id===id&&m.purpose==='display'))?.id:
+        extra.resourceTab==='models'&&lookup(d.sceneModels,id)?.resourceId;
+      if(owner){
+        id=owner;filter='';
+        extra={...extra,resourceTab:'stock',filter:'',reveal:'appearance'};
+      }
+    }
     const collection=({workshop:'stations',monitor:'stations',quality:'orders',staff:'people',audit:'changes',settings:'areas'})[view]||view;
     if(!Object.hasOwn(views,view)||!d[collection]||(view==='settings'&&!can('workshop.edit')))return toast('当前账号没有该页面的查看权限。',true);
     if(id&&!lookup(viewRecords(view,collection,extra),id))return toast('当前记录超出授权范围或已发生变更。',true);
     Object.assign(s,{view,id,q:'',areaFilter:'',taskStation:'',taskId:'',returnTo:null,origin:null,displayOpen:false,resourceTab:'stock',full:'',sub:'',routeBatch:'',workFilter:'',bookBack:null,
-      category:'',reviewId:'',compareTo:'',compareFrom:'',availability:'',selection:[],filter:id&&['tasks','transfers','quality'].includes(view)?'all':filter,...extra});
+      category:'',reviewId:'',compareTo:'',compareFrom:'',availability:'',selection:[],reveal:'',filter:id&&['tasks','transfers','quality'].includes(view)?'all':filter,...extra});
     render(true);
   }
   function viewRecords(view,collection,state){
@@ -349,7 +380,7 @@ export async function mountFactory(){
         go(tabs[0][0]);toast('已切至全厂，当前订单不可查看。',true);return;
       }
     }
-    go(target,id,'',{returnTo});
+    go(target,id,'',{returnTo,reveal:target==='resources'?'assets':''});
   }
   async function backToEquipment(){
     const back=s.returnTo;
@@ -417,7 +448,7 @@ export async function mountFactory(){
   }
   function loseSession(){
     feed.stop();
-    document.querySelectorAll('dialog.fx-key,dialog.fx-playback').forEach(el=>el.close());
+    document.querySelectorAll('dialog.fx-key,dialog.fx-playback,dialog.rs-editor,dialog.mc-diagnostics,dialog.mc-board').forEach(el=>el.close());
     panorama.clear();studio.closeSession();assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace('/');
   }
   function handle(error){
@@ -483,7 +514,7 @@ export async function mountFactory(){
   }
   function showForm(action,id,extra){
     if(action==='binding'){
-      editor=bindingForm(d,id);
+      editor=stationInstallation(d,id);
     }else if(action==='station.template'){
       editor=confirm('使用六工位布局',action,'','创建 6 个工位','创建三台立式加工中心、两台数控车床和一个检验工位的位置。稍后可修改编号和坐标。');
     }else{
@@ -501,6 +532,7 @@ export async function mountFactory(){
     const form=dialog.querySelector('form');
     if(editor.kind==='setup.archive')matchSetup(d,form);
     syncResourceChoices(form);
+    if(editor.install)updateInstallation(d,form,editor.install);
     editor.baseline=formState();
     dialog.showModal();
   }
@@ -513,6 +545,7 @@ export async function mountFactory(){
       group.disabled=group.hidden=!visible;
     }
     if(editor?.kind==='resource.save')toggle('consumable',controls.namedItem('type').value==='toolAssembly');
+    if(editor?.kind==='scene.model')toggle('file',controls.namedItem('origin').value==='upload');
     if(editor?.kind==='model.upload')toggle('preferred',controls.namedItem('purpose').value!=='display');
   }
   function formState(){
@@ -542,7 +575,7 @@ export async function mountFactory(){
   dialog.addEventListener('close',()=>{dialog.replaceChildren();editor=null;});
   dialog.addEventListener('input',event=>{
     const el=event.target;
-    if(el.name==='type'||el.name==='purpose')syncResourceChoices(el.form);
+    if(['type','purpose','origin'].includes(el.name))syncResourceChoices(el.form);
     if(editor?.kind==='setup.archive'&&el.name==='modelId')matchSetup(d,el.form);
     if(editor?.kind==='scene.model'&&el.name==='type'){
       const base=d.sceneModels.find(m=>m.builtin&&m.type===el.value);
@@ -582,13 +615,18 @@ export async function mountFactory(){
         loseSession();
         return;
       }
-      if(values.file&&editor.kind==='model.upload'&&values.file.size>10485760){
+      if(values.kind==='facility.upload'){
+        const {parseAppearance}=await import('./display-glb.js');
+        const {disposeParts}=await import('../workshop-graphics.js');
+        disposeParts(await parseAppearance(values.file,values));
+      }else if(values.file&&editor.kind==='model.upload'&&values.file.size>10485760){
         if(values.purpose==='display'||values.file.size>67108864)throw new ServiceError('model_size');
         values.name=values.file.name;
       }else if(values.file){
         values.content=await fileData(values.file);values.name=values.file.name;delete values.file;
       }
       const cmd={kind:partial?'order.draft':editor.kind,...(editor.id?{id:editor.id}:{}),...values};
+      const receipt=editor.install&&installationReceipt(d,cmd);
       const saved=await commit(p,editorRevision,requestId,cmd);
       dialog.close();
       if(saved.observationKey)showChannelKey(saved);
@@ -596,14 +634,23 @@ export async function mountFactory(){
       if(cmd.kind==='model.upload'&&s.resourceTab==='engineering'){
         Object.assign(s,{id:saved.id,q:'',filter:'',modelTarget:'',modelPurpose:'',modelFormat:'',modelState:''});
       }
-      if(!studio.active&&['person.save','product.save','resource.save','order.create','station.save','area.save','scene.model'].includes(cmd.kind)){
+      if(s.view==='resources'&&s.resourceTab==='stock'&&(!studio.active||s.id===cmd.resourceId)){
+        if(cmd.kind==='model.upload')s.reveal='engineering';
+        if(cmd.kind==='asset.save'){s.reveal='assets';s.revealAsset=saved.id;}
+        if(['model.upload','asset.save','resource.save'].includes(cmd.kind)){
+          Object.assign(s,{filter:'',q:'',areaFilter:'',availability:''});
+        }
+        if(cmd.kind==='resource.save')s.reveal='';
+      }
+      if(!studio.active&&['person.save','product.save','resource.save','order.create','station.save','area.save','scene.model','facility.upload'].includes(cmd.kind)){
         s.id=saved.id;s.q=s.filter='';
+        if(['scene.model','facility.upload'].includes(cmd.kind))s.filter='fixtures';
         if(cmd.kind==='order.create')Object.assign(s,{view:'orders',full:'',bookBack:null,sub:'',orders:orderDefaults(),returnTo:null,origin:null});
       }
       if(s.view==='tasks'&&s.id)s.filter='all';
       if(s.view==='transfers'&&s.id)s.filter='all';
       if(cmd.kind==='area.status'&&cmd.action==='delete')s.id='';
-      await refresh(saved.replay?'此操作已保存，未重复记账。':partial?'已暂存到「订单 → 草稿」':'已保存 · 修订 '+saved.revision);
+      await refresh(saved.replay?'此操作已保存，未重复记账。':partial?'已暂存到「订单 → 草稿」':(receipt||'已保存')+' · 修订 '+saved.revision);
     }catch(e){handle(e);}
     finally{submit.disabled=false;busy=false;}
   });
@@ -673,6 +720,30 @@ export async function mountFactory(){
       if(action==='plant-order')return await fromEquipment('orders',id,true);
       if(action==='open-transfer')return await fromEquipment('transfers',id);
       if(action==='open-playback')return openPlayback(ctx(),handle,id);
+      if(action==='mc-board'&&s.view==='workshop'&&can('stations.read')){
+        openBoard(ctx(),stationId=>{
+          if(!changed&&!busy&&can('stations.read')&&lookup(d.stations,stationId)?.active)
+            go('monitor',stationId,'',{monitor:monitorDefaults()});
+        });
+        feed.stop();feed.sync();return;
+      }
+      if(action==='mc-check')return diagnostics(ctx(),id,handle);
+      if(action==='mc-replay')return openPlayback(ctx(),handle,null,Number(id));
+      if(action==='mc-window'){
+        s.monitor.statisticsWindow=Number(id);
+        render();return;
+      }
+      if(action==='mc-start'){
+        busy=true;
+        try{
+          const result=await startTrial(ctx(),id);
+          if(result){
+            feed.stop();feed.sync();
+            toast(id==='production'?'已安排恢复正常生产。':'已提交模拟场景，请观察机床反馈。');
+          }
+        }finally{busy=false;}
+        return;
+      }
       if(action==='program-take'||action==='program-return-file'){
         const issue=lookup(d.observations?.issues,id);
         if(!issue)return toast('交接记录已更新，请刷新后核对。',true);
@@ -690,7 +761,10 @@ export async function mountFactory(){
         return go('monitor',id,'',{monitor:monitorDefaults(),taskId:s.taskId,origin:s.origin,routeBatch:s.routeBatch});
       }
       if(action==='return-workshop')return go('workshop',id,'',{taskId:s.taskId,monitor:null,origin:s.origin,routeBatch:s.routeBatch});
-      if(action==='open-resource')return await fromEquipment('resources',id);
+      if(action==='open-resource'){
+        if(s.view==='resources')return openRecord('resources',id,{reveal:s.resourceTab==='engineering'?'engineering':'appearance'});
+        return await fromEquipment('resources',id);
+      }
       if(action==='asset-monitor'||action==='task-program'){
         const program=action==='task-program';
         if(program&&!(s.view==='tasks'&&s.id===id&&can('programs.receive')))return;
@@ -727,6 +801,22 @@ export async function mountFactory(){
         return;
       }
       if(action==='view')return go(id);
+      if(action==='appearance-edit'){
+        if(loading)return;
+        editAppearance(ctx(),id,extra,async(command,revision,nonce)=>{
+          busy=true;
+          try{
+            await commit(p,revision,nonce,command);
+            Object.assign(s,{filter:'',areaFilter:'',q:'',availability:'',reveal:command.assetId?'assets':'appearance'});
+            await refresh('外观已保存 · '+(command.assetId?'单机设置已更新':command.stationIds.length?'已同步 '+command.stationIds.length+' 个工位':'已安装设备保留原外观'));
+          }catch(e){
+            if(e.status===401)loseSession();
+            if(['scope_changed','revision_conflict'].includes(e.code))changed=true;
+            throw e;
+          }finally{busy=false;}
+        },()=>{if(changed||offline)refresh();});
+        return;
+      }
       if(action==='resource-tab'){
         Object.assign(s,{resourceTab:id,id:'',q:'',filter:'',areaFilter:'',modelTarget:'',modelPurpose:'',modelFormat:'',modelState:'',availability:'',selection:[]});
         render(true);return;
@@ -754,7 +844,7 @@ export async function mountFactory(){
       if(action==='open-task')return await fromEquipment('tasks',id);
       if(action==='open-order')return await fromEquipment('orders',id);
       if(action==='open-product')return openRecord('products',id);
-      if(action==='select'||action==='close'){if(s.view==='workshop')s.taskId=s.routeBatch='';s.id=action==='close'?'':id;render();if(s.id&&drawer.firstChild)drawer.querySelector('.fx-scroll').scrollTop=0;return;}
+      if(action==='select'||action==='close'){if(s.view==='workshop')s.taskId=s.routeBatch='';s.reveal='';s.id=action==='close'?'':id;render();if(s.id&&drawer.firstChild)drawer.querySelector('.fx-scroll').scrollTop=0;return;}
       if(action==='camera'){
         if(id==='plan'){
           if(scene.failed())return toast('当前三维不可用，请刷新页面重试。',true);
@@ -789,6 +879,7 @@ export async function mountFactory(){
         if(area&&st&&el===station)area.value=st.areaId;
         if(area&&st&&el===area&&st.areaId!==area.value)station.value='';
       }
+      if(editor.install)updateInstallation(d,el.form,editor.install);
       return;
     }
     if(el.matches('[data-book-page]')){
@@ -815,7 +906,10 @@ export async function mountFactory(){
     if(attr)s.orders[attr]=el.value;
     else if(el.matches('[data-area-filter]')){s.areaFilter=el.value;s.taskStation='';}
     else if(el.matches('[data-station-filter]'))s.taskStation=el.value;
-    else if(el.matches('[data-filter]'))s.filter=el.value;
+    else if(el.matches('[data-filter]')){
+      if(s.view==='resources'&&el.value==='facilities')return go('resources','','fixtures',{resourceTab:'models'});
+      s.filter=el.value;
+    }
     else return;
     s.id='';render();
   });

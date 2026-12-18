@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse
@@ -15,11 +15,12 @@ from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
 from .errors import Problem
-from .factory import accounts, commands, devices, files, programs, read
+from .factory import accounts, commands, devices, files, programs, protocol_api, read
 from .factory.tables import Workspace
 from .http import install_http
 from .identity.api import Principal
 from .identity.api import router as identity
+from .mdc.profiles import local_sources
 from .modules import MODULES, READS, Reader
 from .reads import Gateway, routes
 
@@ -55,7 +56,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.1",
+        version="0.99.9",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -66,6 +67,12 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
     app.state.settings = settings
     app.state.preview = preview
     app.state.factory = factory
+    app.state.mdc_directory = settings.local_lab if factory else None
+    app.state.mdc = local_sources(app.state.mdc_directory)
+    # A local SQLite database has one writer. Queue simultaneous observations in arrival
+    # order before they take a connection and start competing for BEGIN IMMEDIATE.
+    app.state.telemetry_writer = asyncio.Lock() if db.engine.dialect.name == "sqlite" else nullcontext()
+    app.state.machine_stats = {}
     app.state.sample_date = sample.date if preview else None
     app.state.gateway = Gateway(db, readers)
     app.state.planner = model_planner.create(settings) if factory else None
@@ -122,6 +129,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         app.include_router(commands.router)
         app.include_router(files.router)
         app.include_router(devices.router)
+        app.include_router(protocol_api.router)
         app.include_router(programs.router)
         app.include_router(model_planner.router)
     original = app.openapi

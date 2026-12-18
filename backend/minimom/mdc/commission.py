@@ -1,0 +1,234 @@
+"""Local commissioning through the same domain actions as the workshop. Never modify an existing area."""
+
+import asyncio
+import hashlib
+import json
+import os
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select, text
+
+from ..db import Database
+from ..factory.access import resolve
+from ..factory.commands import Envelope
+from ..factory.context import Job
+from ..factory.fields import ensure
+from ..factory.tables import Account, Area, Change, Line, MachineChannel, SceneModel, Task, Workspace
+from ..identity.service import Actor
+from ..identity.tables import Membership, Person, Workshop
+from .profiles import PROTOCOLS, registry, sim_source
+from .runtime import prepare
+
+
+async def local_admin(db, factory, login):
+    result = (
+        await db.execute(
+            select(Person, Workshop, Membership)
+            .select_from(Membership)
+            .join(Person, Membership.person_id == Person.id)
+            .join(Workshop, Membership.workshop_id == Workshop.id)
+            .join(Account, Account.membership_id == Membership.id)
+            .where(
+                Account.workshop_id == factory,
+                Account.login == login,
+                Person.active,
+                Workshop.active,
+                Membership.active,
+            )
+        )
+    ).one_or_none()
+    ensure(result, "admin_required")
+    person, shop, member = result
+    scope = await resolve(db, member, None)
+    ensure(scope.roles == ("admin",) and scope.factory_wide and scope.stations is None, "admin_required")
+    today = datetime.now(ZoneInfo(shop.timezone)).date()
+    return Actor(
+        person.id,
+        "模拟车间初始化",
+        factory,
+        shop.name,
+        shop.timezone,
+        today.isoformat(),
+        scope.grants,
+        None,
+        frozenset(),
+        None,
+        scope.areas,
+        True,
+        True,
+        scope.roles,
+    ), today
+
+
+async def seed(db, factory, login):
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(text("BEGIN IMMEDIATE"))
+    space = await db.scalar(select(Workspace).where(Workspace.workshop_id == factory).with_for_update())
+    ensure(space, "factory_required")
+    actor, today = await local_admin(db, factory, login)
+    existing = await db.scalar(select(Area.id).where(Area.factory_id == factory, Area.code == "SIM-MDC"))
+    ensure(not existing, "simulation_area_exists")
+    sources = []
+    secrets = {}
+
+    async def apply(kind, **fields):
+        nonce = uuid4().hex
+        msg = Envelope.model_validate(
+            dict(revision=space.revision, nonce=nonce, command={"kind": kind, **fields})
+        )
+        action = msg.command
+        actor.require(action.right, factory)
+        space.revision += 1
+        entity, description = await action.execute(Job(db, actor, space.revision))
+        db.add(
+            Change(
+                workshop_id=factory,
+                revision=space.revision,
+                nonce=nonce,
+                fingerprint=hashlib.sha256(action.model_dump_json().encode()).hexdigest(),
+                actor_id=actor.person_id,
+                actor_name=actor.name,
+                action=kind,
+                entity_id=entity,
+                description=("模拟联调 · " + description)[:400],
+                request_id="lab-" + nonce,
+            )
+        )
+        if kind == "device.open":
+            secrets[entity] = action._key
+        await db.flush()
+        return entity
+
+    area = await apply("area.save", code="SIM-MDC", name="模拟车间", type="machining")
+    actor = replace(actor, areas=(*actor.areas, area))
+    routes = []
+    for index, (x, z, angle, model, machine, part, op) in enumerate(
+        (
+            (-5, 3, 20, "VMC", "立式加工中心", "液压阀块", "型腔精铣"),
+            (-5, -4, 20, "GANTRY", "龙门加工中心", "模具底板", "轮廓加工"),
+            (5, 1, -15, "CNC", "数控车床", "传动轴", "外圆车削"),
+        ),
+        1,
+    ):
+        tag = f"SIM-{index:02d}"
+        station = await apply(
+            "station.save",
+            areaId=area,
+            name=machine,
+            code=tag,
+            type="lathe" if index == 3 else "mill",
+            x=x,
+            z=z,
+            angle=angle,
+        )
+        spec = await apply(
+            "resource.save", code=f"SIM-M-{index:02d}", name=machine + "（模拟）", type="machine", unit="台"
+        )
+        scene = await db.scalar(
+            select(SceneModel).where(
+                SceneModel.workshop_id == factory,
+                SceneModel.builtin,
+                SceneModel.active,
+                SceneModel.code == "SYS-" + model,
+            )
+        )
+        ensure(scene, "scene_unavailable")
+        await apply("appearance.save", resourceId=spec, modelId=scene.id)
+        asset = await apply(
+            "asset.save",
+            resourceId=spec,
+            code=f"SIM-EQ-{index:02d}",
+            source="协议模拟器",
+            location="模拟车间",
+            stationId=station,
+        )
+        source = sim_source(index, channel="initial", asset=asset, station=station, factory=factory)
+        channel = await apply(
+            "device.open",
+            assetId=asset,
+            stationId=station,
+            source="模拟采集 · " + PROTOCOLS[source.protocol],
+            serial=tag,
+            controller=source.profile,
+            staleSeconds=5,
+        )
+        sources.append(source.model_copy(update={"channel": channel}))
+        product = await apply(
+            "product.save",
+            name=part + "（模拟）",
+            code=f"SIM-P-{index:02d}",
+            category="试制件",
+            material=("45 钢" if index != 1 else "铝合金"),
+            customer="模拟客户",
+            drawingNo="LAB-" + tag,
+        )
+        version = await apply(
+            "version.save",
+            productId=product,
+            version="V1",
+            drawing="A",
+            operations=[dict(stationId=station, name=op)],
+        )
+        for step in ("submit", "approve", "publish"):
+            await apply("version.decide", id=version, action=step, note="模拟联调专用")
+        routes.append((product, version))
+
+    order = await apply(
+        "order.create",
+        number="SIM-MO-001",
+        customer="模拟客户",
+        note="模拟联调 · 设备计数不会自动报工",
+        due=(today + timedelta(days=14)).isoformat(),
+        items=[dict(productId=p, quantity=240) for p, _ in routes],
+    )
+    for i, (product, version) in enumerate(routes, 1):
+        line = await db.scalar(select(Line).where(Line.order_id == order, Line.product_id == product))
+        batch = await apply(
+            "batch.dispatch", lineId=line.id, versionId=version, number=f"SIM-B-{i:02d}", quantity=240
+        )
+        task = await db.scalar(select(Task).where(Task.batch_id == batch))
+        await apply("task.act", id=task.id, action="claim", note="模拟生产")
+    return sources, secrets
+
+
+def write_once(path, values):
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w", encoding="utf8") as f:
+        json.dump(values, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+async def commission(settings, directory: Path, factory, login):
+    ensure(settings.environment == "local", "local_only")
+    await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True, mode=0o700)
+    database = Database(settings)
+    try:
+        ensure(await database.ready(), "module_not_connected")
+        prepare(directory)
+        async with database.transaction() as db:
+            if (directory / "sources.json").exists():
+                rows = registry(directory)
+                keys = json.loads((directory / "credentials.json").read_text())
+                ensure(len(rows) == 3, "simulation_config_conflict")
+                for site in rows.values():
+                    channel = await db.get(MachineChannel, site.channel)
+                    ensure(
+                        site.simulated
+                        and site.factory == factory
+                        and channel
+                        and site.matches(channel)
+                        and hashlib.sha256(keys[site.channel].encode()).hexdigest() == channel.token_hash,
+                        "simulation_config_conflict",
+                    )
+                return False
+            sites, keys = await seed(db, factory, login)
+            write_once(directory / "credentials.json", keys)
+            write_once(directory / "sources.json", [s.model_dump() for s in sites])
+            return True
+    finally:
+        await database.close()

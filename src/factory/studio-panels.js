@@ -1,6 +1,7 @@
 import {esc,icon,hint,tag,listOptions,lookup,row,stationTypes,when} from './ui.js';
 import {deviceKind,modelOf,roomPlan} from './floor-plan.js';
-import {modelSymbol} from './model-library.js';
+import {modelLabel,thumbnail} from './appearance-data.js';
+import {installationStatus} from './installation.js';
 import {binding,machines} from './station-data.js';
 
 export const tool=(key,name,symbol='',options='')=>
@@ -59,13 +60,13 @@ export function palette(d,state){
     return filter(i.code,i.name,st?.owner,stationTypes[st?.type],st&&assets.get(st.id),modelOf(d,i.modelId)?.code);
   });
   const model=(m)=>`<button type="button" data-model-key="${m.id}" draggable="true" title="添加${esc(m.name)} · ${esc(m.code)}">
-    ${modelSymbol(m.type)}<b>${esc(m.name)}</b><small>${m.width} × ${m.depth} m</small>${icon('plus')}</button>`;
+    ${thumbnail(m)}<b>${esc(modelLabel(m))}</b><small>${m.width} × ${m.depth} m</small>${icon('plus')}</button>`;
   const element=i=>{
     const m=modelOf(d,i.modelId);
     const place=state.editing&&!i.placed&&!i.inactive;
     const note=i.inactive?'已停用':place?'点击或拖入摆放':!i.placed?'待摆放':i.device?i.name:position(i);
     return `<button type="button" data-pick="${i.key}" ${pressed(selected===i.key)} data-invalid="${errors.has(i.key)}"
-      ${place?'draggable="true"':''}><span>${modelSymbol(m?.type||i.type)}</span><span>
+      ${place?'draggable="true"':''}><span>${thumbnail(m)}</span><span>
       <b>${esc(i.code||i.name)}</b><small>${esc(errors.get(i.key)||note)}</small>
       </span>${errors.has(i.key)?icon('warning'):place?icon('plus'):i.device&&!i.stationId?tag('新增','info'):''}</button>`;
   };
@@ -108,15 +109,25 @@ function environment(state){
     </div>`;
 }
 
+function installation(d,state,i){
+  if(!i.device||i.inactive||!i.stationId||!state.can('resources.read'))return '';
+  const st=lookup(d.stations,i.stationId);
+  const {asset,spec}=binding(d,i.stationId);
+  const locked=state.draft.dirty;
+  const button=state.can('assets.edit')?tool('binding',asset?'卸下设备':'安装设备','machine',locked?'disabled':''):'';
+  return installationStatus(d,st,asset,i.placed)+
+    `<div class="st-install">${asset?row('已安装设备',asset.code):''}${button}</div>`+
+    (spec?row('设备规格',spec.name+' · '+spec.code):'')+
+    (button&&state.editing?`<p class="fx-hint" data-install-locked ${locked?'':'hidden'}>请先保存或撤销布局修改，再调整设备安装。</p>`:'');
+}
+
 function maintenance(d,state,i){
   if(!i.stationId||!state.editing)return '';
-  const {asset}=binding(d,i.stationId);
   const locked=state.draft.dirty?'disabled':'';
   const all=d.factory.factoryWide&&d.factory.roles.includes('admin')&&!state.can('people.manage');
   return `<div class="st-maintain">${tool('station.save',i.inactive?'编辑并启用工位':'编辑工位','edit',locked)}
-    ${!i.inactive&&(state.can('people.manage')||all)?tool('station.assign',all?'切到全厂分配负责人':'分配负责人','users',locked):''}
-    ${!i.inactive&&state.can('assets.edit')?tool('binding',asset?'解除设备绑定':'绑定设备','machine',locked):''}</div>`+
-    (locked?hint('保存或撤销布局修改后，可独立维护工位档案。'):'');
+    ${!i.inactive&&(state.can('people.manage')||all)?tool('station.assign',all?'切到全厂分配负责人':'分配负责人','users',locked):''}</div>`+
+    (locked&&(i.inactive||!state.can('assets.edit'))?hint('保存或撤销布局修改后，可独立维护工位档案。'):'');
 }
 
 function overview(d,state,i){
@@ -130,32 +141,32 @@ function overview(d,state,i){
       hint('选择清单或场景中的元素查看属性。');
   }
   const st=lookup(d.stations,i.stationId),m=modelOf(d,i.modelId);
-  const {asset,spec}=binding(d,i.stationId);
   const active=i.inactive?tag('已停用'):i.placed?tag('已摆放','ok'):tag('待摆放','warn');
   return section(i.device?'machine':'layers',i.device?'工位属性':'设施属性')+
-    `<div class="st-preview">${modelSymbol(m?.type||i.type)}<div><b>${esc(i.code||i.name)}</b>
+    `<div class="st-preview">${thumbnail(m)}<div><b>${esc(i.code||i.name)}</b>
       <small>${esc(i.device?i.name:m.name)}</small></div></div>`+
-    `<div class="st-sub">布局状态${active}</div>`+
-    (st?row('工位类型',stationTypes[st.type])+row('默认负责人',st.owner||'未分配')+
-      (state.can('resources.read')?row('绑定实物',asset?.code||'未绑定')+(spec?row('设备规格',spec.name+' · '+spec.code):''):''):'')+
-    (m?row('展示模型',m.name)+row('模型编号',m.code)+row('占地尺寸',m.width+' × '+m.depth+' m'):'')+
+    (st&&!i.inactive&&state.can('resources.read')?installation(d,state,i):`<div class="st-sub">布局状态${active}</div>`)+
+    (st?row('工位类型',stationTypes[st.type])+row('默认负责人',st.owner||'未分配'):'')+
+    (m?row('三维外观',modelLabel(m))+row('模型编号',m.code)+row('占地尺寸',m.width+' × '+m.depth+' m'):'')+
     (i.placed?row('中心坐标',position(i)+' m')+row('朝向',i.angle+'°'):'')+
     maintenance(d,state,i);
 }
 
 function properties(d,state,i){
   const m=modelOf(d,i.modelId),existing=!!i.stationId;
-  const {asset}=binding(d,i.stationId);
-  const options=d.sceneModels.filter(v=>v.active&&v.type===m.type).map(v=>[v.id,v.name+' · '+v.code]);
+  const {asset,spec}=binding(d,i.stationId);
+  const pinned=spec?.appearanceId||asset?.appearanceId;
+  const options=d.sceneModels.filter(v=>v.active&&v.type===m.type&&
+    (!spec||!v.resourceId||v.resourceId===spec.id||v.id===m.id)).map(v=>[v.id,modelLabel(v)+' · '+v.code]);
   const error=state.errors.get(i.key);
   return section('sliders','元素属性')+
-    `<div class="st-preview">${modelSymbol(m.type)}<div><b>${esc(i.code||i.name)}</b><small>${esc(existing?i.name:i.device?'新增工位':'辅助设施')}</small></div></div>
-    ${existing&&state.can('resources.read')?`<div class="st-sub">绑定设备<span>${esc(asset?.code||'未绑定')}</span></div>`:''}
+    `<div class="st-preview">${thumbnail(m)}<div><b>${esc(i.code||i.name)}</b><small>${esc(existing?i.name:i.device?'新增工位':'辅助设施')}</small></div></div>
+    ${installation(d,state,i)}
     <div class="st-fields">
       ${i.device&&!existing?field('code','新工位编号 · 全厂唯一',i.code,'maxlength="40"','text'):''}
       ${existing?'':field('name',i.device?'工位名称':'设施名称',i.name,'maxlength="120"','text')}
-      ${line('资源库模型',`<select data-field="modelId">${listOptions(options,m.id)}</select>`,true)}
-    </div><small class="st-dim">占地 ${m.width} × ${m.depth} m${m.custom&&!m.fileId?' · 使用内置外观':''}</small>
+      ${pinned?row('设备外观',modelLabel(m)):line('资源库模型',`<select data-field="modelId">${listOptions(options,m.id)}</select>`,true)}
+    </div><small class="st-dim">占地 ${m.width} × ${m.depth} m${pinned?' · 更换请到资源库的对应规格':''}</small>
     <div class="st-sub">位置与朝向</div>
     <div class="st-fields">
       ${field('x','X · 米',i.x,'step="0.1" min="-40" max="40"')}
@@ -165,7 +176,7 @@ function properties(d,state,i){
     <div class="st-sides">${tool('left','左转 15°','undo')}${tool('right','右转 15°','redo')}</div>
     <div class="st-validation">${error?`<div class="st-error">${icon('warning')}${esc(error)}</div>${/占地冲突|车间边界/.test(error)?tool('free','移至空位','locate'):''}`:''}</div>
     <div class="st-sides st-manage">${tool('copy',i.device?'复制工位':'复制','copy')}${tool('remove',existing?'移出布局':'移除','trash')}</div>
-    ${hint(existing?'移出后保留工位、任务和设备绑定。复制只新增工位。':i.device?'保存后可绑定资源库中的设备实物。':'仅用于空间展示，不计入库存。')}
+    ${hint(existing?'移出布局会保留工位、任务和已安装设备。复制只新增工位。':i.device?'仅摆放模型。保存布局后可安装资源库中的设备。':'仅用于空间展示，不计入库存。')}
     ${maintenance(d,state,i)}`;
 }
 

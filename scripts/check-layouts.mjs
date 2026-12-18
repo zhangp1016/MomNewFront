@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 
 // A self-contained, non-planar test mesh; no downloads or licensed model fixtures needed.
-function testModel(){
+export function testModel(){
   const vertices=Buffer.from(new Float32Array([0,0,0,1,0,0,0,1,1, 1,0,0,1,1,1,0,1,1]).buffer);
   const source=JSON.stringify({asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],
     meshes:[{primitives:[{attributes:{POSITION:0}}]}],buffers:[{byteLength:vertices.length}],
@@ -38,8 +38,10 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await q('.fx-login [type=submit]').click();
   await click('station.template');await edit({});
   await q('#world canvas').waitFor({timeout:20000});
-  await view('resources');await click('resource-tab','','models');
-  assert.equal(await q('.fx-model-card').count(),6);
+  await view('resources');await q('[aria-label="资源类别"]').selectOption('facilities');
+  assert.equal(await q('.fx-model-card').count(),3);
+  await q('[aria-label="模型类别"]').selectOption('all');
+  assert.equal(await q('.fx-model-card').count(),10);
   await click('scene.model');
   await q('.fx-modal [name=type]').selectOption('rack');
   assert.equal(await q('.fx-modal [name=width]').inputValue(),'1.85');
@@ -80,7 +82,7 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await tool('redo');await tool('left');
   assert.equal(await field('angle').inputValue(),'45');
   await tool('models');
-  assert.equal(await q('.st-tiles button').count(),7);
+  assert.equal(await q('.st-tiles button').count(),11);
   await q('.st-tiles button').filter({hasText:'周转料车'}).dragTo(q('#world canvas'),{targetPosition:{x:725,y:485}});
   assert.match(await field('name').inputValue(),/周转料车/);
   assert.notEqual(await field('z').inputValue(),'0');
@@ -138,7 +140,7 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await q('[data-tool=restore]').last().click();
   await save();await tool('edit');
   await tool('models');
-  await q('.st-tiles button').filter({hasText:'数控车床'}).click();
+  await q('.st-tiles button').filter({hasText:'标准数控车床'}).click();
   await type('code','CNC-NEW');
   await tool('cancel');
   await q('.st-dialog [value=stay]').click();
@@ -154,7 +156,7 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await snap('44-placed');
   await click('theme');await openLayout();await tool('edit');
   await tool('models');
-  await q('.st-tiles button').filter({hasText:'数控车床'}).click();
+  await q('.st-tiles button').filter({hasText:'标准数控车床'}).click();
   await type('code','CNC-NEW');
   await save();await tool('edit');
   await tool('items');
@@ -182,16 +184,12 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await q('.fx-modal [name=type]').selectOption('machine');
   await edit({name:'车削中心',code:'L-50',unit:'台'});
   await click('asset.new');await edit({code:'EQ-50',source:'自有',location:'车削区'});
-  await q('.fx-drawer summary').filter({hasText:'模型与文件'}).click();
-  await click('model.upload');
-  await q('.fx-modal [name=purpose]').selectOption('display');
-  await q('.fx-modal [type=file]').setInputFiles({name:'lathe.glb',mimeType:'model/gltf-binary',buffer:testModel()});
-  await edit({version:'A.1',source:'自建',license:'仅测试',target:'MiniMOM'});
-  await click('resource-tab','','models');
-  await click('scene.model');
-  await q('.fx-modal [name=type]').selectOption('lathe');
-  await q('.fx-modal [name=sourceId]').selectOption({index:1});
-  await edit({name:'车削中心 GLB',code:'L-50-GLB'});
+  await click('appearance-edit','.fx-drawer');
+  await q('[data-rs=tab][data-value=owned]').click();
+  await q('.rs-editor [name=light]').setInputFiles({name:'lathe.glb',mimeType:'model/gltf-binary',buffer:testModel()});
+  await fill({name:'车削中心 GLB',version:'A.1'});
+  await q('.rs-editor [type=submit]').click();
+  await q('.rs-editor').waitFor({state:'hidden'});
   await openLayout();await tool('edit');
   await q('.st-objects button').filter({hasText:'CNC-NEW'}).click();
   await tool('station.save');
@@ -206,15 +204,15 @@ export async function checkLayouts({page,q,view,click,fill,edit,snap,secret}){
   await edit({});
   await q('#layout-editor').getByText('EQ-50').waitFor();
   await tool('station.assign');await edit({});
-  const model=await field('modelId').locator('option').filter({hasText:'车削中心 GLB'}).getAttribute('value');
-  await field('modelId').selectOption(model);
+  assert.equal(await field('modelId').count(),0);
   await q('.machine-tag[data-appearance=glb]').filter({hasText:'CNC-NEW'}).waitFor();
-  await save();await q('#layout-editor').getByText('EQ-50').waitFor();
+  // Binding and assignment are independent transactions. The visual change is already persisted.
+  await tool('cancel');await q('#layout-editor').getByText('EQ-50').waitFor();
   await tool('exit');await view('workshop');await page.reload();
   await q('.machine-tag[data-appearance=glb]').filter({hasText:'CNC-NEW'}).waitFor({timeout:20000});
   await q('.machine-tag[data-appearance=glb]').filter({hasText:'CNC-NEW'}).click();
   await click('monitor','.fx-drawer');
-  await q('.eq-model-tag').filter({hasText:'资源库模型'}).waitFor();
+  await q('.eq-model-tag').filter({hasText:'车削中心 GLB'}).waitFor();
   assert.equal(await q('.monitor-camera button').count(),2);
   assert.equal(await q('.monitor-side').count(),0);
   await q('.monitor-camera [data-id=inside]').click();

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MTConnectDevices xmlns="urn:mtconnect.org:MTConnectDevices:2.5" xmlns:x="urn:minimom:lab">
+  <Header creationTime="2026-01-01T00:00:00Z" sender="localhost" instanceId="1" version="2.5" bufferSize="32768" assetBufferSize="1024" assetCount="0"/>
+  <Devices>
+    <Device id="sim02" name="SIM-02" uuid="MiniMOM.SIM-02">
+      <Description manufacturer="MiniMOM" serialNumber="SIM-EQ-02">Local simulated machining center</Description>
+      <DataItems>
+        <DataItem id="availability" category="EVENT" type="AVAILABILITY"/>
+        <DataItem id="state" category="EVENT" type="EXECUTION"/>
+        <DataItem id="mode" category="EVENT" type="CONTROLLER_MODE"/>
+        <DataItem id="rpm" category="SAMPLE" type="ROTARY_VELOCITY" subType="ACTUAL" units="REVOLUTION/MINUTE"/>
+        <DataItem id="loadPct" category="SAMPLE" type="LOAD" units="PERCENT"/>
+        <DataItem id="feedMmMin" category="SAMPLE" type="PATH_FEEDRATE" subType="ACTUAL" units="MILLIMETER/SECOND"/>
+        <DataItem id="powerKw" category="SAMPLE" type="WATTAGE" units="WATT"/>
+        <DataItem id="program" category="EVENT" type="PROGRAM"/>
+        <DataItem id="block" category="EVENT" type="BLOCK"/>
+        <DataItem id="tool" category="EVENT" type="TOOL_NUMBER"/>
+        <DataItem id="counter" category="EVENT" type="PART_COUNT"/>
+        <DataItem id="alarm" category="EVENT" type="x:ALARM_TEXT"/>
+        <DataItem id="eventRef" category="EVENT" type="x:LAB_REFERENCE"/>
+        <DataItem id="event" category="EVENT" type="x:LAB_EVENT"/>
+        <DataItem id="experiment" category="EVENT" type="x:LAB_RUN"/>
+        <DataItem id="tick" category="EVENT" type="x:SOURCE_CLOCK"/>
+      </DataItems>
+    </Device>
+  </Devices>
+</MTConnectDevices>

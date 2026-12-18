@@ -151,6 +151,7 @@ class Resource(Owned, Base):
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(24))
     unit: Mapped[str] = mapped_column(String(16))
+    brand: Mapped[str | None] = mapped_column(String(120))
     specification: Mapped[str] = mapped_column(String(240))
     consumable: Mapped[bool] = mapped_column(default=False, server_default="0")
     active: Mapped[bool] = mapped_column(default=True)
@@ -211,6 +212,23 @@ class SceneModel(Owned, Base):
     builtin: Mapped[bool] = mapped_column(default=False)
     active: Mapped[bool] = mapped_column(default=True)
     source_id: Mapped[str | None] = mapped_column(ForeignKey("resource_models.id"))
+    detail_source_id: Mapped[str | None] = mapped_column(ForeignKey("resource_models.id"))
+    facility_file_id: Mapped[str | None] = mapped_column(ForeignKey("file_revisions.id"))
+    shape: Mapped[str | None] = mapped_column(String(24))
+    front: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class AppearanceChoice(Owned, Base):
+    """Append only. A null asset selects the spec default. A null model clears the choice."""
+
+    __tablename__ = "appearance_choices"
+    __table_args__ = (Index("ix_appearance_targets", "resource_id", "asset_id", "revision"),)
+    resource_id: Mapped[str] = mapped_column(ForeignKey("resource_specs.id"))
+    asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.id"))
+    model_id: Mapped[str | None] = mapped_column(ForeignKey("scene_models.id"))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    actor: Mapped[str] = mapped_column(String(120))
 
 
 class LayoutRevision(Owned, Base):
