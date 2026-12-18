@@ -1,5 +1,6 @@
 import {fact,link,mentions,numberIn,status,text,timestamp} from '../assistant/answers.js';
 import {readWorkspace} from './api.js';
+import {hasIdentifier,plannedQuery} from './model-answers.js';
 import {catalogRows} from './model-catalog.js';
 import {preparation} from './preparation.js';
 import {drawingBalances} from './shipping.js';
@@ -20,8 +21,9 @@ export function promptsFor(c,{p,s,d}){
   if(can('orders.detail')&&c.orderId)prompts.push('当前订单按图版可交多少件？');
   if(eligible(p)&&d.products?.length)prompts.push('预填订单草稿');
   return {...c,prompts:[...prompts,...c.prompts],key:JSON.stringify([c.key,s.id,s.full,s.resourceTab,s.taskId]),
+    model:d.assistant?.optIn?d.assistant.mode:null,
     scope:eligible(p)?'查询与预填':'只读',
-    hint:'按当前权限重新查询。'+(eligible(p)?'预填内容需人工核对和保存。':'')+'未连接外部模型。'};
+    hint:'按当前权限重新查询。'+(eligible(p)?'预填内容需人工核对和保存。':'')+(d.assistant?.optIn?'勾选后仅发送预定义意图词。业务记录与原问句留在系统内。':'本地规则查询，未连接外部模型。')};
 }
 
 export function parseDraft(d,q){
@@ -94,14 +96,15 @@ function impact(d,p,q,{productId}){
     note:'未下达 '+rest+' 件，待选择有效工艺。'+(product.currentDrawing?'新批适用图版 '+product.currentDrawing+'。':'尚未指定新批适用图版。')+'已有批次不会自动换版。',
     links:[link('impact',product.id,'核对换版影响')]};
 }
-function delivery(d,p,q,{orderId}){
+export function delivery(d,p,q,{orderId}){
   if(!p.grants.includes('orders.detail'))return denied();
   const matches=d.orders.filter(o=>mentions(q,o.orderNo));
-  const explicit=/(?:订单(?:编号|号)?\s*[:：]?\s*[a-z0-9]+\d|[A-Z]+[-_]?[0-9]{2,}|\w+-\w+)/i.test(q.replace(/图版\s*[A-Z0-9._-]+|[A-Z0-9._-]+\s*(?:版图|图|版)/ig,''));
+  const explicit=hasIdentifier(q);
   const order=matches.length===1?matches[0]:(!matches.length&&!explicit?d.orders.find(o=>o.id===orderId):null);
   if(!order?.items)return status('请先定位一张订单','可在订单详情中询问各图版的可交数量。');
   const drawing=q.match(/(?:图版\s*([A-Z0-9._-]+)|([A-Z0-9._-]+)\s*(?:版图|图|版))/i);
   const key=drawing?.[1]||drawing?.[2];
+  if(order.items.some(l=>l.batches.some(b=>!b.drawing)))return status('图版信息不完整','请到订单详情核对分图版交付。');
   const count=numberIn(q);
   const rows=order.items.flatMap(l=>drawingBalances(l).filter(g=>!key||g.drawing.toUpperCase()===key.toUpperCase()).map(g=>{
     const diff=count?count-g.available:null;
@@ -111,8 +114,12 @@ function delivery(d,p,q,{orderId}){
     note:rows.length?'各明细独立核对，未跨图版借用。':'未找到该图版的在册批次。',links:[link('shipping',order.id,'核对交付记录')]};
 }
 const queries={draft,models,readiness,inspection,delivery,impact};
-export async function factoryQuery(person,q,signal,{d,orderId,productId}){
+export async function factoryQuery(person,q,signal,{d,orderId,productId,model,feedback}){
   const kind=kindOf(q);
+  if(model&&(!kind||kind==='delivery')&&!/异常订单|按交期|待转出|待接收|能接/.test(q)){
+    const answer=await plannedQuery(person,q,signal,{d,orderId,model,delivery,feedback,kind});
+    if(answer)return answer;
+  }
   if(!kind)return null;
   const latest=await readWorkspace(person,signal);
   if(latest.factory.areaId!==d.factory.areaId)return {reset:true};

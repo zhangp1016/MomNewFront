@@ -68,6 +68,7 @@ class SaveAsset(Action):
     async def execute(self, job: Job):
         spec = await job.get(Resource, self.resourceId)
         ensure(spec.active, "resource_disabled")
+        disconnected = False
         if self.id:
             asset = await job.get(Asset, self.id)
             if job.actor.area_id and job.actor.stations is not None:
@@ -88,6 +89,12 @@ class SaveAsset(Action):
                     )
                 )
                 ensure(not pending, "station_in_use")
+                from .devices import disconnect
+                from .programs import invalidate
+                from .tables import ProgramIssue
+
+                disconnected = await disconnect(job, asset.id)
+                await invalidate(job, ProgramIssue.asset_id == asset.id, "实物停用或移出工位")
         else:
             ensure(spec.kind == "material" or spec.consumable or self.quantity == 1, "single_asset", 422)
             asset = Asset(workshop_id=job.shop, code=self.code, resource_id=spec.id, balance=self.quantity)
@@ -120,7 +127,9 @@ class SaveAsset(Action):
         asset.station_id = self.stationId
         asset.active = self.active
         await job.put(asset)
-        return asset.id, f"{spec.code} · {asset.code} · {asset.location}"
+        return asset.id, f"{spec.code} · {asset.code} · {asset.location}" + (
+            " · 采集已撤销" if disconnected else ""
+        )
 
 
 class Calibrate(Action):

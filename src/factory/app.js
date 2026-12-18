@@ -14,11 +14,16 @@ import '../styles/monitor-analysis.css';
 import '../styles/monitor-records.css';
 import './monitor.css';
 import './workbench.css';
+import './devices.css';
+import {deviceForm,showChannelKey} from './device-actions.js';
+import {openPlayback} from './playback.js';
+import {sitePath,takeProgram} from './api.js';
 import {openDocument} from './preview.js';
 import {activeSelection} from './model-catalog.js';
 import {downloadModels} from './api.js';
 import {batchReadiness} from './preparation.js';
 import {panelHeader} from '../surfaces.js';
+import {deviceFeed} from './device-feed.js';
 import {monitor,monitorDefaults} from './monitor.js';
 import {createMonitor} from './monitor-controls.js';
 import {createStudio} from './studio.js';
@@ -102,8 +107,14 @@ export async function mountFactory(){
       page:{snapshotId:d.revision,items:s.view==='workshop'?[lookup(d.stations,s.id)||d.stations[0]]:[],total:0}}),ctx());
   };
   const assistant=mountAssistant({context:assistantContext,resetSession:()=>location.reload(),
-    answer:(q,anchor,signal)=>askApi({person:p,api,view:s.view,options:s.orders,orderId:assistantContext().orderId,queryTransfers,
-      business:(fresh,q,signal,orderId)=>factoryQuery(fresh,q,signal,{d,orderId,productId:s.view==='products'?s.id:null})},q,anchor,signal),
+    answer:async(q,anchor,signal,model)=>{
+      let fallback='';
+      const reply=await askApi({person:p,api,view:s.view,options:s.orders,orderId:assistantContext().orderId,queryTransfers,
+        business:(fresh,q,signal,orderId)=>factoryQuery(fresh,q,signal,{d,orderId,model,
+          feedback:why=>{fallback=why;},productId:s.view==='products'?s.id:null})},q,anchor,signal);
+      if(fallback&&!reply.reset)reply.sources=[fallback+' · 本地规则查证',...reply.sources||[]];
+      return reply;
+    },
     act:({kind,id,values,revision})=>{
       if(kind==='prefill'){
         if(!can('orders.plan')||p.stationIds!==null||revision!==d.revision)return toast('权限或订单已变化，请重新核对。',true);
@@ -178,6 +189,8 @@ export async function mountFactory(){
     }catch(e){handle(e);throw e;}
     finally{busy=false;}
   }});
+  const feed=deviceFeed({context:ctx,blocked:()=>studio.active||loading||busy||dialog.open||changed,
+    render:()=>{if(!studio.active)render();},paint:()=>panorama.paint(ctx()),handle,changed:()=>poll()});
   const openSearch=quickFind($('.fx-quick'),ctx,go);
   function toast(message,error=false){
     clearTimeout(toastTimer);
@@ -207,6 +220,7 @@ export async function mountFactory(){
     overview.querySelector('#overview-body').hidden=!open;
   }
   function render(reset=false){
+    feed.expire();
     tabs=availableTabs();
     if(['factory','workshop'].includes(s.view)&&s.view!==tabs[0]?.[0]){s.view=tabs[0][0];s.id='';}
     const restoreMonitor=!reset?panorama.preserve():null;
@@ -258,6 +272,7 @@ export async function mountFactory(){
     }
     scene.sync(ctx());
     panorama.sync(main,ctx(),view.info);
+    feed.sync();
     restoreMonitor?.();
     notice();
   }
@@ -401,6 +416,8 @@ export async function mountFactory(){
     }catch(e){handle(e);}
   }
   function loseSession(){
+    feed.stop();
+    document.querySelectorAll('dialog.fx-key,dialog.fx-playback').forEach(el=>el.close());
     panorama.clear();studio.closeSession();assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace('/');
   }
   function handle(error){
@@ -470,7 +487,7 @@ export async function mountFactory(){
     }else if(action==='station.template'){
       editor=confirm('使用六工位布局',action,'','创建 6 个工位','创建三台立式加工中心、两台数控车床和一个检验工位的位置。稍后可修改编号和坐标。');
     }else{
-      editor=modelForm(ctx(),action,id)||areaForm(ctx(),action,id,extra)||transferForm(ctx(),action,id,extra)||directoryForm(ctx(),action,id,extra)||libraryForm(ctx(),action,id,extra)||productionForm(ctx(),action,id,extra);
+      editor=deviceForm(ctx(),action,id,extra)||modelForm(ctx(),action,id)||areaForm(ctx(),action,id,extra)||transferForm(ctx(),action,id,extra)||directoryForm(ctx(),action,id,extra)||libraryForm(ctx(),action,id,extra)||productionForm(ctx(),action,id,extra);
     }
     if(!editor)return;
     requestId=crypto.randomUUID();editorRevision=d.revision;
@@ -574,6 +591,8 @@ export async function mountFactory(){
       const cmd={kind:partial?'order.draft':editor.kind,...(editor.id?{id:editor.id}:{}),...values};
       const saved=await commit(p,editorRevision,requestId,cmd);
       dialog.close();
+      if(saved.observationKey)showChannelKey(saved);
+      else if(cmd.kind==='device.open'&&saved.replay)throw Error('通道已创建，无法重复显示密钥。请撤销后重新配置。');
       if(cmd.kind==='model.upload'&&s.resourceTab==='engineering'){
         Object.assign(s,{id:saved.id,q:'',filter:'',modelTarget:'',modelPurpose:'',modelFormat:'',modelState:''});
       }
@@ -611,6 +630,16 @@ export async function mountFactory(){
       if(!action)return cockpit(el.dataset.action,id);
       if(action==='work-area'||action==='account')return menus.toggle(el);
       menus.close();
+      if(s.view==='audit'&&action==='assistant-hide'){delete d.modelUsage;render();return;}
+      if(s.view==='audit'&&action==='assistant-usage'&&can('audit.read')){
+        const source=d;
+        el.disabled=true;
+        try{
+          const report=await request(sitePath(p)+'/assistant/usage',{person:p});
+          if(d===source&&s.view==='audit'){d.modelUsage=report;render();}
+        }finally{el.disabled=false;}
+        return;
+      }
       if(action==='toggle-overview')return toggleOverview(el.getAttribute('aria-expanded')!=='true');
       if(action==='shop-filter'){
         Object.assign(s,{workFilter:id===s.workFilter?'':id,id:'',taskId:'',routeBatch:'',displayOpen:false});
@@ -643,15 +672,38 @@ export async function mountFactory(){
       }
       if(action==='plant-order')return await fromEquipment('orders',id,true);
       if(action==='open-transfer')return await fromEquipment('transfers',id);
+      if(action==='open-playback')return openPlayback(ctx(),handle,id);
+      if(action==='program-take'||action==='program-return-file'){
+        const issue=lookup(d.observations?.issues,id);
+        if(!issue)return toast('交接记录已更新，请刷新后核对。',true);
+        busy=true;
+        try{
+          await takeProgram(p,d.revision,issue,action==='program-return-file');
+          if(action==='program-take')await refresh('已提供批准版原件，请现场核对设备和文件。');
+        }finally{busy=false;}
+        return;
+      }
+      if(action==='monitor-incidents'&&s.view==='workshop'){
+        return go('monitor',id,'',{monitor:{...monitorDefaults(),tab:'guard'},taskId:s.taskId,origin:s.origin});
+      }
       if(action==='monitor'&&s.view==='workshop'&&s.id===id&&can('stations.read')){
         return go('monitor',id,'',{monitor:monitorDefaults(),taskId:s.taskId,origin:s.origin,routeBatch:s.routeBatch});
       }
       if(action==='return-workshop')return go('workshop',id,'',{taskId:s.taskId,monitor:null,origin:s.origin,routeBatch:s.routeBatch});
       if(action==='open-resource')return await fromEquipment('resources',id);
-      if(action==='asset-monitor'){
-        const st=lookup(d.stations,id),extra={monitor:monitorDefaults(),origin:origin()};
-        if(st.areaId!==d.factory.areaId)return switchArea(st.areaId,'monitor',id,extra);
-        return go('monitor',id,'',extra);
+      if(action==='asset-monitor'||action==='task-program'){
+        const program=action==='task-program';
+        if(program&&!(s.view==='tasks'&&s.id===id&&can('programs.receive')))return;
+        const st=lookup(d.stations,program?lookup(d.tasks,id)?.stationId:id);
+        if(!st?.active||program&&st.type==='qc')return toast('当前工位不可用，请更新车间。',true);
+        const extra={monitor:monitorDefaults(),origin:origin()};
+        if(program){
+          extra.taskId=id;
+          Object.assign(extra.monitor,{tab:'program',view:'analysis'});
+        }
+        // A single-workshop account retains a null scope until a second area exists.
+        if(isPlant(d))return switchArea(st.areaId,'monitor',st.id,extra);
+        return go('monitor',st.id,'',extra);
       }
       if(action==='task-layout'){s.taskCards=!main.querySelector('.fx-field-board');render(true);return;}
       if(action==='all-transfers')return go('transfers','','all');

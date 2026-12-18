@@ -1,3 +1,4 @@
+import {captureSetting} from './device-actions.js';
 import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,table,tag,text,title,tools,when} from './ui.js';
 
 import {approvalBook,decisions,drawingForm,productBook,receiptBook} from './product-book.js';
@@ -95,6 +96,7 @@ function assetCard({d,can},r,a){
   return group(a.code,[placeLabel(d,a),a.location,a.source].join(' · '),tag(assetState[a.state],tone[a.state]),
     (station?row('工位',station.code):'')+(bulk(r)?row('库存',a.balance+' '+r.unit):'')+
     (r.type==='gauge'?row('校准有效期',a.validUntil)+a.calibrations.map(c=>row(c.certificate,c.actor+' · '+c.validUntil)).join(''):'')+
+    (r.type==='machine'?captureSetting(d,can,a,station):'')+
     bar(can('assets.edit')&&(!d.factory.areaId||a.areaId===d.factory.areaId)&&link('asset.save','编辑实物',a.id,r.id),
       r.type==='gauge'&&can('gauges.calibrate')&&a.active&&link('gauge.calibrate','登记校准',a.id),station&&link('locate','车间定位',station.id),station?.active&&r.type==='machine'&&link('asset-monitor','设备全景',station.id)));
 }
@@ -207,7 +209,8 @@ export function libraryForm({d,can,s},kind,id,extra){
   }
   if(kind==='asset.save'||kind==='asset.new'){
     const r=lookup(d.resources,extra||id),a=lookup(r.assets,id);
-    return fields(a?'编辑实物':'登记实物或批次','asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
+    return fields(a?'编辑实物':'登记实物或批次','asset.save',
+      (a?.stationId&&r.type==='machine'?hint('换绑或停用会立即撤销采集密钥和未完成的程序交接。'):'')+codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
       (isPlant(d)?select('areaId','存放范围',[['','全厂共享'],...items(activeAreas(d))],a?.areaId||'',false,false):'')+
       select('stationId','绑定工位',[['','不绑定'],...items(d.stations.filter(s=>s.active||s.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false)+
       (!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active),a?.id,'保存',form=>({...enabled(form),resourceId:r.id,areaId:lookup(d.stations,data(form).stationId)?.areaId||data(form).areaId||d.factory.areaId||null,stationId:data(form).stationId||null}));

@@ -38,7 +38,7 @@ export function mountAssistant({context,answer,act,resetSession}){
   </header>
   <div class="ask-context"></div>
   <div class="ask-scroll" tabindex="0" aria-label="问答结果"><div class="ask-content"></div></div>
-  <footer><p class="ask-live" role="status"></p>
+  <footer><label class="ask-model" hidden><input type="checkbox"><span></span></label><p class="ask-live" role="status"></p>
     <form class="ask-compose">
       <textarea rows="2" aria-label="向助手提问" placeholder="输入问题，可带订单号或工位编号" maxlength="360"></textarea>
       <button type="submit" aria-label="发送问题" title="发送问题">${icon('send')}</button>
@@ -50,6 +50,7 @@ export function mountAssistant({context,answer,act,resetSession}){
   let request=null,key='',anchor=null,result=null,question='',issue='';
   const sync=()=>{
     const busy=!!request;
+    el('.ask-model input').disabled=busy;
     el('.ask-compose button').disabled=!input.value.trim()&&!busy;
     el('.ask-compose button').innerHTML=icon(busy?'stop':'send');
     el('.ask-compose button').setAttribute('aria-label',busy?'取消查询':'发送问题');
@@ -63,6 +64,7 @@ export function mountAssistant({context,answer,act,resetSession}){
     request=null;
   }
   function wipe(){
+    el('.ask-model input').checked=false;
     cancel();anchor=result=null;question=issue=input.value='';
     content.replaceChildren();key='';
     sync();
@@ -73,6 +75,9 @@ export function mountAssistant({context,answer,act,resetSession}){
     key=c.key;
     el('.ask-context').innerHTML=icon('locate')+`<b>${esc(c.caption)}</b><span>${esc(c.scope)}</span>`;
     el('.ask-source-mode').textContent=c.source;
+    el('.ask-model').hidden=!c.model;
+    el('.ask-model span').textContent=c.model?'本轮使用'+(c.model==='deepseek'?' DeepSeek 公网':'内网模型')+'识别意图':'';
+
     el('.ask-footnote').textContent=c.hint;
     const follow=result?.follow?.length?result.follow:c.prompts;
     if(!question)content.innerHTML=`<div class="ask-start"><h3>想先核对什么？</h3>
@@ -93,10 +98,12 @@ export function mountAssistant({context,answer,act,resetSession}){
     cancel();
     const controller=new AbortController();
     request=controller;question=q;input.value='';issue='';result=null;
+    const consent=el('.ask-model input').checked?c.model:null;
+    el('.ask-model input').checked=false;
     render();live.textContent='正在核对记录';
     const timeout=setTimeout(()=>controller.abort(),10000);
     try{
-      const next=await answer(q,anchor,controller.signal);
+      const next=await answer(q,anchor,controller.signal,consent);
       if(controller!==request)return;
       if(next.reset){clear();resetSession?.();return;}
       if(c.key!==context().key){clear();return;}
@@ -104,7 +111,7 @@ export function mountAssistant({context,answer,act,resetSession}){
       result=next;anchor=next.anchor??null;
     }catch(error){
       if(controller!==request)return;
-      if(['forbidden','session'].includes(error.code)){clear();resetSession?.();return;}
+      if(['forbidden','session','scope_changed','session_required'].includes(error.code)){clear();resetSession?.();return;}
       result={title:'这次查询未完成',tone:'notice',note:'请稍后重试，或关闭助手使用原页面。没有修改业务记录。',follow:[q]};
     }finally{
       clearTimeout(timeout);

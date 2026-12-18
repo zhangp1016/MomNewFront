@@ -30,7 +30,7 @@ export async function login(app,message=''){
     return;
   }
   app.innerHTML=`<main class="fx-welcome"><section class="fx-entry">
-    <div class="fx-blueprint">${logo}<div><h1>精密制造工作台</h1><p>从技术准备到生产交付</p></div>${blueprint}<div class="fx-caption">MANUFACTURING OPERATIONS <span>V${document.querySelector('meta[name=application-version]').content.split('.').slice(0,2).join('.')}</span></div></div>
+    <div class="fx-blueprint">${logo}<div><h1>精密制造工作台</h1><p>从技术准备到生产交付</p></div>${blueprint}<div class="fx-caption">MANUFACTURING OPERATIONS <span>V${document.querySelector('meta[name=application-version]').content.replace(/\.0$/,'')}</span></div></div>
     <form class="fx-login">
       <div>${icon(setup?'building':'key')}<h2>${setup?'初始化工厂':'登录 MiniMOM'}</h2>
       <p>${setup?'创建管理员和首个车间，后续可继续添加。':needsFactory?'使用工厂标识和个人账号登录。':'使用个人账号或工号登录，系统将按权限进入工作区。'}</p></div>

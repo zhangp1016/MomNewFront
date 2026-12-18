@@ -1,3 +1,4 @@
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -21,6 +22,14 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr(LOCAL_DB)
     session_minutes: int = Field(default=480, ge=5, le=1440)
     ticket_minutes: int = Field(default=5, ge=1, le=15)
+    ai_mode: Literal["off", "intranet", "deepseek"] = "off"
+    ai_url: str = ""
+    ai_model: str = Field(default="", max_length=120, pattern=r"^[a-zA-Z0-9._:/-]*$")
+    ai_key: SecretStr = SecretStr("")
+    ai_allow_external: bool = False
+    ai_timeout: float = Field(default=3.5, ge=0.1, le=4.5)
+    ai_per_minute: int = Field(default=6, ge=1, le=60)
+    ai_daily: int = Field(default=200, ge=1, le=10000)
     serve_ui: bool = False
     ui_build: Path = ROOT / "dist-api"
 
@@ -49,7 +58,43 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires an HTTPS origin and a PostgreSQL database")
         elif site.hostname not in LOOPBACK:
             raise ValueError("Local mode is loopback only")
+        self.validate_ai()
         return self
+
+    def validate_ai(self):
+        if self.ai_mode == "off":
+            return
+        if not self.ai_model:
+            raise ValueError("Configure MINIMOM_AI_MODEL for the selected service")
+        if self.ai_mode == "deepseek":
+            if not self.ai_allow_external or not self.ai_key.get_secret_value().strip() or self.ai_url:
+                raise ValueError(
+                    "DeepSeek requires explicit external approval, a key and the fixed vendor URL"
+                )
+            return
+        url = urlsplit(self.ai_url)
+        # No DNS fallback, URL credentials, redirects or request-selected hosts.
+        if (
+            not url.hostname
+            or url.port == 0
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or "%" in self.ai_url
+            or not self.ai_url.isascii()
+            or url.path not in {"/v1/chat/completions", "/chat/completions"}
+            or self.ai_url != f"{url.scheme}://{url.netloc}{url.path}"
+        ):
+            raise ValueError("Use a fixed intranet Chat Completions URL")
+        ip = ip_address(url.hostname)
+        private = any(
+            ip in ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+        )
+        if not (private or ip.is_loopback) or not (
+            url.scheme == "https" or (ip.is_loopback and url.scheme == "http")
+        ):
+            raise ValueError("Use HTTPS on a private IP or a local loopback model service")
 
     @property
     def allowed_origins(self) -> set[str]:
@@ -76,5 +121,10 @@ def preview_settings(port: int, web: bool) -> Settings:
         database_url=SecretStr("sqlite+aiosqlite:///:memory:"),
         serve_ui=web,
         session_minutes=240,
+        ai_mode="off",
+        ai_key=SecretStr(""),
+        ai_allow_external=False,
+        ai_url="",
+        ai_model="",
         ticket_minutes=5,
     )

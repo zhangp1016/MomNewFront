@@ -1,3 +1,4 @@
+import {signalOf,currentSample} from './measurements.js';
 import {fields,hint,lookup,select} from './ui.js';
 import {modelOf,roomPlan} from './floor-plan.js';
 import {taskStates} from '../services/contracts.js';
@@ -54,7 +55,10 @@ export function stationInfo({d,can},station,taskId){
   const stage=transfer&&!task.technicalHold?({pending:'待转出',transit:'待接收',discrepancy:'数量差异'})[transfer.state]:
     workStatus(task);
   const issues=work.filter(t=>t.technicalHold||['blocked','pendingInspection'].includes(t.state));
-  return {station,manual,asset,spec,pose,model,work,past,task,order,plantOrder,stage,transfer,issues,missing,occupied};
+  const observations=signalOf(d,station.id);
+  const channel=d.channels?.find(c=>c.stationId===station.id);
+  return {station,manual,asset,spec,pose,model,work,past,task,order,plantOrder,stage,transfer,issues,missing,occupied,
+    observations,channel,sample:currentSample(d,station)};
 }
 
 export function bindingForm(d,stationId){
@@ -66,7 +70,7 @@ export function bindingForm(d,stationId){
     (asset.areaId===station.areaId||(!asset.areaId&&!d.factory.areaId))));
   if(!choices.length)throw Error('暂无可绑定的设备，请在资源库核对实物状态和所属车间。全厂共享设备请在全厂范围绑定。');
   const description=({asset,spec})=>asset.code+' · '+spec.name+' ('+spec.code+') · '+asset.location;
-  const control=bound?hint('解除 '+bound.code+' 与工位的关联，保留设备实物和历史记录。'):
+  const control=bound?hint('解除 '+bound.code+' 与工位的关联，保留设备实物和历史记录。该实物的采集密钥和未完成的程序交接将失效。'):
     select('asset','资源库设备实物',[['','请选择实物'],...choices.map(m=>[m.asset.id,description(m)])],'',true)+
     hint('仅列出可用且未绑定的制造设备。请核对规格与工位结构，绑定不会改变三维外观。');
   return fields((bound?'解除设备绑定':'绑定设备')+' · '+station.code,'asset.save',control,'',bound?'解除绑定':'确认绑定',form=>{

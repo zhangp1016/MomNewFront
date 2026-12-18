@@ -1,6 +1,15 @@
 """V1 workshop_id is the durable factory namespace. Area IDs identify the actual workshops."""
 
-from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, LargeBinary, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from ..db import Base
@@ -390,3 +399,89 @@ class Delivery(Owned, Base):
     actor: Mapped[str] = mapped_column(String(120))
     note: Mapped[str] = mapped_column(String(240))
     recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+
+
+class MachineChannel(Owned, Base):
+    """A non-transferable grant for one gateway and one installed machine."""
+
+    __tablename__ = "machine_channels"
+    __table_args__ = (UniqueConstraint("workshop_id", "active_station"),)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    station_id: Mapped[str] = mapped_column(ForeignKey("stations.id"))
+    area_id: Mapped[str] = mapped_column(ForeignKey("workshop_areas.id"))
+    active_station: Mapped[str | None] = mapped_column(String(32))
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    source: Mapped[str] = mapped_column(String(120))
+    controller: Mapped[str] = mapped_column(String(120))
+    serial: Mapped[str] = mapped_column(String(120))
+    stale_seconds: Mapped[int]
+    created_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    revoked_at: Mapped[int | None] = mapped_column(BigInteger)
+    last_sample: Mapped[dict | None] = mapped_column(JSON)
+    pruned_at: Mapped[int] = mapped_column(BigInteger, default=now)
+
+
+class MachineSample(Base):
+    __tablename__ = "machine_samples"
+    __table_args__ = (Index("ix_samples_time", "channel_id", "captured_ms"),)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("machine_channels.id"), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    captured_ms: Mapped[int] = mapped_column(BigInteger)
+    received_ms: Mapped[int] = mapped_column(BigInteger)
+    sample: Mapped[dict] = mapped_column(JSON)
+
+
+class MonitorCase(Owned, Base):
+    """Event evidence survives sample rotation. Human follow-up is not controller feedback."""
+
+    __tablename__ = "monitor_cases"
+    __table_args__ = (
+        UniqueConstraint("channel_id", "event_ref"),
+        Index("ix_cases_station", "station_id", "opened_at"),
+    )
+    station_id: Mapped[str] = mapped_column(ForeignKey("stations.id"))
+    asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.id"))
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id"))
+    channel_id: Mapped[str | None] = mapped_column(ForeignKey("machine_channels.id"))
+    event_ref: Mapped[str | None] = mapped_column(String(96))
+    category: Mapped[str] = mapped_column(String(24))
+    state: Mapped[str] = mapped_column(String(24))
+    opened_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    feedback: Mapped[dict | None] = mapped_column(JSON)
+    events: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class ProgramIssue(Owned, Base):
+    """Controlled hand-off. Originals and returns are separate immutable files."""
+
+    __tablename__ = "program_issues"
+    __table_args__ = (Index("ix_issues_station", "station_id", "created_at"),)
+    station_id: Mapped[str] = mapped_column(ForeignKey("stations.id"))
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    task_id: Mapped[str] = mapped_column(String(32))
+    operation_id: Mapped[str] = mapped_column(String(32))
+    version_id: Mapped[str] = mapped_column(ForeignKey("process_versions.id"))
+    file_id: Mapped[str] = mapped_column(ForeignKey("file_revisions.id"))
+    return_id: Mapped[str | None] = mapped_column(ForeignKey("file_revisions.id"))
+    expires_at: Mapped[int] = mapped_column(BigInteger)
+    comparison: Mapped[dict | None] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(24))
+    created_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    target: Mapped[dict] = mapped_column(JSON)
+    events: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class AssistantRun(Owned, Base):
+    """Metadata only. No prompts, provider responses, business values or secrets."""
+
+    __tablename__ = "assistant_runs"
+    __table_args__ = (Index("ix_assistant_budget", "actor_id", "started_at"),)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    area_id: Mapped[str | None] = mapped_column(String(32))
+    started_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    request_id: Mapped[str] = mapped_column(String(32))
+    mode: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(32))
+    operation: Mapped[str | None] = mapped_column(String(40))
+    elapsed_ms: Mapped[int | None]

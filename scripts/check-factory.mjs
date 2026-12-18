@@ -32,12 +32,19 @@ const base='http://127.0.0.1:'+port;
 const env={...process.env,MINIMOM_ENVIRONMENT:'local',MINIMOM_PUBLIC_ORIGIN:base,MINIMOM_DATABASE_URL:pg||'sqlite+aiosqlite:///'+temp+'/ui.db'};
 const run=['-m','minimom'];
 const secret='ui-'+randomUUID();
-let service,browser,page;
+let service,browser,page,pilot;
 const errors=[];
 const snap=async name=>{if(process.env.FACTORY_SCREENSHOTS)await page.screenshot({
   path:resolve(shots,name+'.png'),animations:'disabled',style:'.fx-toast{visibility:hidden}'
 });};
 async function verify(){
+  // Browser checks must never inherit a configured external model or credential.
+  Object.assign(env,{MINIMOM_AI_KEY:'',MINIMOM_AI_MODE:'off',MINIMOM_AI_ALLOW_EXTERNAL:'false',
+    MINIMOM_AI_URL:'',MINIMOM_AI_MODEL:''});
+  if(process.argv.includes('--devices')){
+    const {startPilot}=await import('./check-devices.mjs');
+    pilot=await startPilot(base,env);
+  }
   execFileSync(python,[...run,'migrate'],{cwd,env});
   service=spawn(python,[...run,'serve','--port',String(port),'--web'],{cwd,env,stdio:['ignore','ignore','pipe']});
   let diagnostic='';
@@ -84,11 +91,11 @@ async function verify(){
     console.log('PASS: V0.99 factory workbench and company model library.');
     return;
   }
-  if(process.argv.includes('--monitor')){
+  if(process.argv.includes('--monitor')||pilot){
     const {checkMonitor}=await import('./check-monitor.mjs');
-    await checkMonitor({page,q,view,click,fill,edit,snap,secret});
+    await checkMonitor({page,q,view,click,fill,edit,snap,secret,afterSeed:pilot?.check});
     assert.deepEqual(errors,[]);
-    console.log('PASS: equipment drawer, task and order scope, inspection and analysis, machine and QC views, archive, mobile and fallback.');
+    console.log(pilot?'PASS: read-only channel, playback, incidents, controlled NC exchange and in-house assistant.':'PASS: equipment drawer, task and order scope, inspection and analysis, machine and QC views, archive, mobile and fallback.');
     return;
   }
   if(process.argv.includes('--layouts')){
@@ -268,11 +275,13 @@ try{await verify();}
 catch(error){
   console.log('Browser errors:',errors);
   if(page&&!page.isClosed()){
+    await page.locator('.fx-key').evaluateAll(nodes=>nodes.forEach(node=>node.remove())).catch(()=>{});
     await snap('failure').catch(()=>{});
     console.log((await page.locator('body').innerText()).slice(-700));
   }
   throw error;
 }finally{
+  await pilot?.close();
   await browser?.close();
   if(service&&service.exitCode===null){const exit=once(service,'exit');service.kill();await exit;}
   await rm(temp,{recursive:true,force:true});

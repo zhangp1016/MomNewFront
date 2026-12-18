@@ -15,6 +15,7 @@ from ..order_queries import order_rows
 from ..paging import Pager
 from .access import FACTORY_RIGHTS, area_order, area_rights, runs_station
 from .context import iso
+from .devices import channel_info, channels, outstanding, overview
 from .fields import ensure
 from .fulfillment import Fulfillment
 from .layouts import layout_data
@@ -64,6 +65,10 @@ class Book(Fulfillment, Library):
 
     async def load(self, operation: str = "workspace"):
         self.stations = {s.id: s for s in await self.rows(Station) if self.actor.can_view_station(s.id)}
+        self.channels = {}
+        if operation in {"workspace", "listStations"} and self.can("stations.read"):
+            self.channels = await channels(self.db, self.actor, list(self.stations))
+        self.measured = int(datetime.now(UTC).timestamp() * 1000)
         if operation == "listStations":
             return
         self.people = {
@@ -107,9 +112,13 @@ class Book(Fulfillment, Library):
         ]
         if self.can("stations.read"):
             data.update(await layout_data(self))
+            pending = await outstanding(self.db, self.actor, list(self.stations))
+            data["channels"] = [channel_info(c, self.actor) for c in self.channels.values()]
             data["stations"] = [
                 {
                     **station_item(s),
+                    **overview(self.channels.get(s.id), self.measured),
+                    "openCases": pending.get(s.id, 0),
                     "areaId": s.area_id,
                     "type": s.kind,
                     "x": s.x,
@@ -217,7 +226,10 @@ class Book(Fulfillment, Library):
 
     def project(self, query: Query, pager: Pager):
         if query.operation == "listStations":
-            items = [station_item(s) for s in sorted(self.stations.values(), key=lambda s: s.code)]
+            items = [
+                {**station_item(s), **overview(self.channels.get(s.id), self.measured)}
+                for s in sorted(self.stations.values(), key=lambda s: s.code)
+            ]
             return pager.page(self.actor, query, items, self.meta)
         op = query.operation
         path = query.path
@@ -291,7 +303,11 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
     async with request.app.state.database.sessions() as db:
         book = Book(db, actor, await begin(db, workshop_id))
         await book.load()
-        return await book.workbench()
+        from ..model_planner import capability
+
+        data = await book.workbench()
+        data["assistant"] = capability(request.app.state.settings, actor)
+        return data
 
 
 @router.get("/revision")

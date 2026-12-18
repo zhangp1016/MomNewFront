@@ -216,6 +216,10 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
     view,focus,
     visible(value){active=value;invalidate();},
     trajectory(value){trajectory=value;setTrace();},
+    observed(state){
+      if(simulation||state===lastState)return;
+      asset?.signal.set(stationVisual(state));lastState=state;invalidate();
+    },
     sample(value,review=false){
       if(!value||!simulation)return;
       if(sample!==value||history!==review){

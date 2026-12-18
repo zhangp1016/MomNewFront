@@ -10,7 +10,9 @@ const range=(d,ids)=>ids===null?'全部工位':ids.map(id=>lookup(d.stations,id)
 const scope=(d,p)=>p.assignments.length?p.assignments.map(g=>areaName(d,g.areaId)+' · '+range(d,g.stationIds)).join(' / '):
   p.stationIds===null?'全厂 · 全部工位':range(d,p.stationIds);
 const status=p=>tag(p.active?'启用':'已停用',p.active?'ok':'neutral');
-const grants={...rights,'workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录'};
+const grants={...rights,'workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录',
+  'devices.configure':'管理只读采集','programs.issue':'签发、取件与复核程序','programs.receive':'程序签收与回传',
+  'guard.report':'上报监护事件','guard.review':'复核监护事件'};
 export function previewRights(d,roles,byArea){
   const assigned=new Set(d.roles.filter(r=>roles.includes(r.id)).flatMap(r=>r.grants));
   return [...assigned].filter(k=>!byArea||!d.factoryRights.includes(k)).sort();
@@ -126,9 +128,24 @@ function readPerson(form){
   if(!assignments.length)throw Error('请至少选择一个车间。');
   return {...record,assignments};
 }
+function usageReport(report){
+  if(!report)return '';
+  const {attempts,mode,day,perMinute,daily}=report;
+  const count=(match={})=>attempts.reduce((n,a)=>n+(Object.keys(match).every(k=>a[k]===match[k])?a.count:0),0);
+  const state=mode==='off'?'仅本地规则，模型调用已关闭':mode==='intranet'?'按需使用内网模型':'按需使用 DeepSeek';
+  return `<section class="fx-heading fx-usage" aria-label="助手调用统计">
+    <div><b>${state}</b>${hint(day+' · UTC 统计日 · 全厂 '+count()+' / '+daily+' 次 · 每人每分钟最多 '+perMinute+' 次')}</div>
+    ${bar(tag('内网 '+count({mode:'intranet'})),tag('DeepSeek '+count({mode:'deepseek'})),
+      tag('已查证 '+count({status:'verified'}),'ok'),tag('已降级 '+count({status:'unavailable'}),'warn'),
+      tag('已拒绝 '+count({status:'rejected'})),tag('未完成 '+count({status:'pending'})))}
+    ${hint('仅统计进入模型流程的尝试，含未成功连接的请求。规则查询和额度拒绝不计入。')}
+  </section>`;
+}
 export function audit({d,s}){
   const items=d.changes.filter(e=>match(s.q,e.actor,e.description));
-  return {body:title('history','操作记录','按提交顺序展示最近 100 笔业务操作')+tools(find(s.q,'搜索操作人或记录内容'))+
+  return {body:title('history','操作记录','按提交顺序展示最近 100 笔业务操作',
+      bar(btn('assistant-usage',d.modelUsage?'刷新统计':'助手调用统计','', 'history'),d.modelUsage&&link('assistant-hide','收起统计')))+
+    usageReport(d.modelUsage)+tools(find(s.q,'搜索操作人或记录内容'))+
     `<div class="table-wrap"><table><thead><tr><th>修订</th><th>时间</th><th>操作人</th><th>业务记录</th></tr></thead><tbody>${items.map(e=>
       `<tr><td>#${e.revision}</td><td>${when(e.at)}</td><td>${esc(e.actor)}</td><td>${esc(e.description)}</td></tr>`).join('')}</tbody></table>${items.length?'':hint('暂无记录')}</div>`};
 }

@@ -453,6 +453,8 @@ export function mountScene(root, machines, select, onMove, loadModel) {
       tag.hidden=(!item.device&&!editing)||!!dimmed;
       toneDown(p,dimmed);
       entry.visual=stationVisual(data?.state,data?.task);
+      // A gateway status is sufficient to light a beacon. It contains no axis pose.
+      if(data?.observed)entry.visual.moving=false;
       p.userData.runtime=entry.visual.state;
       entry.signal?.set(entry.visual);
       if(entry.signal&&(entry.visual.moving||entry.visual.light==='red'))animated.push(entry);

@@ -125,3 +125,8 @@
   #mom-assistant[open] { animation:ask-show .17s ease-out; }
   @keyframes ask-show { from { transform:translateX(16px); opacity:.4; } }
 }
+#mom-assistant .ask-model:not([hidden]) {
+  display:flex; gap:8px; align-items:center; font-size:13px; line-height:1.5;
+  margin-bottom:10px; color:var(--text); cursor:pointer;
+}
+#mom-assistant .ask-model input { margin:0; width:16px; height:16px; accent-color:var(--card-blue); }

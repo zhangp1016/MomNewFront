@@ -9,7 +9,7 @@ import {bar,btn,esc,hint,icon,link,lookup,when} from './ui.js';
 import {analysis,counts,programPosition,recordsOf} from './monitor-records.js';
 
 export const monitorDefaults=()=>({view:'inspection',tab:'trend',analysis:'trend',metrics:[3,1],range:180,filter:'pending',history:false});
-const machine=st=>({value:st.id,id:st.code,name:st.name,kind:st.type,runtime:runtime(st.type==='qc')});
+const machine=st=>({value:st.id,id:st.code,name:st.name,kind:st.type,runtime:runtime(st.type==='qc',st)});
 const qcTabs=[stationTabs[0],['program','drawing','随工资料'],['tools','wrench','量具与资源'],stationTabs[1]];
 const taskButton=t=>btn('open-task','查看现场任务',t.id,'external','');
 const issueTitle=t=>t.technicalHold?'技术暂停':t.state==='blocked'?'工序暂停':'检验待判定';
@@ -31,17 +31,23 @@ function jobOptions(ctx,info,options){
     source:manual?areaName(ctx.d,station.areaId):stationSource(ctx,info),
     jobLabel:manual?'检验任务':'生产任务',routeLabel:order?'工序路线':'可见工序',
     orderLink:orderAction(info,true)||(task?`<small>${esc(task.orderNo)}</small>`:''),
-    taskLinks:task?occupation(info)+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
+    taskLinks:task?occupation(info)+(info.channel?hint('采样属于当前设备，不作为本批加工凭据。'):'')+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
     idle:idleLabel(ctx),idleHint:noTasks?'仅显示授权范围内的工位资料。':'任务下达后显示工序与订单进度',
     selected:options.tab==='trend'&&options.analysis!=='efficiency'?options.metrics:[],
     reports:manual?recordsOf(info).filter(r=>r.kind==='report'):[],
     taskAction:task?taskButton(task):btn('view','查看现场任务','tasks','tasks','')};
 }
 
-function pending({issues,task}){
+function pending({issues,task,station,observations}){
+  const waiting=station.openCases||0,incident=observations?.incidents?.find(c=>c.state!=='closed');
   const issue=issues.includes(task)?task:issues[0];
-  const title=`<div class="monitor-pending-title"><h3>待处理事件</h3><small class="monitor-count">${issues.length}</small>
+  const title=`<div class="monitor-pending-title"><h3>待处理事件</h3><small class="monitor-count">${issues.length+waiting}</small>
     <button data-action="monitor-link" data-id="events">全部记录${icon('arrow')}</button></div>`;
+  if(waiting)return title+`<button class="monitor-pending-card" data-action="monitor-link" data-id="guard">
+    <span class="monitor-pending-name">${icon('shield')}<b>监护待核查 · ${waiting} 项</b></span>
+    <span>${esc(incident?.evidence?.sample?.incident.detail||incident?.events?.[0]?.note||'请核对现场和采集信号')}</span>
+    <span>${issues.length?'另有 '+issues.length+' 项工序异常或待检':''}</span>
+    <span class="monitor-case-open">查看监护 ${icon('forward')}</span></button>`;
   return title+(issue?`<button class="monitor-pending-card" data-do="eq-issue" data-id="${esc(issue.id)}">
     <span class="monitor-pending-name">${icon('warning')}<b>${issueTitle(issue)}</b></span>
     <span>${esc(issue.batchNo)} · ${esc(issue.name)}</span>
@@ -55,7 +61,7 @@ function investigation(ctx,info){
   const last=task?.records?.[0];
   const label=issue?issueTitle(task):task?task.state==='completed'?'上次任务':task.name:idleLabel(ctx);
   const head=`<h2>${icon(issue?'shield':'machine')}${issue?'异常与质量':manual?'工位快照':'设备快照'}
-    <small data-tone="${issue?'warn':''}">${issue?'待现场核实':runtime(manual)}</small></h2>
+    <small data-tone="${issue?'warn':''}">${issue?'待现场核实':runtime(manual,station)}</small></h2>
     <div class="monitor-case-section"><strong data-tone="${issue?'warn':''}">${esc(label)}</strong>
       <time>${last?esc(when(last.at)):''}</time></div>`;
   const fields=[[manual?'工位':'设备',station.code+' · '+station.name],['所在车间',areaName(ctx.d,station.areaId)]];
@@ -67,6 +73,7 @@ function investigation(ctx,info){
     ${fields.map(([label,value])=>`<div><span>${label}</span><b>${esc(value)}</b></div>`).join('')}
     ${info.work.length>1?`<div><span>切换任务</span><select data-station-task aria-label="选择工位任务">
       ${taskOptions(info)}</select></div>`:''}
+    ${info.channel?'<div><span>最近采样</span><b data-read-time>—</b></div><div><span>模式</span><b data-read-mode>—</b></div><div><span>设备计数</span><b data-observed="counter">—</b></div>':''}
   </div>
   ${issue?`<p class="monitor-note" data-tone="warn">${esc(issueNote(task))}</p>`:''}
   ${task?`<div class="monitor-case-section"><h3>工序进度</h3><span>${task.done} / ${task.quantity} 件</span></div>
@@ -83,10 +90,10 @@ function trend(ctx,info,options){
   const {task}=info;
   const canRead=ctx.can('tasks.read');
   const restricted='<div class="monitor-empty">当前账号无任务查看权限</div>';
-  const focus=[task?.orderNo,task?.batchNo,task?.name,task?info.stage:idleLabel(ctx),'未接入采集']
+  const focus=[task?.orderNo,task?.batchNo,task?.name,task?info.stage:idleLabel(ctx),info.channel?'机床观测 · 不归属批次':'未接入采集']
     .filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join('');
-  return trendPanel(options,{offline:true,focus,pending:canRead?pending(info):restricted,
-    program:options.analysis==='joint'?(canRead?programPosition(task):restricted):'',
+  return trendPanel({...options,observed:true},{offline:true,focus,pending:canRead?pending(info):restricted,
+    program:options.analysis==='joint'?(canRead?programPosition(task,info):restricted):'',
     stats:options.analysis==='efficiency'?(canRead?counts(info):restricted):''});
 }
 
@@ -109,8 +116,8 @@ export function monitor(ctx){
     ${modelPanel(device,{readOnly:true,custom:!!model?.fileId,phase:model?.fileId?'资源库模型':'结构示意'})}
     ${telemetryPanel(status)}</div>`;
   const content=tab==='trend'?trend(ctx,info,options):analysis(ctx,info,options);
-  const dock=analysisDock(tabs,options,{content,count:info.issues.length,investigation:expanded?investigation(ctx,info):null});
-  return {body:`<section id="monitor" class="eq-page" data-view="${s.monitor.view}" data-guard="offline"
+  const dock=analysisDock(tabs,options,{content,count:info.issues.length+(station.openCases||0),investigation:expanded?investigation(ctx,info):null});
+  return {body:`<section id="monitor" class="eq-page" data-view="${s.monitor.view}" data-guard="${station.openCases?'review':'offline'}"
     aria-label="${manual?'检验工位全景':'设备全景监控'}" data-manual="${manual}" data-expanded="${expanded}">
     ${heading(device,status,false,stations.map(machine),options)}${overview}${dock}</section>`,info};
 }

@@ -72,6 +72,14 @@ async def allowed_files(db: AsyncSession, member: Membership, scope: Scope) -> f
             query = query.where(Task.operator_id == member.person_id, Task.state != "completed")
         for version, operation_id in await db.execute(query):
             ids.update(task_files(version, operation_id, programs))
+    # Operator returns are evidence held by a station, never technical-library documents.
+    ids.difference_update(
+        await db.scalars(
+            select(FileRevision.id).where(
+                FileRevision.workshop_id == member.workshop_id, FileRevision.kind == "ncReturn"
+            )
+        )
+    )
     return frozenset(ids)
 
 
@@ -253,7 +261,7 @@ async def download(request: Request, actor: Principal, workshop_id: str, file_id
             .options(undefer(FileRevision.content))
             .where(FileRevision.workshop_id == workshop_id, FileRevision.id == file_id)
         )
-        ensure(doc, "not_found", 404)
+        ensure(doc and doc.kind != "ncReturn", "not_found", 404)
         if doc.kind == "model":
             actor.require("models.read", workshop_id)
             mid = await db.scalar(select(ResourceModel.id).where(ResourceModel.file_id == doc.id))

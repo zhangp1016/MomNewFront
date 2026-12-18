@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +18,7 @@ from ..identity.api import Principal
 from ..identity.service import current
 from .areas import AreaStatus, SaveArea, SaveFactory
 from .context import Job
+from .devices import CloseChannel, OpenChannel
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
 from .drawings import EffectiveDrawing, FileDrawing, ReceiveDrawing
 from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
@@ -25,6 +26,7 @@ from .fields import Input, ensure
 from .files import BinaryModel, UploadFile, UploadModel
 from .handoffs import HandoffAction
 from .layouts import SaveLayout, SaveSceneModel, SceneStatus
+from .monitoring import ReportCase, ReviewCase
 from .production import (
     AssignTask,
     ChangeVersion,
@@ -41,6 +43,7 @@ from .production import (
     UpdateOrder,
     UseAsset,
 )
+from .programs import IssueProgram, ProgramStep, ReturnProgram, TakeProgram
 from .resources import Calibrate, PreferModel, RevokeModel, SaveAsset, SaveResource
 from .tables import Change, Task, Trace, Workspace
 
@@ -84,6 +87,12 @@ Command = (
     | Calibrate
     | RevokeModel
     | PreferModel
+    | OpenChannel
+    | CloseChannel
+    | ReportCase
+    | ReviewCase
+    | IssueProgram
+    | ProgramStep
 )
 
 
@@ -100,15 +109,21 @@ class ModelUpload(RequestFields):
     command: BinaryModel
 
 
+class Download(RequestFields):
+    command: TakeProgram
+
+
 class Upload(RequestFields):
-    command: Annotated[UploadFile | UploadModel | ReceiveDrawing, Field(discriminator="kind")]
+    command: Annotated[UploadFile | UploadModel | ReceiveDrawing | ReturnProgram, Field(discriminator="kind")]
 
 
 def receipt(event: Change, replay: bool = False):
     return {"revision": event.revision, "id": event.entity_id, "kind": event.action, "replay": replay}
 
 
-async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelope | Upload) -> None:
+async def check_revision(
+    db: AsyncSession, actor, space: Workspace, data: Envelope | Upload | ModelUpload | Download
+) -> None:
     """Allow concurrent floor work on independent batches, under the same workshop lock.
 
     Every action in the allowlist appends a Trace in the business transaction.
@@ -157,7 +172,9 @@ async def check_revision(db: AsyncSession, actor, space: Workspace, data: Envelo
     ensure(change is None, "revision_conflict")
 
 
-async def commit(request: Request, actor: Principal, workshop_id: str, data: Envelope | Upload | ModelUpload):
+async def commit(
+    request: Request, actor: Principal, workshop_id: str, data: Envelope | Upload | ModelUpload | Download
+):
     cmd = data.command
     actor.require(cmd.right, workshop_id)
     ensure(not request.query_params, "invalid_query", 422)
@@ -207,7 +224,11 @@ async def commit(request: Request, actor: Principal, workshop_id: str, data: Env
             request_id=request.state.request_id,
         )
         db.add(event)
-        return receipt(event)
+        result = receipt(event)
+        # Only the first response contains the one-time gateway key. No audit/nonce replay can recover it.
+        if isinstance(cmd, OpenChannel):
+            result["observationKey"] = cmd._key
+        return result
 
 
 @router.post("/commands")
@@ -243,3 +264,10 @@ async def store_model(request: Request, actor: Principal, workshop_id: str) -> d
         raise Problem(422, "invalid_file") from None
     except IntegrityError:
         raise Problem(409, "duplicate_record") from None
+
+
+@router.post("/program-download")
+async def program_download(request: Request, actor: Principal, workshop_id: str, data: Download) -> Response:
+    event = await commit(request, actor, workshop_id, data)
+    ensure(not event["replay"] and data.command._download is not None, "program_retry")
+    return data.command._download

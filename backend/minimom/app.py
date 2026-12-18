@@ -10,11 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import model_planner
 from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
 from .errors import Problem
-from .factory import accounts, commands, files, read
+from .factory import accounts, commands, devices, files, programs, read
 from .factory.tables import Workspace
 from .http import install_http
 from .identity.api import Principal
@@ -54,7 +55,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.0",
+        version="0.99.1",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -67,6 +68,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
     app.state.factory = factory
     app.state.sample_date = sample.date if preview else None
     app.state.gateway = Gateway(db, readers)
+    app.state.planner = model_planner.create(settings) if factory else None
 
     install_http(app, settings, preview)
 
@@ -107,7 +109,9 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
             "businessWrites": factory
             and connected
             and any(not right.endswith(".read") and right != "orders.detail" for right in actor.grants),
-            "assistant": {"mode": "client-rules", "modelConnected": False},
+            "assistant": model_planner.capability(settings, actor)
+            if factory and connected
+            else {"mode": "client-rules", "modelConnected": False},
         }
 
     app.include_router(identity)
@@ -117,6 +121,9 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         app.include_router(read.router)
         app.include_router(commands.router)
         app.include_router(files.router)
+        app.include_router(devices.router)
+        app.include_router(programs.router)
+        app.include_router(model_planner.router)
     original = app.openapi
 
     def spec():

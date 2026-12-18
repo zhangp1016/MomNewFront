@@ -1,11 +1,13 @@
-import {drawTimeline,palette} from '../monitor/timeline.js';
+import {palette} from '../monitor/timeline.js';
+import {drawMeasurements,updateTelemetry} from './measurements.js';
+import {stationInfo} from './station-data.js';
 import {createStationModel} from './station-model.js';
 
 const selectors=['#monitor','.monitor-left','.monitor-right','.monitor-lower','.monitor-investigation','#monitor-bottom-content','.monitor-tabs'];
 const partMetrics={spindle:[0,3],table:[2],tool:[3,1],panel:[3]};
 
 export function createMonitor(s,render){
-  let panel,station;
+  let panel,station,readings;
   const model=createStationModel(id=>{
     const options=s.monitor;
     options.metrics=partMetrics[id];
@@ -17,20 +19,30 @@ export function createMonitor(s,render){
   function draw(){
     if(!panel?.querySelector('#monitor-chart'))return;
     const options={...s.monitor,expanded:s.monitor.view==='analysis'};
-    drawTimeline({panel,options,series:[]});
+    drawMeasurements(panel,options,readings);
     const colors=palette().ink;
     for(const input of panel.querySelectorAll('[data-monitor-metric]')){
       input.style.accentColor=colors[Number(input.dataset.monitorMetric)];
     }
   }
   function clear(){
-    panel=null;station=null;chart.disconnect();model.clear();
+    panel=null;station=null;readings=null;chart.disconnect();model.clear();
+  }
+  function paint(ctx){
+    if(!panel||station!==s.id)return;
+    const info=stationInfo(ctx,ctx.d.stations.find(st=>st.id===station),s.taskId);
+    readings=info.observations;
+    updateTelemetry(panel,info);
+    model.reading(info.sample);
+    draw();
   }
   function sync(main,ctx,info){
     chart.disconnect();
     if(!info||s.view!=='monitor')return clear();
     panel=main.querySelector('#monitor');
     station=info.station.id;
+    readings=info.observations;
+    updateTelemetry(panel,info);
     model.sync(main,ctx,info);
     const plot=panel.querySelector('.monitor-chart-wrap');
     if(plot)chart.observe(plot);
@@ -46,9 +58,13 @@ export function createMonitor(s,render){
     });
     const opened=panel.querySelector('.monitor-left details')?.open;
     const tab=panel.querySelector('#monitor-bottom-content')?.dataset.tab;
+    const expanded=new Set([...panel.querySelectorAll('details[data-evidence][open]')].map(el=>el.dataset.evidence));
     return ()=>{
       if(!panel)return;
       if(opened)panel.querySelector('.monitor-left details')?.setAttribute('open','');
+      if(tab===s.monitor.tab)for(const el of panel.querySelectorAll('details[data-evidence]')){
+        if(expanded.has(el.dataset.evidence))el.open=true;
+      }
       for(const [selector,y,x] of scroll){
         if(selector==='#monitor-bottom-content'&&s.monitor.tab!==tab)continue;
         const el=selector==='#monitor'?panel:panel.querySelector(selector);
@@ -113,5 +129,5 @@ export function createMonitor(s,render){
     if(s.monitor.view==='analysis'){switchMode(false);return true;}
     return model.closePart();
   }
-  return {sync,preserve,click,change,clear,escape,visible:model.visible};
+  return {sync,paint,preserve,click,change,clear,escape,visible:model.visible};
 }

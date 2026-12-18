@@ -271,6 +271,15 @@ class ChangeVersion(Action):
             select(Trace.id).where(Trace.batch_id == batch.id, Trace.task_id.is_not(None))
         )
         ensure(not started and not history and version.id != old.id, "batch_locked")
+        from .programs import invalidate
+        from .tables import ProgramIssue
+
+        # Replanning replaces unstarted task IDs. Preserve the old hand-off as a revoked snapshot.
+        await invalidate(
+            job,
+            ProgramIssue.task_id.in_(select(Task.id).where(Task.batch_id == batch.id)),
+            "批次换版，旧工序失效",
+        )
         await job.db.execute(delete(Task).where(Task.batch_id == batch.id))
         batch.version_id = version.id
         await steps(job, batch, version)

@@ -1,4 +1,4 @@
-"""Internal read-only port for a future planner. No model, network client or chat endpoint is enabled."""
+"""Read-only tool budget, scope checks and minimal evidence for the optional intent planner."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -49,15 +49,26 @@ def evidence(operation: Tool, result: dict) -> dict:
         amounts = ("id", "quantity", "good", "hold", "frozen", "released", "shipped", "available")
         out["lines"] = [
             {
-                **_pick(line, *amounts),
-                "batches": [_pick(batch, *amounts, "batchNo") for batch in line["batches"]],
+                **_pick(line, *amounts, "productName"),
+                "batches": [_pick(batch, *amounts, "batchNo", "drawing") for batch in line["batches"]],
             }
             for line in item["items"]
         ]
     else:
         columns = {
             "listOrders": ("id", "orderNo", "state", "stage", "due", "quantity", "good", "shipped"),
-            "listTasks": ("id", "orderId", "stationId", "state", "quantity", "done"),
+            "listTasks": (
+                "id",
+                "orderId",
+                "orderNo",
+                "batchNo",
+                "stationId",
+                "stationCode",
+                "name",
+                "state",
+                "quantity",
+                "done",
+            ),
             "listStations": ("id", "code", "state", "quality", "capturedAt"),
         }
         out["items"] = [_pick(item, *columns[operation]) for item in result["items"]]

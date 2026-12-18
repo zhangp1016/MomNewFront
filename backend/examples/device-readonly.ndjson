@@ -1,0 +1,10 @@
+{"seq":1,"capturedAt":"2025-01-01T09:00:00+08:00","state":"idle","rpm":0,"mode":"auto"}
+{"seq":2,"capturedAt":"2025-01-01T09:00:01+08:00","state":"running","rpm":1800,"loadPct":34,"feedMmMin":180,"powerKw":2.1,"tool":"T04","program":"EXAMPLE","block":"N10"}
+{"seq":3,"capturedAt":"2025-01-01T09:00:02+08:00","state":"running","rpm":1800,"feedMmMin":180,"powerKw":2.3,"tool":"T04","program":"EXAMPLE","block":"N20"}
+{"seq":5,"capturedAt":"2025-01-01T09:00:04+08:00","state":"alarm","rpm":900,"loadPct":63,"alarm":"示例监护信号","incident":{"ref":"EX-1","category":"chipping","source":"样例监护仪","policy":"EX-V1","detail":"疑似崩刃，待现场复核"}}
+{"seq":4,"capturedAt":"2025-01-01T09:00:03+08:00","state":"running","rpm":1800,"loadPct":54,"powerKw":3.6}
+{"seq":6,"capturedAt":"2025-01-01T09:00:05+08:00","state":"alarm","rpm":0,"feedback":{"ref":"EX-1","state":"stopped","source":"样例独立反馈"}}
+{"seq":7,"capturedAt":"2025-01-01T09:00:06+08:00","state":"offline"}
+{"seq":7,"capturedAt":"2025-01-01T09:00:06+08:00","state":"offline"}
+{"seq":8,"capturedAt":"2025-01-01T09:00:25+08:00","state":"unknown"}
+{"seq":9,"capturedAt":"2025-01-01T09:00:26+08:00","state":"idle","rpm":0,"counter":23}

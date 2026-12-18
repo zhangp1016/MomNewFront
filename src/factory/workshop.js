@@ -1,3 +1,4 @@
+import {signalLabel} from './measurements.js';
 import {stats,filterMatch,stateOf,routeFor,displayPanel,applyDisplay,studioView} from './shop-view.js';
 import {bar,btn,esc,hint,icon,link,lookup,primary} from './ui.js';
 import {stationDrawer} from './station-detail.js';
@@ -34,12 +35,14 @@ export function workshop(ctx){
   const directory=matches.map(st=>{
     const filtered=s.workFilter&&tasks?.filter(t=>t.stationId===st.id&&stateOf(t)===s.workFilter);
     if(filtered?.length)return filtered.map(t=>`<div class="fx-pair">${link('locate',st.code,st.id,t.id)}${esc(t.batchNo+' · '+t.name)}</div>`).join('');
-    return `<div class="fx-pair">${link('locate',st.code,st.id)}${esc(st.name)}</div>`;
+    const label=st.openCases?st.openCases+' 项监护待核查':st.quality!=='missing'&&st.type!=='qc'?signalLabel(st):st.name;
+    return `<div class="fx-pair">${link('locate',st.code,st.id)}${esc(label)}</div>`;
   }).join('')||hint('当前筛选下没有匹配的工位。');
   const overview=`<h2 class="workshop-heading"><button type="button" data-do="toggle-overview"
     aria-expanded="${!station}" aria-controls="overview-body">${esc(areaLabel(d))}${icon('chevron')}</button></h2>
     <div id="overview-body" ${station?'hidden':''}>
     <div id="kpis" class="fx-stats">${stats(tasks,stations,s.workFilter)}</div>
+    ${stations.some(st=>st.openCases)?bar(...stations.filter(st=>st.openCases).slice(0,3).map(st=>btn('monitor-incidents',st.code+' · '+st.openCases+' 项监护待核查',st.id,'warning','ui-link'))):''}
     ${pendingCount(d)?bar(btn('view','待交接 · '+pendingCount(d)+' 批','transfers','process','ui-link')):''}
     ${unplaced.length?hint(unplaced.length+' 个工位待摆放，可从工位列表查看'):''}
     <details class="machine-directory"><summary>${icon('list')} 工位列表 ${icon('chevron')}</summary>${directory}</details></div>`;
@@ -114,8 +117,9 @@ export function sceneController(select,fallback){
     scene.update(m=>{
       const a=lookup(d.stations,m.id),t=a&&ctx.can('tasks.read')&&stationWork(d,a.id)[0];
       const dimmed=!studio&&(route?!ids.includes(m.id):!filterMatch(d,m,s.workFilter));
-      const state=a?.type==='qc'?'人工工位':'未采集';
-      return {state,dimmed,task:t?workStatus(t):'',html:`<span class="tag-top"><strong>${esc(m.label)}</strong><span class="pill">${state}</span></span>
+      const label=signalLabel(a);
+      const state=['离线','采集过期'].includes(label)?'未采集':label;
+      return {state,dimmed,observed:true,task:t?workStatus(t):'',html:`<span class="tag-top"><strong>${esc(m.label)}</strong><span class="pill">${label}${a?.openCases?' · 待核查':''}</span></span>
         <span class="tag-task">${esc(t?t.name+' · '+workStatus(t):m.name)}</span><span class="tag-assignee">${esc(t?.operator||a?.owner||'未分配')}</span>`};
     },ids,selected,route);
     const camera=studio?.camera||s.camera;

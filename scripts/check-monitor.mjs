@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 
 // Uses the real API, with a temporary installation created by check-factory.
-export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
+export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afterSeed}){
   const equipment=name=>q('.workshop-info [data-do=locate]').filter({hasText:name});
   const open=async name=>{
     const toggle=q('.workshop-heading button[aria-expanded=false]');
@@ -91,6 +91,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   await view('tasks');await q('.fx-records tr[data-do]').filter({hasText:'LOT-08'}).filter({hasText:'精铣'}).click();
   await click('task.act');await edit({});
   await click('task.report');await edit({quantity:6});
+  if(afterSeed)return afterSeed({page,q,view,click,edit,fill,snap,open,tab,press,eq,model,fit});
   await click('locate','.fx-drawer');
   await q('.fx-drawer').getByText(/6 \/ 16 件/).waitFor();
   await choose('.fx-drawer [data-station-task]','LOT-09');
@@ -146,7 +147,15 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret}){
   assert.equal(await q('#monitor-readings button').count(),4);
   assert.equal(await q('.monitor-tabs button').count(),6);
   assert.equal(await q('#monitor-readings strong').allTextContents().then(values=>values.every(v=>v==='—')),true);
-  assert.ok(await control('replay-play').isDisabled());
+  // Unconnected equipment may replay a fixture, but it must never populate live readings.
+  await eq('open-playback');
+  await q('.fx-playback output').getByText('1 / 90',{exact:true}).waitFor();
+  await q('.fx-playback [data-step="66"]').click();
+  await q('.fx-playback output').getByText('67 / 90').waitFor();
+  await capture('62a-playback');
+  await page.keyboard.press('Escape');
+  await q('.fx-playback').waitFor({state:'detached'});
+  assert.deepEqual(await q('#monitor-readings strong').allTextContents(),['—','—','—','—']);
   assert.ok(await control('trajectory').isDisabled());
   await q('#monitor-pending [data-action=monitor-link]').click();
   await eq('eq-filter','batch');

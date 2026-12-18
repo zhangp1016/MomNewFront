@@ -220,6 +220,9 @@ export function tasks(ctx){
   const handoff=arriving||d.transfers?.find(x=>x.sourceTaskId===t.id&&x.state!=='received');
   const received=d.transfers?.find(x=>x.targetTaskId===t.id&&x.state==='received');
   const countReady=running&&reportLimit(d,t);
+  const station=lookup(d.stations,t.stationId);
+  const programLink=can('programs.receive')&&station?.active&&station.type!=='qc'&&
+    t.files.some(f=>f.kind==='program')&&bar(link('task-program','查看程序交接',t.id));
   const actions=[];
   if(arriving&&claim)actions.push(primary('task.act','接收并领取',t.id,'check','claim'));
   if(handoff)actions.push(btn('open-transfer','查看交接单',handoff.id,'process'));
@@ -250,7 +253,7 @@ export function tasks(ctx){
       (!t.requirements.length&&!t.uses.length?hint('未指定资源需求。'):'')+bar(running&&btn('task.use','领用资源',t.id,'plus')))+
     section('drawing','随工资料',t.files.length+' 份',(t.legacyPrograms?hint('历史程序适用工序待核对，请联系工艺员。'):'')+
       (t.requiredTypes?.length?row('必备资料',t.requiredTypes.map(k=>fileTypes[k]).join('、')):'')+
-      filesHtml(ctx,t.files,t.id),running)+section('history','作业记录',t.records.length+' 条',ledger(t.records),false),
+      (programLink||'')+filesHtml(ctx,t.files,t.id),running)+section('history','作业记录',t.records.length+' 条',ledger(t.records),false),
     actions:bar(...actions)}};
 }
 

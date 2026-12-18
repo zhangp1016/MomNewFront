@@ -36,7 +36,7 @@ const operation=s=>s.task.trial?'样件试切':s.task.order?
 const stage=s=>s.hasProgramPosition?s.stage.block+' '+s.stage.name:'—';
 const tool=s=>s.available?s.task.tool??'未登记':'未采集';
 const state=s=>reasons[s.quality]??(s.state==='执行中'?'运行中':s.state)+(s.quality==='partial'?' · 部分缺失':'');
-const lanes=[['设备状态',state],['生产工序',operation],['程序阶段',stage],['刀具',tool]];
+const demoLanes=[['设备状态',state],['生产工序',operation],['程序阶段',stage],['刀具',tool]];
 
 // A new visit can generate a demo window overlapping the timestamps of an
 // earlier visit. Only attach markers from the matching sampling session.
@@ -90,7 +90,7 @@ function drawHelpers(ctx){
 // Keep the time base continuous across all lanes. Missing observations break
 // the line even when both ends of an acquisition gap have valid numbers.
 export function drawTimeline({panel,options,selected,series,history,live}){
-  const canvas=panel.querySelector('#monitor-chart'),box=canvas.parentElement;
+  const canvas=panel.querySelector('#monitor-chart,[data-measure-chart]'),box=canvas.parentElement;
   const w=box.clientWidth,h=box.clientHeight;
   if(!w||!h)return;
   const ratio=Math.min(devicePixelRatio||1,2);
@@ -101,20 +101,27 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
   const {text,path,rect,point}=drawHelpers(ctx),colors=palette();
   const deep=options.expanded,narrow=w<640;
+  const lanes=options.observed?[['设备状态',state],['程序号',s=>s.observed?.program||'—'],
+    ['程序段',s=>s.observed?.block||'—'],['刀具',s=>s.observed?.tool||'—']]:demoLanes;
   // Draw an empty time axis without inventing samples or a replay cursor.
   // No equipment history can be inferred from the current production task.
   const empty=!series.length;
   const end=options.endTime??Date.now();
   const samples=empty?Array.from({length:7},(_,i)=>({
     time:end-(6-i)*(options.range??60)*1000/6,values:[],task:{},quality:'unavailable'
-  })):chartWindow(series,selected,options.range??60);
+  })):options.observed?series:chartWindow(series,selected,options.range??60);
   if(empty)selected=samples.at(-1);
   const indices=options.metrics??[3,1],relative=!deep&&indices.length>2;
-  const first=samples[0],last=samples.at(-1),span=Math.max(1,last.time-first.time);
-  const left=deep?(narrow?78:Math.min(136,w*.14)):37;
+  const first=samples[0],last=samples.at(-1);
+  const liveWindow=options.observed&&!history&&Number.isFinite(options.endTime);
+  const finishAt=liveWindow?Math.max(end,last.time):last.time;
+  const startAt=liveWindow?finishAt-(options.range??60)*1000:first.time;
+  const span=Math.max(1,finishAt-startAt);
+  const left=deep?(narrow?84:Math.min(144,Math.max(110,w*.15))):37;
   const right=w-(deep?37:indices.length===2?37:6);
-  const x=s=>samples.length===1?(left+right)/2:left+(s.time-first.time)/span*(right-left);
-  const mid=i=>i===0?left:i===samples.length?right:(x(samples[i-1])+x(samples[i]))/2;
+  const x=s=>finishAt===startAt?(left+right)/2:left+(s.time-startAt)/span*(right-left);
+  const mid=i=>i===0?liveWindow?Math.max(left,x(first)-3):left:
+    i===samples.length?liveWindow?Math.min(right,x(last)+3):right:(x(samples[i-1])+x(samples[i]))/2;
   const at=e=>{
     const px=e.clientX-canvas.getBoundingClientRect().left;
     return samples.reduce((a,b)=>Math.abs(x(b)-px)<Math.abs(x(a)-px)?b:a);
@@ -125,8 +132,8 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   const bottom=h-(deep?32:30);
   const ticks=Math.min(6,Math.max(1,Math.floor((right-left)/118)));
   const indexAt=i=>Math.round(i*(samples.length-1)/ticks);
-  for(let i=0;i<=ticks&&i<samples.length;i++){
-    const sample=samples[indexAt(i)],px=x(sample);
+  for(let i=0;i<=ticks&&(liveWindow||i<samples.length);i++){
+    const sample=liveWindow?{time:startAt+span*i/ticks}:samples[indexAt(i)],px=x(sample);
     path(px,deep?31:top,px,bottom,colors.grid,[3,4]);
     if(empty||!deep||Math.abs(px-cursor)>81)text(clock(sample.time),px,labelY,colors.text,i===0?'left':i===ticks?'right':'center');
   }
@@ -143,7 +150,7 @@ export function drawTimeline({panel,options,selected,series,history,live}){
         const a=mid(run.start),b=mid(run.end),length=b-a;
         if(length<1)continue;
         const pos=run.start<=samples.indexOf(selected)&&samples.indexOf(selected)<run.end;
-        const tone=i===0&&run.name!=='运行中'?4:i===2&&!pos?1:i;
+        const tone=i===0?(['运行中','运行'].includes(run.name)?0:run.name==='待机'?1:4):i===2&&!pos?1:i;
         const [fill,ink]=colors.rows[tone];
         rect(a+.5,y,Math.max(1,length-2),rowH-5,fill);
         const short=run.name.split(' ').at(-1);
@@ -156,6 +163,15 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   const pad=deep?Math.min(24,(bottom-top)/rowCount*.21):0;
   const rowHeight=(bottom-top)/Math.max(1,rowCount);
   const chartMarkers=plottedEvents(samples,options).map(m=>({...m,x:x(m.sample)}));
+  if(options.observed)for(const [index,frame] of samples.entries()){
+    const current=frame.observed;
+    if(!current)continue;
+    const previous=samples[index-1]?.observed;
+    const event=current.incident;
+    const label=event&&event.ref!==previous?.incident?.ref?event.detail:
+      current.feedback?'设备反馈':current.alarm!==previous?.alarm?current.alarm:'';
+    if(label)chartMarkers.push({x:x(frame),label});
+  }
   for(let k=1;k<samples.length;k++){
     const s=samples[k],p=samples[k-1];
     const label=s.quality!==p.quality?(s.quality==='valid'?'采集恢复':qualityLabel[s.quality]):
@@ -172,11 +188,13 @@ export function drawTimeline({panel,options,selected,series,history,live}){
     const max=Math.max(m.max,...samples.map(s=>s.values[i]??0));
     const y=v=>b-(b-a)*v/max;
     if(deep){
-      text(m.label,0,(a+b)/2-10,colors.text,'left',narrow?12:14);
-      text(formatReading(selected.values[i],i)+(narrow?'':' '+m.unit),0,(a+b)/2+13,color,'left',narrow?14:i===2?16:19,650);
-      if(narrow)text(m.unit,0,(a+b)/2+28,colors.text,'left',10);
+      const compact=rowHeight<52;
+      text(m.label,0,(a+b)/2-(compact?6:10),colors.text,'left',narrow?12:14);
+      text(formatReading(selected.values[i],i)+(narrow&&!compact?'':' '+m.unit),0,(a+b)/2+(compact?9:11),color,
+        'left',compact?12:narrow?14:i===2?16:18,650,left-4);
+      if(narrow&&!compact)text(m.unit,0,(a+b)/2+26,colors.text,'left',10);
     }
-    const gridCount=deep?2:rowHeight>128?4:2;
+    const gridCount=deep?(rowHeight<42?1:2):rowHeight>128?4:2;
     for(let n=0;n<=gridCount;n++){
       const fy=a+(b-a)*n/gridCount;
       if(deep||!row)path(left,fy,right,fy,colors.grid);
@@ -238,9 +256,9 @@ export function drawTimeline({panel,options,selected,series,history,live}){
     if(deep){
       point(px,h-15,color,5);
       if(show)text(label,labelX,h-15,color,'left',12,500,width);
-    }else if(entry){
+    }else if(entry||options.observed){
       path(px,top,px,bottom,color,[3,3]);
-      const val=entry.samples.find(s=>s.tick===entry.tick)?.values[indices[0]];
+      const val=entry?.samples.find(s=>s.tick===entry.tick)?.values[indices[0]];
       const max=Math.max(metrics[indices[0]]?.max??0,...samples.map(s=>s.values[indices[0]]??0));
       point(px,val==null||!max?top+5:bottom-(bottom-top)*val/max,color);
       if(show){
@@ -248,10 +266,14 @@ export function drawTimeline({panel,options,selected,series,history,live}){
         text(label,labelX+width/2,12,color,'center',12,550,width-6);
       }
     }
-    if(show&&(deep||entry))occupied.push([labelX,labelX+width+6]);
+    if(show&&(deep||entry||options.observed))occupied.push([labelX,labelX+width+6]);
   }
-  if(empty)return;
   const tip=canvas.nextElementSibling;
+  if(empty){
+    canvas.onclick=canvas.onpointermove=canvas.onpointerleave=null;
+    tip.hidden=true;
+    return;
+  }
   const markerAt=e=>chartMarkers.find(m=>Math.abs(m.x-(e.clientX-canvas.getBoundingClientRect().left))<7);
   canvas.onpointermove=e=>{
     const s=at(e);
@@ -263,6 +285,7 @@ export function drawTimeline({panel,options,selected,series,history,live}){
   };
   canvas.onpointerleave=()=>{tip.hidden=true;};
   canvas.onclick=e=>{
+    if(options.observed)return options.selectObservation?.(at(e).observed);
     const entry=markerAt(e)?.entry;
     if(entry&&(!deep||e.clientY-canvas.getBoundingClientRect().top>h-30)){options.openCase(entry);return;}
     if(live.quality==='unavailable')return;

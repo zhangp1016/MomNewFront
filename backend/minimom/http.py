@@ -44,8 +44,10 @@ def check_request(request: Request, settings: Settings) -> None:
         limit = 512
         if path.startswith("/api/v1/account/"):
             limit = 2048
-        elif path.endswith("/commands"):
+        elif path.endswith(("/commands", "/device-observations", "/device-replay")):
             limit = 128 * 1024
+        elif path.endswith("/assistant/ask"):
+            limit = 4096
         elif path.endswith("/uploads"):
             limit = 15 * 1024 * 1024
         elif model:

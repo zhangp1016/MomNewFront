@@ -1,3 +1,4 @@
+import {signalLabel} from './measurements.js';
 import {esc,icon} from './ui.js';
 import {modelPanel} from '../monitor/overview.js';
 import {modelSymbol} from './model-library.js';
@@ -35,9 +36,9 @@ export function createStationModel(onPart){
     const info=center.querySelector('#monitor-part-info');
     const notes={spindle:(station.type==='lathe'?'卡盘':'主轴')+' · 转速与负载',
       table:(station.type==='lathe'?'刀塔':'工作台')+' · 进给速度',
-      tool:'刀具未采集',panel:'控制台 · 无程序位置反馈'};
+      tool:item.reading?.tool?'刀具 · '+item.reading.tool:'刀具未采集',panel:item.reading?.block?'程序段 · '+item.reading.block:'控制台 · 无程序位置反馈'};
     info.hidden=!part;
-    info.innerHTML=part?`<span>${notes[part]}</span>
+    info.innerHTML=part?`<span>${esc(notes[part])}</span>
       <button data-action="monitor-part-focus">定位部件</button>
       <button data-action="monitor-part-close" aria-label="关闭部件信息">${icon('close')}</button>`:'';
     for(const b of center.querySelectorAll('.monitor-camera button,.monitor-parts button')){
@@ -74,6 +75,7 @@ export function createStationModel(onPart){
     if(host.parentElement!==slot)slot.replaceChildren(host);
     if(view){
       view.visible(true);
+      view.observed(signalLabel(item.station));
       if(item.zoomed!==expanded){
         item.zoomed=expanded;
         if(expanded){
@@ -124,16 +126,16 @@ export function createStationModel(onPart){
     const key=JSON.stringify([ctx.p.scopeRevision,station.id,station.code,station.type,model?.id,
       model?.fileId,model?.width,model?.depth]);
     if(active?.key===key){
-      active.panel=panel;active.expanded=expanded;place(active);return;
+      active.station=station;active.reading=info.sample;active.panel=panel;active.expanded=expanded;place(active);return;
     }
     clear();
     const host=document.createElement('div');
     host.id='monitor-model';host.className='eq-model';
-    active={key,host,station,person:ctx.p,model,panel,expanded,mode:'outside',part:null};
+    active={key,host,station,reading:info.sample,person:ctx.p,model,panel,expanded,mode:'outside',part:null};
     place(active);
     load(active);
   }
-  return {sync,clear,click,closePart(){
+  return {sync,clear,click,reading(sample){if(active){active.reading=sample;if(active.part)controls(active);}},closePart(){
     if(!active?.part)return false;
     click('monitor-part-close');return true;
   },visible:value=>active?.view?.visible(value)};

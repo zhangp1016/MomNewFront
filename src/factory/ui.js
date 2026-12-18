@@ -57,5 +57,5 @@ export const previewable=f=>['drawing','route','process','inspection','fixture']
 export function filesHtml(ctx,files,taskId=''){
   return files.map(f=>group(f.name,[fileTypes[f.kind],f.version,formatSize(f.size)].join(' · '),
     bar(previewable(f)&&(taskId||ctx.can('engineering.read'))&&link('preview-file','预览',f.id,taskId),
-      ctx.can('documents.download')?btn('download','下载',f.id,'download','ui-link',f.name):!previewable(f)&&tag('资料信息')),'' )).join('')||hint('暂无可查看的文件');
+      taskId&&f.kind==='program'?tag('工序附件'):ctx.can('documents.download')?btn('download','下载',f.id,'download','ui-link',f.name):!previewable(f)&&tag('资料信息')),'' )).join('')||hint('暂无可查看的文件');
 }

@@ -1,0 +1,204 @@
+// A private loopback model and a disposable factory created by check-factory.mjs.
+// No machine network, user credentials, or external AI service is involved.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+
+export async function startPilot(base,env){
+  const calls=[];
+  const local=createServer(async(req,res)=>{
+    let body='';
+    for await(const part of req)body+=part;
+    calls.push({url:req.url,body,auth:req.headers.authorization});
+    const name=calls.length===1?'listStations':'invalidTool';
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{type:'function',
+      function:{name,arguments:'{}'}}]}}]}));
+  });
+  local.listen(0,'127.0.0.1');
+  await once(local,'listening');
+  Object.assign(env,{MINIMOM_AI_MODE:'intranet',MINIMOM_AI_MODEL:'local-test',
+    MINIMOM_AI_URL:'http://127.0.0.1:'+local.address().port+'/v1/chat/completions'});
+  return {close:()=>new Promise(resolve=>local.close(resolve)),async check(helpers){
+    await verifyDevices(helpers,base,calls);
+  }};
+}
+
+async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq,fit},base,calls){
+  const waitText=(sel,pattern)=>q(sel).filter({hasText:pattern}).first().waitFor();
+  const asset=async ()=>{
+    await view('resources');
+    await q('tr[data-do]').filter({hasText:'VMC-850'}).first().click();
+    await waitText('.fx-drawer','EQ-02');
+  };
+  await asset();
+  await click('device.open');
+  await fill({serial:'LAB-001',controller:'通用只读',source:'隔离联调网关',staleSeconds:300});
+  await q('.fx-modal [type=submit]').click();
+  const key=q('.fx-key');
+  await key.waitFor();
+  const [channelId,token]=await key.locator('code').allTextContents();
+  assert.ok(token.length===64&&channelId.length>0);
+  await key.locator('[type=submit]').click();
+  await key.waitFor({state:'detached'});
+  await waitText('.fx-drawer','隔离联调网关');
+  assert.ok(!await page.evaluate(value=>JSON.stringify([localStorage,sessionStorage]).includes(value),token));
+  await snap('101-readonly');
+  const post=async(samples,status=200)=>{
+    const reply=await fetch(base+'/api/v1/device-observations',{method:'POST',
+      headers:{Origin:base,'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:JSON.stringify({channelId,samples})});
+    const payload=await reply.json();
+    assert.equal(reply.status,status,payload.code);
+    return payload;
+  };
+  const now=Date.now();
+  const sample=(seq,overrides={})=>({seq,state:'running',
+    capturedAt:new Date(now+(seq-49)*1000).toISOString(),rpm:1800,loadPct:40+seq%13,
+    powerKw:2.5,feedMmMin:120,tool:'T04',program:'O805',block:'N'+Math.floor(seq/8)*10,...overrides});
+  const data=Array.from({length:50},(_,i)=>sample(i));
+  data[25].incident={ref:'CAP-1',category:'chipping',source:'只读网关',policy:'现场 V2',detail:'疑似崩刃 · 核实刀具'};
+  data[27].feedback={ref:'CAP-1',source:'机床反馈',state:'stopped'};
+  const report=execFileSync('.venv/bin/python',['-m','minimom.gateway','--send'],{
+    cwd:'backend',input:JSON.stringify(data),encoding:'utf8',
+    env:{...process.env,MINIMOM_GATEWAY_ORIGIN:base,MINIMOM_GATEWAY_CHANNEL:channelId,MINIMOM_GATEWAY_KEY:token}
+  });
+  assert.equal(JSON.parse(report).accepted,50);
+  assert.equal((await post([data[25]])).duplicates,1);
+  await view('workshop');
+  await open('CNC-02');
+  await waitText('.fx-drawer','隔离联调网关');
+  await waitText('.fx-drawer','1 项监护待核查');
+  await waitText('.fx-drawer .pill','运行');
+  assert.match(await q('.fx-drawer [data-latest-signal]').innerText(),/\d{2}:\d{2}:\d{2}/);
+  await snap('102-signal');
+  await click('monitor');
+  await waitText('#monitor-readings','1800');
+  assert.match(await q('#monitor-state').innerText(),/运行/);
+  await waitText('#monitor-guard-mode','1 项待核查');
+  await fit(1440,1050);
+  await snap('103-readings');
+  await eq('open-playback');
+  await waitText('.fx-playback output','50 / 50');
+  await q('[data-player=prev]').click();
+  await waitText('.fx-playback output','49 / 50');
+  const imported={name:'工位.ndjson',mimeType:'application/x-ndjson',buffer:Buffer.from(
+    [sample(1,{rpm:700}),sample(0),sample(1,{rpm:700})].map(x=>JSON.stringify(x)).join('\n'))};
+  await q('.fx-playback input[type=file]').setInputFiles(imported);
+  await waitText('.fx-playback-meta','已去重 1 条');
+  await q('[data-player=play]').click();
+  await waitText('.fx-playback output','2 / 2');
+  await waitText('.fx-playback-metrics','700');
+  await q('.fx-playback input[type=file]').setInputFiles('backend/examples/device-readonly.ndjson');
+  await waitText('.fx-playback output','1 / 9');
+  await waitText('.fx-playback-meta','已去重 1 条');
+  await q('.fx-playback-events button').filter({hasText:'疑似崩刃'}).click();
+  await waitText('.fx-playback-meta','#5');
+  await waitText('.fx-playback-metrics','900');
+  await snap('108-import');
+  await q('.fx-playback-source select').selectOption('example');
+  await waitText('.fx-playback output','1 / 90');
+  await q('[data-step="66"]').click();
+  await fit(390,850);
+  assert.ok(await q('.fx-playback-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await snap('104-mobile');
+  await q('[data-player=exit]').click();
+  await fit(1440,1000);
+  await waitText('#monitor-readings','1800');
+  await press('view','analysis');
+  await tab('guard');
+  await waitText('.fx-device-record','信号矛盾');
+  assert.equal(await q('.fx-device-record').count(),1);
+  await snap('105-guard');
+  await eq('open-playback');
+  await waitText('.fx-playback-meta','#25');
+  assert.equal(await q('.fx-playback-source select').inputValue(),'window');
+  await q('[data-player=exit]').click();
+  const act=async (cmd,decision,note)=>{
+    await q('[data-do="'+cmd+'"][data-extra="'+decision+'"]').first().click();
+    await edit({note});
+  };
+  await act('guard.act','request','请检查现场刀具、影响工序及反馈通道');
+  await act('guard.act','verify','现场已核验刀具，原始反馈信号仍需单独核实');
+  await act('guard.act','close','结论已记录，保留原始反馈');
+  await waitText('.monitor-attachment','已归档');
+  await eq('guard.report');
+  await q('form [name=category]').selectOption('breakage');
+  await edit({note:'人工上报待复核'});
+  await waitText('.fx-device-record','人工上报待复核');
+  await tab('program');
+  await eq('open-task');
+  const shortcut=q('.fx-drawer [data-do=task-program]');
+  if(!await shortcut.isVisible())await q('.fx-drawer summary').filter({hasText:'随工资料'}).click();
+  await shortcut.click();
+  await waitText('.monitor-section-head','LOT-08');
+  await eq('program.issue');
+  await waitText('.fx-handoff-target','LOT-08');
+  await edit({});
+  const download=async(action,expected)=>{
+    const event=page.waitForEvent('download');
+    await eq(action);
+    const file=await event;
+    assert.equal(await readFile(await file.path(),'utf8'),expected);
+  };
+  await download('program-take','(work instruction sample)');
+  await act('program.act','receive','已现场核对编号及目标实物');
+  await eq('program.return');
+  await q('form [name=file]').setInputFiles({name:'B-008-return.NC',mimeType:'text/plain',buffer:Buffer.from('(comparison fixture)')});
+  await edit({});
+  await waitText('.fx-device-record','回传有差异');
+  await waitText('#monitor-bottom-content','1 份待复核');
+  await download('program-return-file','(comparison fixture)');
+  await act('program.act','review','存在差异，回传件仅归档，继续使用已批准附件');
+  await waitText('.fx-device-record','差异已复核');
+  await q('.fx-device-record .fx-device-trail summary').last().click();
+  await fit(1440,1020);
+  await snap('106-issue');
+  await post([sample(51,{capturedAt:new Date().toISOString(),block:'N90'})]);
+  await waitText('#monitor-bottom-content','N90');
+  assert.equal(await q('.fx-device-record .fx-device-trail[open]').count(),1);
+  await fit(390,850);
+  await fit(1440,1020);
+  await press('view','inspection');
+  await post([{seq:52,capturedAt:new Date().toISOString(),state:'offline'}]);
+  await waitText('#monitor-state','离线');
+  assert.deepEqual(await q('#monitor-readings strong').allTextContents(),['—','—','—','—']);
+  await q('.ask-launch').click();
+  const opt=q('.ask-model input');
+  assert.equal(await opt.isChecked(),false);
+  const ask=async(prompt,match)=>{
+    await opt.check();
+    await q('.ask-panel textarea').fill(prompt);
+    await q('.ask-panel textarea').press('Enter');
+    await waitText('.ask-content',match);
+    assert.equal(await opt.isChecked(),false);
+  };
+  await ask('请查启航精密 CNC-02 的机床运行状态','工位与采集');
+  assert.equal(calls.length,1);
+  const entry=calls[0];
+  assert.equal(entry.url,'/v1/chat/completions');
+  assert.equal(entry.auth,undefined);
+  assert.doesNotMatch(entry.body,/CNC|启航|SO-017|CAP-1|T04|O805|LOT-08/);
+  assert.equal(JSON.parse(entry.body).messages.at(-1).content,'机床 运行 状态');
+  await snap('107-assistant');
+  await ask('查看设备状态','本地规则查证');
+  await q('#mom-assistant [data-close]').click();
+  await asset();
+  await click('asset-monitor');
+  await waitText('#monitor-state','离线');
+  await asset();
+  await click('device.close');await edit({});
+  await q('[data-do="device.open"]').waitFor();
+  await post([sample(49)],401);
+  await click('account');
+  await click('view','.fx-menu','audit');
+  await click('assistant-usage');
+  await waitText('.fx-usage','内网 2');
+  assert.match(await q('.fx-usage').innerText(),/已查证 1/);
+  assert.match(await q('.fx-usage').innerText(),/已降级 1/);
+  await snap('109-usage');
+  await fit(390,850);
+  await click('assistant-hide');
+}

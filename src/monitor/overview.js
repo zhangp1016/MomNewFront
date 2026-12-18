@@ -105,6 +105,7 @@ export function telemetryPanel(status){
     ${status.taskAction??`<button data-action="${status.order?'monitor-task':'operator'}">${icon('tasks')}查看现场任务${icon('external')}</button>`}`}</aside>`;
   return `<aside class="monitor-card monitor-right" aria-label="设备遥测">
     <h2>${icon('sliders')}机床参数 <small id="monitor-updated">${offline?'未采集':'模拟采样'}</small></h2>
+    ${status.business?'<div data-live-alarm role="status" hidden></div>':''}
     <div id="monitor-readings">${metricOrder.map(i=>{
       const m=metrics[i];
       return `<button type="button" data-action="monitor-metric" data-id="${i}" aria-pressed="${!!status.selected?.includes(i)}" title="查看${m.label}趋势">

@@ -66,7 +66,7 @@ export async function askApi({api,person,orderId,options,view,queryTransfers,bus
     const {asOf,...result}=await queryTransfers(fresh,q,signal);
     return {...result,sources:scoped(fresh,asOf)};
   }
-  if(/工位|设备|能接|空闲|待机|采集|\b(?:MC|CNC|QC)-\d+/i.test(q)){
+  if(/工位|设备|机床|能接|空闲|待机|采集|\b(?:MC|CNC|QC)-\d+/i.test(q)){
     if(!canRead(fresh,'workshop'))return denied();
     const data=await api.list(fresh,'workshop',{},signal);
     const matched=data.items.filter(s=>mentions(q,s.code));

@@ -1,6 +1,11 @@
 import {identity} from '../services/contracts.js';
 
 const errors={
+  program_retry:'此取件请求已处理，请核实后重新取件。',program_pending:'此程序存在未完成的交接或差异，请先处理。',
+  program_expired:'交接单已过期，请撤销原单并重新核对目标设备及批准版。',
+  program_unavailable:'目标工序、批准版本或绑定设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
+  channel_exists:'此工位已有采集通道。换绑前请先撤销旧通道。',channel_closed:'此采集通道已经停用。',
+  sample_clock:'请核对采集时间与时区。',sample_conflict:'相同采样序号的内容不一致。',
   program_scope:'请把加工程序分配给具体工序，不能作为通用文件。',missing_documents:'工序必需资料不齐，请补齐后再送审。',
   duplicate_file:'请勿重复选择共用资料与工序专用资料。',too_many_files:'每个工艺版本最多关联 80 份文件。',
   preview_unavailable:'该原件不支持在线预览，请联系工艺员提供 PDF、图片或文本作业卡。',
@@ -40,7 +45,7 @@ const errors={
   resource_disabled:'资源已停用。',single_asset:'逐件管理的实物数量应为 1。',machine_bound:'此工位已绑定设备。',invalid_expiry:'有效期不能早于业务日期。',
   invalid_asset:'所选实物不可用。',invalid_requirement:'资源需求重复或已停用。',wrong_station:'该实物绑定了其他工位。',gauge_overdue:'量具未校准或已过期。',
   stock_shortage:'库存不足，请核对材料批次。',missing_resources:'尚未领齐该工序要求的资源。',part_required:'需选择本版本的零件模型。',
-  machine_required:'请选择绑定到该工位的机床模型。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
+  machine_required:'请先核对工位绑定的机床实物及对应型号。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
   already_claimed:'任务已被领取或尚未就绪。',not_operator:'当前任务属于其他操作工，请先交接。',
   excess_report:'报工数量超过本工序剩余数量。',excess_inspection:'数量超过待检数量。',excess_freeze:'超过可冻结数量。',excess_unfreeze:'超过冻结数量。',
   excess_release:'超过可放行数量。',excess_delivery:'超过可交付数量，未登记本次交付。',
@@ -108,7 +113,7 @@ export function commit(p,revision,nonce,command){
     const {file,...metadata}=command;
     return request(sitePath(p)+'/model-originals',{method:'POST',person:p,model:file,body:{revision,nonce,command:metadata}});
   }
-  const suffix=command.kind.endsWith('.upload')?'/uploads':'/commands';
+  const suffix=command.kind.endsWith('.upload')||command.kind==='program.return'?'/uploads':'/commands';
   return request(sitePath(p)+suffix,{method:'POST',person:p,body:{revision,nonce,command}});
 }
 export async function download(person,id,name){
@@ -119,8 +124,20 @@ export async function downloadModels(person,ids){
   const blob=await request(sitePath(person)+'/model-files?ids='+ids.map(encodeURIComponent).join(','),{person,binary:true});
   saveBlob(blob,'MiniMOM-工程模型.zip');
 }
-function saveBlob(blob,name){
+export function saveBlob(blob,name){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+}
+
+export async function takeProgram(person,revision,issue,returned=false){
+  const path=sitePath(person)+(returned?'/program-returns/'+encodeURIComponent(issue.id):'/program-download');
+  const body=returned?undefined:{revision,nonce:crypto.randomUUID(),command:{kind:'program.take',id:issue.id}};
+  const blob=await request(path,{method:returned?'GET':'POST',person,body,binary:true});
+  const expected=returned?issue.returned:issue.target;
+  if(crypto.subtle){
+    const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()));
+    if(Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')!==expected.sha256)throw new ServiceError('file_damaged');
+  }
+  saveBlob(blob,expected.name);
 }

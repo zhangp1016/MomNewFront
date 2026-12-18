@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..identity.tables import Membership
 from .fields import ensure
-from .roles import grants_for
+from .roles import PILOT, grants_for
 from .tables import Account, Area, AreaGrant, Factory, Station
 
 
@@ -93,6 +93,10 @@ async def resolve(
     grant = assignments.get(selected)
     roles = tuple(grant.roles if grant else account.roles)
     rights = area_rights(grant, account, member) if grant else set(member.grants)
+    # Existing full administrators retain all management tools after an additive upgrade.
+    # Other persisted grant ceilings only change on explicit role assignment.
+    if wide and roles == ("admin",) and "people.manage" in rights:
+        rights.update(PILOT)
     allowed = grant.station_ids if grant else legacy_stations
     full = allowed is None
     if selected:
