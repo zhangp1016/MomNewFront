@@ -100,6 +100,8 @@ class Fulfillment:
     def task_record(self, t, batch, order, line):
         if t.station_id not in self.stations:
             return
+        if self.actor.parts and not self.actor.permits(t.station_id, "tasks.read"):
+            return
         station = self.stations[t.station_id]
         basic = {
             "id": t.id,
@@ -161,7 +163,11 @@ class Fulfillment:
                 }
                 if self.can("packages.read"):
                     lot.update(packageId=v.package_id, packageCode=version, drawing=v.drawing)
-                if self.can("quality.decide") and tasks and tasks[-1].id in self.work:
+                if (
+                    tasks
+                    and tasks[-1].id in self.work
+                    and self.actor.permits(tasks[-1].station_id, "quality.decide")
+                ):
                     self.quality_lots.append((order, line, lot, tasks[-1].id))
                 refs.append(
                     (
@@ -186,6 +192,8 @@ class Fulfillment:
                 version_id = self.batches[line.id][0].version_id
                 item.update(versionId=version_id, version=self.versions[version_id].version)
             items.append(item)
+        if self.actor.parts and not all(self.actor.permits(sid, "orders.read") for sid in ids):
+            return
         if not ids.issubset(self.stations) or not visible(self.actor, {"stations": list(links.values())}):
             return
         for pid, data in refs:
@@ -352,6 +360,7 @@ class Fulfillment:
             for tid, row in self.work.items():
                 t, batch, line = self.details[tid]
                 v = self.versions[batch.version_id]
+                local = self.actor.at_station(t.station_id)
                 data["tasks"].append(
                     {
                         **row,
@@ -369,9 +378,9 @@ class Fulfillment:
                         "files": [
                             self.file_info(self.files[fid])
                             for fid in task_files(v, t.operation_id, self.program_ids)
-                            if self.actor.can_view_file(fid)
+                            if local.can_view_file(fid)
                             and (
-                                self.can("engineering.read")
+                                "engineering.read" in local.grants
                                 or (t.operator_id == self.actor.person_id and t.state != "completed")
                             )
                         ],

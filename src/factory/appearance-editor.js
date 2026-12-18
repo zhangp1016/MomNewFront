@@ -203,8 +203,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
       ${m.detailed?`<div class="rs-view-actions">${button('quality','车间版','shop','','',pressed(quality==='shop'))}
         ${button('quality','全景版','detail','','',pressed(quality==='detail'))}</div>`:'<span>车间与全景共用</span>'}`:'';
     const installs=asset?refs.filter(i=>i.asset.id===aid):refs;
-    const scoped=!asset&&d.factory.multi&&d.factory.areaId;
-    $('[data-impact]').innerHTML=(scoped?'<small>默认外观适用于全厂新安装的实物。这里只能同步当前车间的工位。</small>':'')+
+    $('[data-impact]').innerHTML=
       (installs.length?`<div class="fx-pair"><b>已安装设备 · ${installs.length} 台</b>
        ${asset?'':tag('默认保留原外观','warn')}</div>
        ${installs.map(({station,asset:a,model})=>{
@@ -213,7 +212,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
          const note=asset?'随本次更新':a.appearanceId?'单机指定':!canSync(ctx)?'无同步权限':m&&m.id===model?.id?'已一致':'同步更新';
          return `<label class="rs-sync">${asset?'':`<input type="checkbox" data-sync="${station.id}" ${fixed?'disabled':''} ${activeStations.has(station.id)?'checked':''}>`}
            <span>${esc(label)}<small>当前 · ${esc(modelLabel(model))}</small></span><b>${note}</b></label>`;
-       }).join('')}`:scoped?'':'<small>尚未安装，保存外观不会创建工位或实物。</small>');
+       }).join('')}`:'<small>尚未安装，保存外观不会创建工位或实物。</small>');
   }
   async function show(){
     const token=++previewKey;

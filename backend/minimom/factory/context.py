@@ -29,7 +29,7 @@ class Job:
         return self.actor.workshop_id
 
     def require(self, right: str):
-        self.actor.require(right, self.shop)
+        self.actor = self.actor.for_right(right)
 
     def check_station(self, station_id: str):
         ensure(self.actor.can_view_station(station_id), "station_denied", 403)

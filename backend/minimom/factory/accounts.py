@@ -221,6 +221,7 @@ async def setup(request: Request, data: Setup) -> Response:
 
 class ChooseArea(Input):
     areaId: Id | None
+    authorized: bool = False
 
 
 @router.post("/account/scope", status_code=204)
@@ -239,7 +240,11 @@ async def switch_area(request: Request, actor: Principal, data: ChooseArea) -> R
         ensure(locked, "module_not_connected", 503)
         fresh = await current(db, token)
         ensure(fresh == actor, "scope_changed", 403)
-        ensure((data.areaId is None and fresh.factory_wide) or data.areaId in fresh.areas, "area_denied", 403)
+        ensure(
+            (data.areaId is None and (fresh.factory_wide or data.authorized)) or data.areaId in fresh.areas,
+            "area_denied",
+            403,
+        )
         session = await db.get(LoginSession, digest(token))
         account = await db.scalar(
             select(Account).where(Account.membership_id == session.membership_id).with_for_update()

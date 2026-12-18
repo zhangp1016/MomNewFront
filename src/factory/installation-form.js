@@ -10,10 +10,10 @@ const locationNote=(d,station)=>({true:'已摆放',false:'待摆放'})[placement
 
 // Both directions edit the same asset.save assignment. Selecting no station on
 // an installed asset is an explicit removal, not an innocuous blank field.
-export function installationFields(d,spec,asset){
+export function installationFields(d,spec,asset,stations=d.stations){
   const current=asset?.active&&asset.stationId;
   const occupied=new Set(machines(d).filter(m=>m.asset.id!==asset?.id).map(m=>m.asset.stationId));
-  const choices=d.stations.filter(st=>st.active&&(st.id===current||!occupied.has(st.id)&&compatible(d,spec,asset,st)));
+  const choices=stations.filter(st=>st.active&&(st.id===current||!occupied.has(st.id)&&compatible(d,spec,asset,st)));
   const options=items(choices,st=>stationLabel(d,st)+' · '+locationNote(d,st));
   return select('stationId','安装工位',[['',current?'卸下设备，保留实物':'暂不安装'],...options],current||'',true,false)+preview;
 }
@@ -23,8 +23,8 @@ export function stationInstallation(d,stationId){
   if(!station?.active)throw Error('请先启用工位。');
   const {asset,spec}=binding(d,stationId);
   const choices=asset?[]:machines(d).filter(({asset:a,spec:r})=>r.active&&!a.stationId&&a.state==='available'&&
-    compatible(d,r,a,station)&&(a.areaId===station.areaId||(!a.areaId&&!d.factory.areaId)));
-  if(!asset&&!choices.length)throw Error('没有可安装的设备。请在资源库登记实物，核对车间、设备类型和可用状态。全厂共享设备请在全厂范围安装。');
+    compatible(d,r,a,station)&&(a.areaId===station.areaId||(!a.areaId&&d.factory.factoryWide)));
+  if(!asset&&!choices.length)throw Error('没有可安装的设备。请在资源库登记实物，核对车间、设备类型和可用状态。全厂共享设备需由全厂授权人员安装。');
   const control=asset?'':select('asset','选择设备',[['','请选择资源库中未安装的设备'],
     ...choices.map(({asset:a,spec:r})=>[a.id,a.code+' · '+r.name+'（'+r.code+'） · 存放位置 '+a.location])],'',true);
   const chosen=form=>asset?{spec,asset}:choices.find(m=>m.asset.id===form.elements.namedItem('asset').value);

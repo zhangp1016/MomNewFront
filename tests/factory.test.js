@@ -24,14 +24,14 @@ const d={
   }]
 };
 
-test('工作区只切换范围，管理页按权限集中到账号菜单并标记当前位置',()=>{
+test('首页单车间隐藏选择器，管理页按权限集中到账号菜单并标记当前位置',()=>{
   const data={factory:{name:'工厂',multi:true,areaId:'a',factoryWide:true,roles:['admin']},
     areas:[{id:'a',name:'车削',code:'A',type:'machining',active:true}],asOf:'2026-12-17T12:00:00Z'};
-  const ctx={d:data,p:{name:'管理员'},s:{view:'stations'},can:k=>['stations.read','layout.edit'].includes(k)};
-  assert.doesNotMatch(areaPicker(data),/plant-settings|工厂与车间/);
+  const ctx={d:data,p:{name:'管理员'},s:{view:'stations'},can:k=>['stations.read','layout.edit','people.manage','workshop.edit'].includes(k)};
+  assert.equal(areaPicker(data),'');
   const menu=accountMenu(ctx);
   assert.equal(menu.match(/工厂与车间/g).length,1);
-  assert.match(menu,/data-do="plant-staff"/);
+  assert.match(menu,/data-do="view" data-id="staff"/);
   assert.match(menu,/data-id="stations" aria-current="page"/);
   const limited=accountMenu({...ctx,d:{...data,factory:{...data.factory,roles:['operator'],factoryWide:false}},can:k=>k==='stations.read'});
   assert.match(limited,/车间布局/);

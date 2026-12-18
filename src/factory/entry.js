@@ -1,5 +1,5 @@
 import {icon,input,esc} from './ui.js';
-import {enter,request,terminal} from './api.js';
+import {enter,request} from './api.js';
 
 export const logo=`<span class="fx-logo">${icon('brand')} MiniMOM</span>`;
 
@@ -49,7 +49,6 @@ export async function login(app,message=''){
     const {repeat,...values}=Object.fromEntries(new FormData(form));
     const alert=form.querySelector('[role=alert]'),button=form.querySelector('button');
     if(setup&&values.password!==repeat){alert.textContent='两次输入的密码不一致。';return;}
-    if(!setup)values.terminalArea=terminal().areaId;
     alert.textContent='';button.disabled=true;
     try{await enter(values,setup);location.replace('/');}
     catch(error){button.disabled=false;alert.textContent=error.message;}

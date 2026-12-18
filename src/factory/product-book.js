@@ -1,3 +1,4 @@
+import {canForSteps} from './areas.js';
 import {bar,btn,data,esc,fields,fileInput,filesHtml,fileTypes,listOptions,filter,find,group,hint,input,items,link,lookup,match,note,primary,row,select,stateTag,tag,tools,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
 import {categoryName} from './product-directory.js';
@@ -84,18 +85,20 @@ function comparison(ctx,versions,to){
     (old.restrictedFiles||current.restrictedFiles?hint('资料权限不完整，仅展示授权范围内差异。'):'')+
     (rows.length?rows.map(([name,a,b])=>group(name,'',tag('变更','warn'),row(old.version,a)+row(current.version,b))).join(''):hint('可见内容未发现差异。'));
 }
-function impact({d,can},p){
+function impact(ctx,p){
+  const {d}=ctx;
   const {lots,unassigned}=versionImpact(d,p);
   const pending=unassigned.map(({order,line})=>group(order.orderNo,'未下达 '+balance(line)+' 件',tag('未锁版','info'),
     hint('下达时选择有效工艺版本。')+bar(link('open-order','订单详情',order.id)))).join('');
   const affected=lots.map(({order,line,b,started,mismatch,canChange})=>{
+    const manage=canForSteps(ctx,b.tasks,'changes.manage');
     return group(order.orderNo+' · '+b.batchNo,'图版 '+(b.drawing||'—')+' · 工艺 '+(b.packageCode||'—'),
       tag(b.technicalHold?'技术暂停':mismatch?'待核对旧版':started?'已投入':'未投入',b.technicalHold?'danger':mismatch?'warn':'neutral'),
       row('未交数量',b.quantity-b.shipped+' 件')+(b.technicalHold?hint(b.technicalHold):'')+
       (b.records.find(e=>e.kind.startsWith('technical.'))?hint('最近处理 · '+b.records.find(e=>e.kind.startsWith('technical.')).note):'')+
-      bar(link('open-order','订单详情',order.id),can('changes.manage')&&canChange&&link('batch.change','切换工艺版本',b.id,line.id),
-        can('changes.manage')&&!b.technicalHold&&link('batch.technical','维持原版',b.id,'retain'),
-        can('changes.manage')&&link('batch.technical',b.technicalHold?'解除技术暂停':'技术暂停',b.id,b.technicalHold?'release':'hold')));
+      bar(link('open-order','订单详情',order.id),manage&&canChange&&link('batch.change','切换工艺版本',b.id,line.id),
+        manage&&!b.technicalHold&&link('batch.technical','维持原版',b.id,'retain'),
+        manage&&link('batch.technical',b.technicalHold?'解除技术暂停':'技术暂停',b.id,b.technicalHold?'release':'hold')));
   });
   return pending+affected.join('')||hint('当前授权范围没有未交完的关联订单。');
 }
@@ -104,14 +107,14 @@ export function productBook(ctx,p,versions,versionCard){
   const routes=versions.filter(v=>v.productId===p.id).sort((a,b)=>b.decisions.at(-1).at.localeCompare(a.decisions.at(-1).at)||b.version.localeCompare(a.version,undefined,{numeric:true}));
   const orders=orderLines(d,p);
   const base=lookup(d.products,p.derivedFrom);
-  const templates=versions.filter(v=>v.productId===base?.id&&v.state==='published'&&!v.restrictedFiles);
+  const templates=versions.filter(v=>v.productId===base?.id&&canForSteps(ctx,v.operations,'products.edit')&&v.state==='published'&&!v.restrictedFiles);
   const files=kind=>p.files.filter(f=>kind==='program'?f.kind===kind:f.kind!=='program');
   const upload=p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus');
   const card=v=>versionCard(ctx,v);
   const overview=()=>panel('product','产品信息',strip(['客户',p.customer],['客户图号',p.drawingNo],['客户零件号',p.partNo],['适用图版',p.currentDrawing||'按已发布工艺'],['材料',p.material],['主分类',categoryName(d.productCategories,p)],['业务标记',p.tags?.join('、')||'—'])+
     bar(star(p),tag(p.active?'启用':'停用',p.active?'ok':'neutral'),base&&link('product-book','来源 · '+base.code,base.id),can('products.edit')&&link('product.copy','派生新产品',p.id)))+
     grid(panel('process','工艺准备',routes.map(v=>group(v.version,'图版 '+v.drawing,stateTag(v.state),row('工序',v.operations.length+' 道')+
-      row('适用新批次',v.effective?'是':'否'))).join('')||hint('尚未编制工艺。'),link('book-tab','查看工艺','route')),
+      row('适用新批次',v.effective?'是':'否'))).join('')||hint('暂无可见工艺版本。'),link('book-tab','查看工艺','route')),
       panel('drawing','技术资料',strip(['图纸与文件',files('other').length+' 份'],['程序',files('program').length+' 份'])+bar(link('book-tab','查看资料','docs'),link('book-tab','查看程序','programs'))));
   const docs=()=>panel('drawing','图纸与技术资料',files('other').map(f=>filesHtml(ctx,[f])+bar(
     f.kind==='drawing'&&p.currentDrawing===f.version&&tag('新批适用','ok'),
@@ -126,7 +129,7 @@ export function productBook(ctx,p,versions,versionCard){
     return filesHtml(ctx,[f])+row('工艺 / 工序',links.join('，')||'未指定适用工序')+row('SHA-256',f.sha256);
   }).join('')||hint('暂无可见程序。'),can('products.edit')&&upload||'');
   const route=()=>panel('process','工艺与工序',(base&&can('products.edit')?bar(...templates.map(v=>btn('version.reuse','沿用 '+base.code+' · '+v.version+' 路线',v.id,'process','ui-secondary',p.id))):'')+
-    (routes.map(card).join('')||hint('暂无工艺版本。')));
+    (routes.map(card).join('')||hint('暂无可见工艺版本。')));
   const review=()=>panel('history','审核与发布',routes.flatMap(v=>v.decisions.map(e=>({...e,version:v.version}))).sort((a,b)=>b.at.localeCompare(a.at)).map(e=>
     group(e.version+' · '+decisions[e.action],e.actor+' · '+when(e.at),'',e.note?hint(e.note):'')).join('')||hint('暂无审核记录。'),
     btn('open-book','工艺审批','approval','clipboard'));

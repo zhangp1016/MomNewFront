@@ -74,6 +74,8 @@ class SaveAsset(Action):
         disconnected = False
         if self.id:
             asset = await job.get(Asset, self.id)
+            if job.actor.parts:
+                ensure(asset.area_id in job.actor.areas, "area_denied", 403)
             if job.actor.area_id and job.actor.stations is not None:
                 ensure(asset.area_id == job.actor.area_id, "area_denied", 403)
             ensure(asset.resource_id == spec.id and asset.code == self.code, "resource_identity")
@@ -122,6 +124,8 @@ class SaveAsset(Action):
             target = asset.area_id if self.id else job.actor.area_id
         if job.actor.area_id and job.actor.stations is not None:
             ensure(target == job.actor.area_id, "area_denied", 403)
+        if job.actor.parts:
+            ensure(target in job.actor.areas, "area_denied", 403)
         if target:
             ensure(target in job.actor.areas, "area_denied", 403)
         prior_station = asset.station_id if asset.active else None

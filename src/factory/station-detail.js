@@ -34,10 +34,9 @@ function chooseWork(info){
     ${taskOptions(info)}</select></label>`;
 }
 
-export function orderAction({order,plantOrder,task},compact=false){
+export function orderAction({order,task},compact=false){
   if(order)return compact?`<button type="button" aria-label="查看关联订单 ${esc(task.orderNo)}" data-do="open-order" data-id="${esc(order.id)}">${esc(task.orderNo)}${icon('external')}</button>`:
     btn('open-order','查看订单详情',order.id,'order');
-  if(plantOrder)return btn('plant-order','切到全厂查看订单',task.orderId,'building');
   return '';
 }
 
@@ -51,7 +50,7 @@ export function stationDrawer(ctx,station){
   const info=stationInfo(ctx,station,ctx.s.taskId);
   if(info.missing)return {title:'工位任务',ref:station.code,symbol:'warning',body:hint(missingTask),
     actions:btn('locate','查看当前工位',station.id)};
-  const {manual,task,transfer,issues,order,plantOrder}=info;
+  const {manual,task,transfer,issues,order}=info;
   const source=stationSource(ctx,info);
   const others=issues.filter(issue=>issue!==task);
   const taskExtra=task?`<div class="fx-station-task">
@@ -72,7 +71,7 @@ export function stationDrawer(ctx,station){
     orderExtra:order?field('building','客户名称',`<b>${esc(order.customer.name)}</b>`)+
       field('history','要求交期',`<b>${esc(order.due)}</b>`):'',
     emptyTask:'暂无在制任务。',
-    emptyOrder:!task?'当前设备暂无关联订单':plantOrder?'此订单涉及其他车间，可切到全厂查看完整订单。':'当前仅可查看本工位的任务信息。'
+    emptyOrder:!task?'当前设备暂无关联订单':'当前仅可查看本工位的任务信息。'
   });
   return {title:manual?'检验工位详情':'设备详情',symbol:manual?'shield':'machine',ref:station.code,
     body:(info.pose?.placed===false?hint('工位待摆放，暂不能在场景中定位。'):'')+evidence+

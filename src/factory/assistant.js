@@ -11,7 +11,7 @@ const isDraft=q=>/订单草稿|(?:预填|创建|新增|登记)(?:一[个张份�
 const eligible=p=>p.grants.includes('orders.plan')&&p.stationIds===null;
 const kindOf=q=>isDraft(q)?'draft':/模型|STEP文件/i.test(q)?'models':/换版影响|受.{0,8}换版|换版.{0,8}批次|旧版批次/.test(q)?'impact':/缺料|缺什么|准备情况|齐套|备料|缺口|缺哪些/.test(q)?'readiness':
   /待判定|待复检|待检验|待放行/.test(q)?'inspection':/图版|[A-Za-z0-9.]+\s*(?:版图|图|版)/.test(q)&&/发|可交|交付|放行/.test(q)?'delivery':'';
-export function promptsFor(c,{p,s,d}){
+export function promptsFor(c,{p,s,d,sceneArea}){
   const can=k=>p.grants.includes(k);
   const prompts=[];
   if(can('models.read')&&s.view==='resources')prompts.push('有哪些推荐工程模型？','查看刀具模型');
@@ -20,10 +20,10 @@ export function promptsFor(c,{p,s,d}){
   if(can('quality.decide'))prompts.push('哪些批次待判定或待放行？');
   if(can('orders.detail')&&c.orderId)prompts.push('当前订单按图版可交多少件？');
   if(eligible(p)&&(d.productCatalog?.active??d.products?.length))prompts.push('预填订单草稿');
-  return {...c,prompts:[...prompts,...c.prompts],key:JSON.stringify([c.key,s.id,s.full,s.resourceTab,s.taskId]),
+  return {...c,prompts:[...prompts,...c.prompts],key:JSON.stringify([c.key,s.id,s.full,s.resourceTab,s.taskId,s.view==='workshop'?sceneArea:null]),
     model:d.assistant?.optIn?d.assistant.mode:null,
     scope:eligible(p)?'查询与预填':'只读',
-    hint:'按当前权限重新查询。'+(eligible(p)?'预填内容需人工核对和保存。':'')+(d.assistant?.optIn?'勾选后仅发送预定义意图词。业务记录与原问句留在系统内。':'本地规则查询，未连接外部模型。')};
+    hint:'按账号权限查询，不受首页车间选择影响。'+(eligible(p)?'预填内容需人工核对和保存。':'')+(d.assistant?.optIn?'勾选后仅发送预定义意图词。业务记录与原问句留在系统内。':'本地规则查询，未连接外部模型。')};
 }
 
 export function parseDraft(d,q){

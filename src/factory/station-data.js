@@ -47,7 +47,6 @@ export function stationInfo({d,can},station,taskId){
   const transfer=task&&d.transfers?.find(x=>x.targetTaskId===task.id&&x.state!=='received');
   const allowed=!!task&&can('orders.detail');
   const order=allowed&&relatedOrder(d,task.orderId);
-  const plantOrder=!!(allowed&&!order&&d.factory.factoryWide&&d.factory.areaId);
   const pose=roomPlan(d,station.areaId)?.stations.find(i=>i.id===station.id);
   const model=pose&&modelOf(d,pose.modelId);
   const {asset,spec}=can('resources.read')?binding(d,station.id):{};
@@ -57,6 +56,6 @@ export function stationInfo({d,can},station,taskId){
   const issues=work.filter(t=>t.technicalHold||['blocked','pendingInspection'].includes(t.state));
   const observations=signalOf(d,station.id);
   const channel=d.channels?.find(c=>c.stationId===station.id);
-  return {station,manual,asset,spec,pose,model,work,past,task,order,plantOrder,stage,transfer,issues,missing,occupied,
+  return {station,manual,asset,spec,pose,model,work,past,task,order,stage,transfer,issues,missing,occupied,
     observations,channel,statistics:d.statistics,sample:currentSample(d,station)};
 }

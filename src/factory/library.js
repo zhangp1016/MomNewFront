@@ -8,7 +8,8 @@ import {categoryName,productForm} from './product-directory.js';
 import {catalogForm,modelName,manifestModels} from './model-catalog.js';
 import {bulk} from './preparation.js';
 function versionCard(ctx,v){
-  const {d,can}=ctx;
+  const {d}=ctx;
+  const can=right=>canForSteps(ctx,v.operations,right);
   const actions=[];
   const decide=action=>actions.push(btn('version.decide',decisions[action],v.id,'',action==='return'||action==='archive'?'ui-secondary':'ui-primary',action));
   if(['draft','returned'].includes(v.state)&&can('products.edit')&&!v.restrictedFiles){
@@ -75,7 +76,7 @@ export function products(ctx){
     body:section('product',p.name,p.active?'启用':'停用',row('主分类',categoryName(d.productCategories,p))+
       (!p.categoryId&&p.category!=='未分类'?row('原类别',p.category):'')+row('客户',p.customer)+row('客户图号',p.drawingNo)+row('客户零件号',p.partNo)+row('材料',p.material)+
       row('业务标记',p.tags?.join('、')||'—')+
-      (can('versions.read')?versionSummary({...p,versions:routes},true,true):'')+
+      (can('versions.read')?versionSummary({...p,versions:routes},true,true,ctx.p.stationIds!==null):'')+
       bar(star(p,true),p.family?.length>1&&link('product-book','派生关系 · '+p.family.length,p.id,'family')))+
       section('drawing','图纸与文件',p.files.length+' 份可见',filesHtml(ctx,p.files)+
         bar(p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus')))+
@@ -83,15 +84,17 @@ export function products(ctx){
     actions:bar(btn('open-book','完整档案','product','product'),can('products.edit')&&btn('product.save','编辑档案',p.id,'edit'),p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id))}};
 }
 
-import {activeAreas,isPlant,stationLabel} from './areas.js';
+import {activeAreas,canInArea,canForSteps,stationLabel} from './areas.js';
 
 function requirement(d,r){
   const specs=(d.resources||[]).filter(a=>a.active);
   return `<div class="fx-line-edit" data-req>${select('spec','需求规格',items(specs),r?.resourceId)}${count('amount','数量',r?.quantity)}${select('basis','用量口径',[['batch','每批'],['piece','每件']],r?.perPiece?'piece':'batch')}${removeRow()}</div>`;
 }
 const fileLabel=f=>fileTypes[f.kind]+' · '+f.name+' · '+f.version;
+const editableStations=d=>d.stations.filter(st=>st.active&&
+  (!d.factory?.areaAccess?.length||d.factory.areaAccess.some(a=>a.areaId===st.areaId&&a.grants.includes('products.edit'))));
 export function operation(d,op,product){
-  return `<div class="fx-operation" data-op><div class="fx-line-edit">${input('step','工序名称',op?.name)}${select('station','执行工位',items(d.stations.filter(a=>a.active),st=>stationLabel(d,st)),op?.stationId)}${removeRow()}</div>
+  return `<div class="fx-operation" data-op><div class="fx-line-edit">${input('step','工序名称',op?.name)}${select('station','执行工位',items(editableStations(d),st=>stationLabel(d,st)),op?.stationId)}${removeRow()}</div>
     <div data-requirements>${op?.requirements.map(r=>requirement(d,r)).join('')||''}</div>${d.resources?.some(r=>r.active)?link('add-req','＋ 资源需求'):''}
     <details class="fx-op-files" ${op?.fileIds?.length||product?.files.some(f=>f.kind==='program')?'open':''}>
     <summary>工序专用资料与发布要求</summary>
@@ -117,7 +120,7 @@ export function libraryForm(ctx,kind,id,extra){
   }
   if(['version.save','version.new','version.copy','version.reuse'].includes(kind)){
     const v=lookup(d.versions,id),reuse=kind==='version.reuse',p=lookup(d.products,reuse?extra:v?.productId||id);
-    if(!d.stations.some(a=>a.active))throw Error('请先在车间中新增工位。');
+    if(!editableStations(d).length)throw Error('暂无可编制工艺的启用工位，请核对工位与岗位权限。');
     const edit=kind==='version.save';
     const formSpec=fields(edit?'编辑工艺草稿':'编制工艺','version.save',versionField(edit?v.version:'')+input('drawing','图纸版次',reuse?p.currentDrawing||'':v?.drawing??p.currentDrawing??'')+
       check('requiresSign','审核前需质量会签','yes',v?.requiresSign)+
@@ -152,9 +155,13 @@ export function libraryForm(ctx,kind,id,extra){
   if(kind==='asset.save'||kind==='asset.new'){
     const r=lookup(d.resources,extra||id),a=lookup(r.assets,id);
     const machine=r.type==='machine';
-    const site=isPlant(d)?select('areaId','存放范围',[['','全厂共享'],...items(activeAreas(d))],a?.areaId||'',false,false):'';
-    const station=machine?installationFields(d,r,a):select('stationId','绑定工位',[['','不绑定'],
-      ...items(d.stations.filter(st=>st.active||st.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false);
+    const areas=activeAreas(d).filter(area=>canInArea(ctx,area.id,'assets.edit'));
+    const choices=[...(d.factory.factoryWide?[['','全厂共享']]:[]),...items(areas)];
+    const defaultArea=a?a.areaId||'':lookup(areas,s.areaFilter)?.id||choices[0]?.[0]||'';
+    const site=choices.length>1?select('areaId','存放范围',choices,defaultArea,false,false):'';
+    const stations=d.stations.filter(st=>canInArea(ctx,st.areaId,'assets.edit'));
+    const station=machine?installationFields(d,r,a,stations):select('stationId','绑定工位',[['','不绑定'],
+      ...items(stations.filter(st=>st.active||st.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false);
     const title=machine?(a?'编辑实物与安装':'登记实物与安装'):a?'编辑实物':'登记实物或批次';
     const form=fields(title,'asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
       site+(machine?boolSelect(a?.active)+station:station+(!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active)),
@@ -163,7 +170,7 @@ export function libraryForm(ctx,kind,id,extra){
         const stationId=machine&&!values.active?null:values.stationId||null;
         // A hidden area selector must not turn a removed machine into shared stock.
         const areaId=lookup(d.stations,stationId)?.areaId||
-          (site?values.areaId:machine&&a?a.areaId:d.factory.areaId)||null;
+          (site?values.areaId:defaultArea)||null;
         return {...values,resourceId:r.id,areaId,stationId};
       });
     return machine?{...form,install:{spec:r,asset:a}}:form;

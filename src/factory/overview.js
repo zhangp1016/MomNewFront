@@ -1,4 +1,4 @@
-import {areaTypes,activeAreas} from './areas.js';
+import {areaPicker,areaTypes,activeAreas} from './areas.js';
 import {btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
 import {transferStatus} from './transfers.js';
 import {stateOf} from './station-data.js';
@@ -44,7 +44,7 @@ function areaCard(a,can){
     ${can('tasks.read')?`<div class="fx-area-numbers">${items.map(([name,n])=>`<div data-kind="${n?name:''}"><b>${n}</b><small>${name}</small></div>`).join('')}</div>`:''}
     <div class="fx-station-list">${stations.slice(0,3).join('')||'<small>尚未布置工位</small>'}${stations.length>3?'<small>+'+(stations.length-3)+'</small>':''}
       ${note?tag(note,'warn'):''}</div>
-    <footer>${can('tasks.read')?btn('scope','现场任务',a.id,'tasks','ui-secondary','tasks'):''}
+    <footer>${can('tasks.read')?btn('area-tasks','现场任务',a.id,'tasks','ui-secondary'):''}
       ${btn('scope','进入车间',a.id,'forward','ui-link')}</footer>
   </article>`;
 }
@@ -64,7 +64,7 @@ export function overview({d,can}){
   const tasks=can('tasks.read');
   const sections=`<div class="fx-area-grid">${m.areas.map(a=>areaCard(a,can)).join('')}</div>`;
   const simulation=d.channels?.some(c=>c.adapter?.simulated)?' · 含模拟车间数据':'';
-  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位'+simulation)+
+  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位'+simulation,areaPicker(d))+
     (tasks?`<div class="fx-totals">
       ${can('orders.read')?metric('open-orders','orders','未交付订单',m.openOrders,'clipboard'):''}
       ${metric('filter-tasks','wip','在制批次',m.wip,'layers')}

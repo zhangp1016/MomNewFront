@@ -237,6 +237,7 @@ def channel_info(channel, actor):
 async def outstanding(db, actor, stations):
     if not stations or "tasks.read" not in actor.grants:
         return {}
+    stations = [s for s in stations if actor.permits(s, "tasks.read")]
     return dict(
         (
             await db.execute(
@@ -305,6 +306,7 @@ async def readings(
             ],
         }
         if stationId:
+            actor = actor.at_station(stationId)
             channel = active.get(stationId)
             history = []
             if channel:
@@ -341,7 +343,7 @@ async def readings(
                     keys = ("rpm", "loadPct", "feedMmMin", "powerKw")
                     if board:
                         keys += ("counter", "tool", "alarm")
-                        if "engineering.read" in actor.grants:
+                        if actor.permits(summary["id"], "engineering.read"):
                             keys += ("program", "block")
                     summary["readings"] = {k: current.last_sample.get(k) for k in keys}
             if board:
@@ -368,6 +370,7 @@ async def history(
     async with request.app.state.database.sessions() as db:
         revision = await begin(db, workshop_id)
         station = await Job(db, actor, revision).station(stationId)
+        actor = actor.at_station(stationId)
         active = await channels(db, actor, [station.id], stable=True)
         channel = active.get(station.id)
         ensure(channel and channel.id == channelId, "channel_closed")

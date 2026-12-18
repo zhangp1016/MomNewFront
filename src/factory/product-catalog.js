@@ -28,7 +28,7 @@ function catalogTools(ctx,paths){
   const c=ctx.s.catalog,facets=c.result?.facets||{};
   const states=[['all','全部条件'],['active','已启用'],['inactive','已停用']];
   if(ctx.can('documents.read'))states.push(['incomplete','资料待完善']);
-  if(ctx.can('versions.read'))states.push(['ready','有适用工艺'],['missing','无适用工艺'],['submitted','待审核'],['pending','工艺待处理']);
+  if(ctx.can('versions.read'))states.push(['ready','有适用工艺'],['missing',ctx.p.stationIds===null?'无适用工艺':'无可见适用工艺'],['submitted','待审核'],['pending','工艺待处理']);
   const extra=c.tag||c.operation||c.sort!=='code';
   const customers=facets.customers?.map(a=>a.name)||[];
   const keep=(list=[],v)=>pairs(v&&!list.includes(v)?[v,...list]:list);
@@ -77,8 +77,7 @@ function directory(ctx,paths){
     <div class="pc-modes">${toggle('mode','category','按分类',byCategory)}${toggle('mode','customer','按客户',!byCategory)}</div>
     ${searchable?`<label class="fx-find">${icon('search')}<input type="search" data-pc-dir-filter maxlength="120" autocomplete="off" aria-label="${placeholder}" placeholder="${placeholder}" value="${esc(c.directoryQuery)}"></label>`:''}
     <div class="pc-tree">${directoryRows(c,paths)}</div>
-    ${byCategory&&canOrganize(ctx)?btn('pc-manage','管理分类','','edit','ui-link pc-manage'):
-      byCategory&&ctx.can('products.edit')&&ctx.d.factory.factoryWide&&ctx.d.factory.areaId?'<small class="pc-scope">在全厂总览下可管理分类</small>':''}
+    ${byCategory&&canOrganize(ctx)?btn('pc-manage','管理分类','','edit','ui-link pc-manage'):''}
     </aside>`;
 }
 
@@ -93,7 +92,8 @@ export function partIcon(label=''){
     ${hole(11,10,2)}${hole(21,9,2)}${hole(18,13)}${plate?'':hole(8,20,2.6)+hole(14,23,2.2)+hole(26,21,3.5)}</g>`;
   return `<span class="pc-part" aria-hidden="true"><svg viewBox="0 0 36 36" width="32" height="32">${shape}</svg></span>`;
 }
-export function versionSummary(p,technical=true,detail=false){
+export function versionSummary(p,technical=true,detail=false,restricted=false){
+  const unavailable=restricted?'当前权限下无适用工艺':'暂无适用工艺';
   if(!p.active)return detail?'':tag('已停用');
   if(!technical)return p.currentDrawing?tag('图 '+p.currentDrawing,'info'):tag('已启用','ok');
   const effective=p.versions.filter(v=>v.state==='published'&&v.effective);
@@ -102,10 +102,10 @@ export function versionSummary(p,technical=true,detail=false){
   const pendingLabel=v=>v.version+' '+versionStates[v.state];
   if(detail){
     const line=(name,content)=>`<div class="fx-line"><span>${name}</span><div class="pc-route-tags">${content}</div></div>`;
-    return line('适用图版 / 工艺',effective.map(v=>tag(label(v),'ok')).join('')||tag('暂无适用工艺'))+
+    return line('适用图版 / 工艺',effective.map(v=>tag(label(v),'ok')).join('')||tag(unavailable))+
       (pending.length?line('工艺变更',pending.map(v=>tag(pendingLabel(v),'warn')).join('')):'');
   }
-  return `<div class="pc-versions">${effective.length?tag(label(effective[0]),'ok')+(effective.length>1?`<small title="${esc(effective.map(label).join('、'))}">另有 ${effective.length-1} 个可选版本</small>`:''):tag('暂无适用工艺')}
+  return `<div class="pc-versions">${effective.length?tag(label(effective[0]),'ok')+(effective.length>1?`<small title="${esc(effective.map(label).join('、'))}">另有 ${effective.length-1} 个可选版本</small>`:''):tag(unavailable)}
     ${pending.length?`<small class="pc-pending">${esc(pendingLabel(pending[0]))}${pending.length>1?' +'+(pending.length-1):''}</small>`:!effective.length&&p.versions.some(v=>v.state==='draft')?'<small>编制中</small>':''}</div>`;
 }
 export const star=(p,label=false)=>`<button type="button" class="pc-star${label?' pc-star-label':''}" data-do="pc-star" data-id="${esc(p.id)}" aria-label="${p.favorite?'取消收藏':'收藏'} ${esc(p.code)}" aria-pressed="${!!p.favorite}" title="${p.favorite?'取消收藏':'收藏'}">${icon('star')}${label?p.favorite?'已收藏':'收藏':''}</button>`;
@@ -123,7 +123,7 @@ function resultList(ctx,paths){
     const name=`<div class="pc-name">${partIcon(path?.label||'')}<div>${text(p.name,p.code)}${s.cards?mark:''}</div></div>`;
     const drawing=text(p.drawingNo,p.customer+(p.partNo?' · 料号 '+p.partNo:''));
     const material=`<div title="${esc(path?.label||category)}">${text(category,p.material)}</div>`;
-    const versions=versionSummary(p,can('versions.read'));
+    const versions=versionSummary(p,can('versions.read'),false,ctx.p.stationIds!==null);
     const view=btn('select','查看',p.id,'arrow','ui-link pc-view');
     const attrs=`data-do="select" data-id="${esc(p.id)}" data-selected="${p.id===s.id}"`;
     if(s.cards)return `<article ${attrs}><header>${tick(p)}${name}${star(p)}</header><div>${drawing}</div>${material}<footer>${versions}${view}</footer></article>`;

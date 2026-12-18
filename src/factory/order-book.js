@@ -2,7 +2,7 @@ import {orderChoice} from './product-picker.js';
 import {orderStates} from '../services/order-query.js';
 import {shippingPage} from './shipping.js';
 import {taskStates} from '../services/contracts.js';
-import {areaName} from './areas.js';
+import {areaName,canForOrder,canForSteps} from './areas.js';
 import {bar,btn,confirm,count,data,fields,group,hint,input,lines,link,lookup,note,primary,removeRow,row,tag,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
 
@@ -41,14 +41,14 @@ export function nextStep(d,o){
 }
 export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
   const {s,can,d,p}=ctx;
-  const plan=can('orders.plan')&&!o.deliveredOn;
+  const plan=canForOrder(ctx,o,'orders.plan')&&!o.deliveredOn;
   const all=o.items.flatMap(l=>l.batches.map(b=>({l,b})));
   const focus=orderFocus(d,o);
   const scheduled=o.schedule||{};
   const [next,page]=nextStep(d,o);
   const edit=plan&&btn('order.update','调整计划',o.id,'edit');
   const linked=l=>can('products.read')&&link('open-product','查看产品档案',l.productId);
-  const arrange=l=>plan&&balance(l)>0&&effectiveVersions(d,l.productId).length>0&&primary('batch.dispatch','下达批次',l.id);
+  const arrange=l=>plan&&balance(l)>0&&effectiveVersions(d,l.productId).some(v=>canForSteps(ctx,v.operations,'orders.plan'))&&primary('batch.dispatch','下达批次',l.id);
   const summary=()=>panel('clipboard','履约进度',strip(['要求交期',o.due],['预计交付',scheduled.forecast,scheduled.forecast>o.due?'danger':''],
     ['订单数量',o.quantity+' 件'],['合格',o.good+' 件','info'],['已交付',o.shipped+' 件'],['可交付',all.reduce((n,{b})=>n+b.available,0)+' 件'])+
     bar(tag(orderStates[o.state],'info'),...o.risks.map(r=>tag(r.label,['blocked','overdue','hold'].includes(r.code)?'danger':'warn'))),link('book-tab','下一步 · '+next,page))+

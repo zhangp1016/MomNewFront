@@ -24,6 +24,14 @@ from .tables import (
 
 
 class Library:
+    def can_read_original(self, fid):
+        # Task previews held as an operator in another area are not engineering originals.
+        actor = self.actor
+        return actor.can_view_file(fid) and (
+            not actor.parts
+            or any("engineering.read" in a.grants and a.can_view_file(fid) for a in actor.parts)
+        )
+
     async def workspace_products(self):
         """IDs required outside the product browser (orders, drafts, incoming drawings and setups)."""
         shop = self.shop
@@ -82,7 +90,11 @@ class Library:
         self.allowed_versions = {
             k: v
             for k, v in self.versions.items()
-            if all(step["stationId"] in self.stations for step in v.operations)
+            if all(
+                step["stationId"] in self.stations
+                and (not self.actor.parts or self.actor.permits(step["stationId"], "versions.read"))
+                for step in v.operations
+            )
         }
         self.routes = grouped(self.allowed_versions.values(), "product_id")
         self.files = {f.id: f for f in await related(FileRevision, FileRevision.product_id)}
@@ -101,10 +113,16 @@ class Library:
         self.by_spec = grouped(self.assets.values(), "resource_id")
         assigned = {a.resource_id for a in all_assets}
         self.resources = {k: r for k, r in self.resources.items() if self.by_spec[k] or k not in assigned}
+        model_specs = set(self.resources)
+        if self.actor.parts and self.can("models.read"):
+            reader = self.actor.for_right("models.read")
+            model_specs = (model_specs - assigned) | {
+                a.resource_id for a in self.assets.values() if reader.can_view_asset(a.area_id, a.station_id)
+            }
         self.models = {
             m.id: m
             for m in await self.rows(ResourceModel)
-            if m.resource_id in self.resources and self.can("models.read")
+            if m.resource_id in model_specs and self.can("models.read")
         }
         self.model_list = grouped(self.models.values(), "resource_id")
         self.certificates = grouped(
@@ -144,7 +162,7 @@ class Library:
             "id": doc.id,
             "kind": doc.kind,
             "version": doc.version,
-            "permitted": self.actor.can_view_file(doc.id),
+            "permitted": self.can_read_original(doc.id),
         }
         if item["permitted"]:
             item.update(fileId=doc.id, name=doc.name, size=doc.size, sha256=doc.sha256)
@@ -178,7 +196,7 @@ class Library:
             "files": [
                 {"id": fid, "name": self.files[fid].name, "version": self.files[fid].version}
                 for fid in v.file_ids
-                if self.actor.can_view_file(fid)
+                if self.can_read_original(fid)
             ],
         }
 
@@ -344,10 +362,8 @@ class Library:
                         "size": self.files[m.file_id].size,
                         "registered": iso(self.files[m.file_id].created_at),
                         "author": self.people.get(self.files[m.file_id].created_by),
-                        "fileId": m.file_id if self.actor.can_view_file(m.file_id) else None,
-                        "fileName": self.files[m.file_id].name
-                        if self.actor.can_view_file(m.file_id)
-                        else None,
+                        "fileId": m.file_id if self.can_read_original(m.file_id) else None,
+                        "fileName": self.files[m.file_id].name if self.can_read_original(m.file_id) else None,
                     }
                     for m in self.model_list[r.id]
                 ],
@@ -361,7 +377,9 @@ class Library:
             "batchId": task.batch_id,
             "stationId": task.station_id,
             "operationId": task.operation_id,
-            "packageId": self.versions[batch.version_id].package_id if self.can("packages.read") else None,
+            "packageId": self.versions[batch.version_id].package_id
+            if self.actor.permits(task.station_id, "packages.read")
+            else None,
             "requirements": [{k: r[k] for k in ("id", "resourceId", "code")} for r in task.requirements],
             "uses": [
                 {
@@ -397,7 +415,7 @@ class Library:
                     "file": self.file_info(self.files[r.file_id]),
                 }
                 for r in sorted(self.receipts, key=lambda r: self.files[r.file_id].created_at, reverse=True)
-                if self.actor.can_view_file(r.file_id)
+                if self.can_read_original(r.file_id)
             ]
         data.update(self.product_data())
         if self.can("manifests.read"):
@@ -423,7 +441,7 @@ class Library:
                     "currentDrawing": p.current_drawing,
                     "active": p.active,
                     "files": [
-                        self.file_info(f) for f in self.originals[p.id] if self.actor.can_view_file(f.id)
+                        self.file_info(f) for f in self.originals[p.id] if self.can_read_original(f.id)
                     ],
                 }
                 for p in self.products.values()
@@ -436,16 +454,16 @@ class Library:
                         {
                             **step,
                             "fileIds": [
-                                fid for fid in step.get("fileIds", []) if self.actor.can_view_file(fid)
+                                fid for fid in step.get("fileIds", []) if self.can_read_original(fid)
                             ],
                         }
                         for step in v.operations
                     ],
-                    "commonFileIds": [fid for fid in common_ids(v) if self.actor.can_view_file(fid)],
+                    "commonFileIds": [fid for fid in common_ids(v) if self.can_read_original(fid)],
                     "legacyPrograms": any(
-                        fid in self.program_ids for fid in common_ids(v) if self.actor.can_view_file(fid)
+                        fid in self.program_ids for fid in common_ids(v) if self.can_read_original(fid)
                     ),
-                    "restrictedFiles": any(not self.actor.can_view_file(fid) for fid in v.file_ids),
+                    "restrictedFiles": any(not self.can_read_original(fid) for fid in v.file_ids),
                     "drawing": v.drawing,
                     "effective": self.effective(v),
                     "requiresSign": v.requires_sign,

@@ -79,6 +79,101 @@ async def test_two_sessions_disjoint_roles_and_stale_page(site):
         await checked(left.post(BASE + "/account/scope", json={"areaId": b}), 403)
 
 
+async def test_authorized_workspace_combines_views_without_combining_powers(site):
+    app, admin = site
+    a, b, q, _, order = await workflow(admin)
+    assignments = [
+        {"areaId": a, "roles": ["lead"], "stationIds": None},
+        {"areaId": b, "roles": ["operator"], "stationIds": None},
+        {"areaId": q, "roles": ["keeper"], "stationIds": None},
+    ]
+    await write(
+        admin,
+        "person.save",
+        code="S2",
+        login="mixed",
+        name="范师傅",
+        password=SECRET,
+        assignments=assignments,
+    )
+    async with http(app) as staff, http(app) as worker:
+        person = await login(staff, "mixed")
+        data = await workspace(staff)
+        factory = data["factory"]
+        assert factory["areaId"] is None and not factory["factoryWide"]
+        segment = {item["areaId"]: item for item in factory["areaAccess"]}
+        assert set(segment) == {a, b, q}
+        assert "tasks.assign" in segment[a]["grants"] and "tasks.assign" not in segment[b]["grants"]
+        assert "tasks.report" in segment[b]["grants"] and "tasks.report" not in segment[a]["grants"]
+        assert len(person["stationIds"]) == len(data["stations"]) == 3
+        assert "订单客户保密" not in str(data) and not data["orders"]
+        assert not data["versions"]
+        tasks = {t["areaId"]: t for t in data["tasks"]}
+        assert set(tasks) == {a, b}
+        assert not any(tasks[b]["stationId"] in p["stationIds"] for p in data["operators"])
+        assert (
+            await write(staff, "task.assign", id=tasks[b]["id"], personId=person["id"], expected=403)
+            == "station_denied"
+        )
+        assert (
+            await write(staff, "task.act", id=tasks[a]["id"], action="claim", expected=403) == "access_denied"
+        )
+        other = await login(worker, "worker")
+        await write(staff, "task.assign", id=tasks[a]["id"], personId=other["id"])
+        await write(worker, "task.act", id=tasks[a]["id"], action="claim")
+        await write(worker, "task.report", id=tasks[a]["id"], quantity=20)
+        move = (await workspace(staff))["transfers"][0]
+        assert move["sourceTaskId"] == tasks[a]["id"] and move["targetTaskId"] == tasks[b]["id"]
+        await write(staff, "task.act", id=tasks[b]["id"], action="claim", received=20)
+        assert (
+            next(t for t in (await workspace(staff))["tasks"] if t["areaId"] == b)["operatorId"]
+            == person["id"]
+        )
+        assert (await workspace(admin))["orders"][0]["id"] == order
+        # A legacy single-area session can return to the account's combined grants, never other workshops.
+        await choose(worker, b)
+        assert len((await workspace(worker))["tasks"]) == 1
+        await checked(worker.post(BASE + "/account/scope", json={"authorized": True, "areaId": None}), 204)
+        await me(worker)
+        assert {t["areaId"] for t in (await workspace(worker))["tasks"]} == {a, b}
+        await checked(worker.post(BASE + "/account/scope", json={"authorized": True, "areaId": q}), 403)
+
+
+async def test_multi_area_technical_and_inventory_access(site):
+    app, admin = site
+    a, b, q, _, order = await workflow(admin)
+    fields = dict(code="T4", login="method", name="李工", password=SECRET)
+    grants = [{"areaId": area, "roles": ["lead", "technician"], "stationIds": None} for area in [a, b, q]]
+    await write(admin, "person.save", **fields, assignments=grants)
+    async with http(app) as tech:
+        await login(tech, "method")
+        data = await workspace(tech)
+        assert [o["id"] for o in data["orders"]] == [order]
+        assert len(data["versions"]) == 1 and len(data["versions"][0]["operations"]) == 3
+        catalog = await checked(tech.get(SHOP + "/product-catalog", params={"q": "联轴器"}))
+        assert catalog["total"] == 1
+        assert len((await workspace(tech))["tasks"]) == 3
+        resource = await write(admin, "resource.save", code="KEPT", type="fixture", name="夹具", unit="件")
+        asset = dict(location="料架", source="外购", resourceId=resource)
+        await write(tech, "asset.save", code="A1", areaId=a, **asset)
+        await write(tech, "asset.save", code="B1", areaId=b, **asset)
+        shared = await write(admin, "asset.save", code="ALL", areaId=None, **asset)
+        assert {x["code"] for x in (await workspace(tech))["resources"][0]["assets"]} == {"A1", "B1", "ALL"}
+        await write(tech, "asset.save", code="ALL", id=shared, areaId=a, expected=403, **asset)
+        await write(tech, "asset.save", code="WIDE", areaId=None, expected=403, **asset)
+        file_id = await write(
+            tech,
+            "file.upload",
+            productId=data["products"][0]["id"],
+            type="drawing",
+            name="联轴器图纸.pdf",
+            version="B",
+            content="QUJD",
+        )
+        await me(tech)
+        assert (await tech.get(SHOP + "/files/" + file_id)).content == b"ABC"
+
+
 async def test_area_lifecycle_and_layout(site):
     app, admin = site
     a = (await workspace(admin))["areas"][0]["id"]

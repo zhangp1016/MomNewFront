@@ -1,5 +1,6 @@
 import {bar,btn,data,esc,fields,filter,find,group,hint,input,link,lookup,match,note,primary,row,section,table,tag,text,title,tools,when} from './ui.js';
 import {fact,link as answerLink,mentions} from '../assistant/answers.js';
+import {taskAreaFilter,canAt} from './areas.js';
 import {readWorkspace} from './api.js';
 
 const labels={pending:'待转出',transit:'待接收',discrepancy:'数量差异',received:'已接收'};
@@ -17,7 +18,8 @@ export async function queryTransfers(person,q,signal){
 }
 const actions={created:'完工待转出',send:'转出',receive:'接收',difference:'实收不符',resolve:'复核后重发'};
 export const transferStatus=x=>tag(labels[x.state],({pending:'warn',transit:'info',discrepancy:'danger',received:'ok'})[x.state]);
-export const canExecute=({d,can},t)=>Boolean(t&&(can('tasks.report')||can('quality.decide')&&lookup(d.stations,t.stationId)?.type==='qc'));
+export const canExecute=(ctx,t)=>Boolean(t&&(canAt(ctx,t.stationId,'tasks.report')||
+  canAt(ctx,t.stationId,'quality.decide')&&lookup(ctx.d.stations,t.stationId)?.type==='qc'));
 export const pendingTransfer=(d,id)=>d.transfers?.find(x=>x.targetTaskId===id&&x.state!=='received');
 export const occupant=(d,t)=>(d.tasks||[]).find(other=>other.stationId===t.stationId&&other.id!==t.id&&['running','blocked'].includes(other.state));
 export function claimable(ctx,t){
@@ -35,7 +37,13 @@ export function waitingFor(d,t){
   if(active)return '工位由 '+active.batchNo+' 占用，等待释放。';
   return transfer?'请完成车间交接后再开工。':'';
 }
-export const pendingCount=d=>d.transfers?.filter(x=>x.state!=='received').length||0;
+export function transfersFor(d,areaId){
+  const list=d.transfers||[];
+  if(!areaId)return list;
+  const ids=new Set((d.tasks||[]).filter(t=>t.areaId===areaId).map(t=>t.id));
+  return list.filter(x=>ids.has(x.sourceTaskId)||ids.has(x.targetTaskId));
+}
+export const pendingCount=(d,areaId)=>transfersFor(d,areaId).filter(x=>x.state!=='received').length;
 export function transferLink(d,id,actionId){
   const links=d.transfers?.filter(x=>x.batchId===id)||[];
   if(!links.length)return '';
@@ -49,7 +57,7 @@ export function transferLink(d,id,actionId){
 function canHandle(ctx,x){
   if(x.state==='received')return false;
   const task=lookup(ctx.d.tasks,x.state==='transit'?x.targetTaskId:x.sourceTaskId);
-  return task&&!task.technicalHold&&(ctx.can('tasks.assign')||canExecute(ctx,task));
+  return task&&!task.technicalHold&&(canAt(ctx,task.stationId,'tasks.assign')||canExecute(ctx,task));
 }
 function drawer(ctx,x){
   if(!x)return;
@@ -81,12 +89,12 @@ function drawer(ctx,x){
 }
 
 export function transfers(ctx){
-  const {d,s}=ctx, open=d.transfers.filter(x=>x.state!=='received');
-  const visible=d.transfers.filter(x=>match(s.q,x.batchNo,x.orderNo,x.product,x.sourceArea,x.targetArea)&&
+  const {d,s}=ctx, list=transfersFor(d,s.areaFilter),open=list.filter(x=>x.state!=='received');
+  const visible=list.filter(x=>match(s.q,x.batchNo,x.orderNo,x.product,x.sourceArea,x.targetArea)&&
     (!s.filter?x.state!=='received':s.filter==='all'||(s.filter==='mine'?canHandle(ctx,x):s.filter===x.state)));
   const pending=open.filter(x=>canHandle(ctx,x)).length;
   const body=title('process','车间交接',`待交接 ${open.length} 批 · 当前可处理 ${pending} 批 · 数量差异 ${open.filter(x=>x.state==='discrepancy').length} 批`)+
-    tools(find(s.q,'搜索批次、订单、产品或车间'),filter('交接状态',[['','待交接'],['mine','我可处理'],['all','全部交接'],...Object.entries(labels)],s.filter))+
+    tools(find(s.q,'搜索批次、订单、产品或车间'),taskAreaFilter(ctx),filter('交接状态',[['','待交接'],['mine','我可处理'],['all','全部交接'],...Object.entries(labels)],s.filter))+
     table(['批次 / 订单','产品','转出 → 接收','应交 / 实收','状态','最近操作'],visible.map(x=>{
       const e=x.events.at(-1);
       return [x.id,text(x.batchNo,x.orderNo),esc(x.product),text(x.sourceArea+' → '+x.targetArea,x.mode==='simple'?'简易交接':'严格交接'),

@@ -25,7 +25,7 @@ export function modelLibrary(ctx){
     bar(btn('resource-tab','返回台账','stock','undo'),manage(ctx)&&primary('scene.model','新增设施')))+
     tools(find(s.q,'搜索模型名称、编号或类型'),`<select data-filter aria-label="模型类别">${Object.entries(categories).map(([k,l])=>`<option value="${k}" ${s.filter===k?'selected':''}>${l}</option>`).join('')}</select>`)+
     `<div class="fx-model-grid">${cards||hint('没有匹配的三维外观。')}</div>`+
-    (can('resources.edit')&&!manage(ctx)?hint('切换到全厂范围可维护共享模型。'):'');
+    (can('resources.edit')&&!manage(ctx)?hint('共享模型由全厂授权的资源管理员维护。'):'');
   const model=lookup(models,s.id);
   if(!model)return {body};
   const used=refs(model);

@@ -1,4 +1,5 @@
 import {bar,btn,esc,hint,link,listOptions,tag} from './ui.js';
+import {areaName} from './areas.js';
 import {stateOf,workStatus} from './station-data.js';
 export {stateOf};
 
@@ -66,13 +67,14 @@ export function routePanel({d,s,prefs=studioView},info){
   const placed=visible.steps.filter(step=>step.task);
   const partial=placed.length<t.stepCount||crossings.some(x=>!x.targetTaskId||!x.sourceTaskId);
   const rows=placed.map(({task,placed})=>{
-    const label=task.step+' · '+task.name+' / '+task.stationCode;
+    const remote=task.areaId&&task.areaId!==info.station.areaId;
+    const label=task.step+' · '+task.name+' / '+(remote?areaName(d,task.areaId)+' · ':'')+task.stationCode;
     const current=task.id===t.id;
     return `<div class="fx-pair" data-current="${current}">${current?`<b>${esc(label)}</b>`:
-      btn('route-step',label,task.stationId,'','ui-link',task.id)}${tag(placed?workStatus(task):'待摆放',placed?'neutral':'warn')}</div>`;
+      btn('route-step',label,task.stationId,'','ui-link',task.id)}${tag(remote||placed?workStatus(task):'待摆放',remote||placed?'neutral':'warn')}</div>`;
   }).join('');
   return `<details class="fx-batch-route" ${enabled?'open':''}><summary>批次工艺路线 · ${placed.length} 道</summary>`+
-    rows+(partial?hint('仅显示当前范围的工序。跨车间或未摆放的工位不会连线。'):'')+
+    rows+(partial?hint('仅显示已授权工序，路线在同一车间内连线。'):'')+
     crossings.map(move=>link('open-transfer',move.sourceArea+' → '+move.targetArea,move.id)).join('')+
     (!s.plan&&visible.ids.length>1&&prefs.route?bar(link('route-toggle',enabled?'收起路线':'在车间显示路线',t.batchId)):'')+
     (!prefs.route?hint('可在显示设置中启用批次路线。'):'')+'</details>';

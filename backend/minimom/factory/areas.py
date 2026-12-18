@@ -19,6 +19,8 @@ async def area_for(job: Job, requested: str | None = None) -> Area:
         ensure(len(job.actor.areas) == 1, "area_required", 422)
         selected = job.actor.areas[0]
     ensure(selected in job.actor.areas, "area_denied", 403)
+    if job.actor.parts:
+        job.actor = job.actor.at_area(selected)
     area = await job.db.get(Area, selected)
     ensure(area and area.factory_id == job.shop and area.active, "area_denied", 403)
     return area

@@ -1,3 +1,4 @@
+import {fullArea} from './areas.js';
 import {esc,icon,hint,tag,listOptions,lookup,row,stationTypes,when} from './ui.js';
 import {deviceKind,modelOf,roomPlan} from './floor-plan.js';
 import {modelLabel,thumbnail} from './appearance-data.js';
@@ -136,7 +137,7 @@ function overview(d,state,i){
     const area=lookup(d.areas,state.areaId);
     return section('shop','布局概况')+`<div class="st-preview">${icon('layout')}<div><b>${esc(area.name)}</b><small>${esc(area.code)}</small></div></div>`+
       row('车间尺寸',room.width+' × '+room.depth+' m')+row('已摆放工位',items.filter(v=>v.device&&v.placed).length+' 个')+
-      (d.factory.areaFull?row('辅助设施',items.filter(v=>!v.device).length+' 个'):hint('仅显示已授权的工位。'))+
+      (fullArea(d,state.areaId)?row('辅助设施',items.filter(v=>!v.device).length+' 个'):hint('仅显示已授权的工位。'))+
       row('待摆放',items.filter(v=>!v.placed).length+' 个')+row('已停用',state.inactive.length+' 个')+
       hint('选择清单或场景中的元素查看属性。');
   }

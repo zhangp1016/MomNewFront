@@ -1,6 +1,6 @@
 import {card} from '../detail-cards.js';
-import {bar,btn,esc,filter,find,group,hint,icon,link,lookup,match,primary,resourceTypes,row,section,table,tag,text,title,tools,when} from './ui.js';
-import {areaFilter,isPlant,placeLabel} from './areas.js';
+import {bar,btn,esc,filter,find,group,hint,icon,items,link,listOptions,lookup,match,primary,resourceTypes,row,section,table,tag,text,title,tools,when} from './ui.js';
+import {activeAreas,canEditAsset,canInArea,placeLabel} from './areas.js';
 import {installationStatus,installedAt} from './installation.js';
 import {captureSetting} from './device-actions.js';
 import {catalog,catalogFilter,modelName} from './model-catalog.js';
@@ -31,7 +31,7 @@ function revisions(ctx,r,owner){
   return `<details class="rs-log"><summary>外观记录 · ${logs.length} 条</summary>${logs.map((v,index)=>{
     const m=modelOf(ctx.d,v.modelId),asset=r.id===owner.id?'':owner.id;
     const restore=index>0&&v.modelId!==owner.appearanceId&&m?.active&&canConfigure(ctx)&&r.active&&owner.active&&
-      (!asset||ctx.can('assets.edit')&&(!owner.stationId||canSync(ctx)));
+      (!asset||canEditAsset(ctx,owner)&&(!owner.stationId||canSync(ctx)));
     return group(m?modelLabel(m):asset?'沿用规格':'待选择',v.actor+' · '+when(v.at),
       restore?link('appearance-edit','恢复此版',r.id,asset+'|'+m.id):tag(index?'历史':'当前'),'');
   }).join('')}</details>`;
@@ -63,7 +63,7 @@ function assetCard(ctx,r,a){
   const machine=r.type==='machine',installed=machine&&installedAt(a,station);
   const intended=intendedModel(d,r,a),applied=installed&&appliedModel(d,station);
   const source=assignmentLabel(r,a,applied);
-  const configure=machine&&r.active&&a.active&&canConfigure(ctx)&&can('assets.edit')&&(!station||canSync(ctx));
+  const configure=machine&&r.active&&a.active&&canConfigure(ctx)&&canEditAsset(ctx,a)&&(!station||canSync(ctx));
   const location=machine&&a.location?'存放位置 '+a.location:a.location;
   const note=[placeLabel(d,a),location,a.source].filter(Boolean).join(' · ');
   const assignment=machine?(a.active?installationStatus(d,station,a)+
@@ -73,16 +73,17 @@ function assetCard(ctx,r,a){
     (r.type==='gauge'?row('校准有效期',a.validUntil)+a.calibrations.map(c=>row(c.certificate,c.actor+' · '+c.validUntil)).join(''):'')+
     (machine&&a.active?(applied||intended?row(applied?'当前外观':'安装时使用',modelLabel(applied||intended)+' · '+source):row('三维外观',installed?'沿用工位外观':'未指定'))+
       revisions(ctx,r,a)+captureSetting(d,can,a,station):'')+
-    bar(r.active&&can('assets.edit')&&(!d.factory.areaId||a.areaId===d.factory.areaId)&&link('asset.save',machine?'编辑实物与安装':'编辑实物',a.id,r.id),
+    bar(r.active&&canEditAsset(ctx,a)&&link('asset.save',machine?'编辑实物与安装':'编辑实物',a.id,r.id),
       configure&&link('appearance-edit','单机外观',r.id,a.id),
-      r.type==='gauge'&&can('gauges.calibrate')&&a.active&&link('gauge.calibrate','登记校准',a.id),
+      r.type==='gauge'&&(a.areaId?canInArea(ctx,a.areaId,'gauges.calibrate'):can('gauges.calibrate'))&&a.active&&link('gauge.calibrate','登记校准',a.id),
       station&&(!machine||installed)&&link('locate','车间定位',station.id),installed&&link('asset-monitor','设备全景',station.id)));
 }
 
 function detail(ctx,r){
   const {d,can,s}=ctx;
   const machine=r.type==='machine',models=engineering(r),display=displayFiles(r);
-  const uses=d.tasks?.flatMap(t=>t.uses.filter(u=>u.resourceId===r.id).map(u=>group(u.assetCode,t.batchNo+' · '+t.name,
+  const codes=new Set(r.assets.map(a=>a.code));
+  const uses=d.tasks?.flatMap(t=>t.uses.filter(u=>u.resourceId===r.id&&(!s.areaFilter||codes.has(u.assetCode))).map(u=>group(u.assetCode,t.batchNo+' · '+t.name,
     link('open-task','查看任务',t.id),row(u.endedAt?'已结束':'使用中',u.quantity+' '+u.unit))))||[];
   return {title:'资源详情',symbol:'layers',ref:r.code,
     body:section('clipboard',r.name,resourceTypes[r.type],row('规格说明',r.specification||'—')+
@@ -122,7 +123,7 @@ function ledgerRow(ctx,r){
     const station=lookup(d.stations,a.stationId);
     const location=machine?(!a.active?'已停用':installedAt(a,station)?'已安装 · '+station.code:a.stationId?'安装待确认':'未安装'):
       station?.code||a.location;
-    return [isPlant(d)&&placeLabel(d,a),location].filter(Boolean).join(' · ');
+    return [(d.factory.multi||!a.areaId)&&placeLabel(d,a),location].filter(Boolean).join(' · ');
   });
   const count=bulk(r)?available+' '+r.unit+'可用':r.assets.length+' '+(machine?'台':r.unit);
   const note=machine&&names.length>2?'已安装 '+r.assets.filter(a=>a.active&&a.stationId).length+' 台 · 未安装 '+
@@ -135,20 +136,34 @@ function ledgerRow(ctx,r){
       engineering(r).length?'已停用':'未上传',machine?sourceTag(m)+(exceptions?`<small>${exceptions} 台单机指定</small>`:''):'不适用']:[])];
 }
 
+// A location filter counts physical stock. Eligibility for a task also includes shared stock.
+export function resourcesAt(d,area){
+  if(!area)return d.resources;
+  return d.resources.map(r=>({...r,assets:r.assets.filter(a=>(a.areaId||'shared')===area)}))
+    .filter(r=>r.assets.length);
+}
+function locationFilter(d,s){
+  const sites=activeAreas(d);
+  if(!s.areaFilter&&sites.length<2&&!d.resources.some(r=>r.assets.some(a=>!a.areaId)))return '';
+  const options=[['','全部位置'],['shared','全厂共享'],...items(sites,a=>a.name)];
+  return `<select data-area-filter aria-label="存放位置">${listOptions(options,s.areaFilter)}</select>`;
+}
+
 export function resources(ctx){
   const {d,s,can}=ctx;
   if(s.resourceTab==='engineering'&&can('models.read'))return catalog(ctx);
   if(s.resourceTab==='models'&&can('models.read'))return modelLibrary(ctx);
-  const pool=s.areaFilter?d.resources.map(r=>({...r,assets:r.assets.filter(a=>!a.areaId||a.areaId===s.areaFilter)})).filter(r=>r.assets.length):d.resources;
-  const rows=pool.filter(r=>matches(ctx,r)).map(r=>ledgerRow(ctx,r));
-  const assets=d.resources.flatMap(r=>r.assets),read=can('models.read');
-  const stats=`${d.resources.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`;
+  const pool=resourcesAt(d,s.areaFilter);
+  const results=pool.filter(r=>matches(ctx,r));
+  const rows=results.map(r=>ledgerRow(ctx,r));
+  const assets=results.flatMap(r=>r.assets),read=can('models.read');
+  const stats=`${results.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`;
   const categories=[['','全部类别'],...Object.entries(resourceTypes)];
   if(read)categories.push(['facilities','辅助设施与外观']);
   const statuses=[['','全部状态'],['available','有可用'],['inUse','领用中'],['unconfirmed','待校准'],['empty','无可用']];
   if(read)statuses.push(['pending','外观待选择'],['system','系统预置'],['company','企业外观'],['engineering','已有工程模型'],['missing','未上传工程模型']);
   const body=title('layers','制造资源库',stats,bar(can('resources.edit')&&primary('resource.save','新增规格')))+
-    tools(find(s.q,'搜索规格、实物编号、工位或文件'),areaFilter(d,s),filter('资源类别',categories,s.filter),
+    tools(find(s.q,'搜索规格、实物编号、工位或文件'),locationFilter(d,s),filter('资源类别',categories,s.filter),
       catalogFilter('availability','可用情况',statuses,s.availability))+
     table(['名称 / 编号','分类','实物 / 位置',...(read?['工程模型','三维外观']:[])],rows,s.id,'暂无符合条件的资源',
       d.resources.length?'可更换搜索词或筛选条件。':'先建规格，再登记该规格下的实物或材料批次。').replace('fx-records','fx-records rs-ledger')+

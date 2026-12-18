@@ -222,7 +222,7 @@ async def commit(
             return receipt(prior, True)
         await check_revision(db, actor, space, data)
         space.revision += 1
-        job = Job(db, actor, space.revision)
+        job = Job(db, actor.for_right(cmd.right), space.revision)
         entity, description = await cmd.execute(job)
         event = Change(
             workshop_id=workshop_id,

@@ -1,4 +1,4 @@
-/* Workspace selector and factory-wide views reuse the workbench theme tokens. */
+/* Only the home scene and overview host the workshop selector. */
 .fx-brand-block,.fx-picker-menu button,.fx-area-card header,.fx-area-card footer,.fx-activity,.fx-region-title,.fx-activity-grid header,.fx-station-list,.fx-grant>header { display:flex; align-items:center; gap:10px; }
 .fx .fx-brand-block { min-width:0; flex-shrink:0; }
 .fx .fx-brand-block .fx-home { padding:4px; }
@@ -8,6 +8,22 @@
 }
 .fx[data-page=workshop] .fx-brand-block .fx-home:hover { background:var(--accent-soft); }
 .fx-picker { position:relative; }
+.fx .fx-scene-heading { display:flex; align-items:center; gap:6px; padding:4px 8px; }
+.fx .fx-scene-heading h2 { margin:0 auto 0 7px; font-size:15px; }
+.fx .workshop-info .fx-picker { flex:1; min-width:0; }
+.fx .workshop-info .fx-scope { width:100%; min-height:38px; justify-content:flex-start; border:0; background:transparent; display:flex; align-items:center; gap:6px; font-size:15px; padding:6px 8px; }
+.fx .workshop-info .fx-scope span { max-width:none; min-width:0; white-space:nowrap; font-weight:700; }
+.fx .workshop-info .fx-scope>.ui-icon { margin-left:0; color:var(--icon-accent); flex-shrink:0; }
+.fx .workshop-info [data-do=toggle-overview] { flex:none; justify-content:center; min-height:32px; width:32px; border-radius:7px; padding:0; }
+.fx .workshop-info [data-do=toggle-overview]>.ui-icon { margin:0; transform:none; }
+.fx .workshop-info .fx-scope:hover,.fx .fx-scope[aria-expanded=true] { color:var(--icon-accent); background:var(--accent-soft); }
+.fx .workshop-info:has(.fx-picker-menu:not([hidden])) { overflow:visible; z-index:6; }
+.fx .workshop-info .fx-picker-menu { position:absolute; top:calc(100% + 7px); left:0; max-width:calc(100vw - 3 * var(--fx-gap)); max-height:min(53dvh,440px); }
+.fx .workshop-info .fx-picker-menu button { height:auto; gap:9px; font-size:14px; font-weight:500; }
+.fx .workshop-info .fx-picker-menu button>.ui-icon { margin:0; flex-shrink:0; transform:none; }
+.fx .fx-picker-menu small { display:block; color:var(--card-sub); }
+.fx .fx-heading .fx-picker-menu { right:0; left:auto; max-height:min(52dvh,440px); }
+.fx .fx-heading:has(.fx-picker) { overflow:visible; }
 .fx .fx-scope { padding:8px 10px; min-height:38px; background:var(--panel-surface); border:1px solid var(--panel-border); border-radius:10px; color:var(--text-nav); }
 .fx-scope span { font-weight:600; text-overflow:ellipsis; max-width:clamp(80px,10vw,170px); overflow:hidden; }
 .fx-picker-menu,.fx .fx-menu { max-height:calc(100dvh - 92px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
@@ -79,21 +95,7 @@
 .fx-activity div { flex:1; min-width:0; }
 .fx-activity .ui-icon { flex-shrink:0; color:var(--muted); }
 .fx-activity-grid .fx-hint { text-align:center; padding:20px 0; border-top:1px solid var(--panel-rule); }
-@media(min-width:901px) and (max-width:1510px){
-  .fx-top:has(.fx-picker) [data-do=quick] :is(kbd,span) { display:none; }
-  .fx-top:has(.fx-picker) .fx-end>button { padding-inline:10px; }
-  .fx-top:has(.fx-picker) nav button { padding-inline:10px; }
-}
-@media(min-width:901px) and (max-width:1220px){
-  .fx-top:has(.fx-picker) .fx-end>button span,.fx-top:has(.fx-picker) [data-do=account] .ui-icon:last-child { display:none; }
-  .fx-top:has(.fx-picker) nav button { font-size:13px; padding-inline:7px; }
-  .fx-top:has(.fx-picker) .fx-logo { font-size:17px; gap:4px; }
-}
-@media(max-width:1010px) and (min-width:901px){
-  .fx-top:has(.fx-picker) nav button .ui-icon { display:none; }
-}
 @media(max-width:900px){
-  .fx-picker-menu { position:fixed; left:var(--fx-gap); top:59px; }
   .fx-totals { grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); }
   .fx-total { padding:12px; gap:5px; }
   .fx-total>.ui-icon { display:none; }
@@ -111,8 +113,10 @@
 @media(max-width:540px){
   .fx-brand-block { gap:2px; }
   .fx[data-page=workshop] .fx-brand-block .fx-home { padding:5px; }
-  .fx .fx-brand-block .fx-logo { font-size:0; gap:0; }
-  .fx .fx-brand-block:not(:has(.fx-picker)) .fx-logo { font-size:17px; gap:5px; }
+  .fx .fx-brand-block .fx-logo { font-size:17px; gap:5px; }
+  .fx .fx-heading:has(.fx-picker) { position:relative; }
+  .fx .fx-heading .fx-picker { position:static; }
+  .fx .fx-heading .fx-picker-menu { left:0; right:auto; width:100%; top:calc(100% + 5px); }
   .fx-scope span { max-width:clamp(55px,21vw,105px); }
   .fx .fx-scope { padding:7px; min-height:34px; }
   .fx .fx-top { gap:7px 2px; }

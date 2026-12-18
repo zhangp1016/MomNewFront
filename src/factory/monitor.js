@@ -102,7 +102,7 @@ function trend(ctx,info,options){
 
 export function monitor(ctx){
   const {s,d,can}=ctx;
-  const stations=d.stations.filter(a=>a.active&&(!d.factory.areaId||a.areaId===d.factory.areaId));
+  const stations=d.stations.filter(a=>a.active&&a.areaId===lookup(d.stations,s.id)?.areaId);
   const station=lookup(stations,s.id);
   if(!station)return {body:hint('当前工位已停用或不在授权范围内。')+bar(btn('view','返回车间','workshop','undo'))};
   const info=stationInfo(ctx,station,s.taskId);

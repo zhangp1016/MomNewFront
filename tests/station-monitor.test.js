@@ -47,11 +47,11 @@ test('同一设备多个批次按执行优先选择，切换任务后按工位�
   assert.match(drawer.actions,/设备全景监控/);
 });
 
-test('同号订单不能代替授权记录，跨车间只向有全厂权限的人显示切换入口',()=>{
+test('同号订单不能代替授权记录，缺少整单权限时不显示入口或提示切换车间',()=>{
   const ctx=setup([task('01','ready')]);
   ctx.d.orders=[{...order,id:'unrelated'}];
   const drawer=stationDrawer(ctx,station);
-  assert.match(drawer.actions,/切到全厂查看订单/);
+  assert.doesNotMatch(drawer.actions,/切到全厂|查看订单详情/);
   assert.doesNotMatch(drawer.body,/协作客户|2027-03-01/);
   ctx.d.factory.factoryWide=false;
   assert.doesNotMatch(stationDrawer(ctx,station).actions,/订单/);

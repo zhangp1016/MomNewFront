@@ -7,20 +7,54 @@ export const isPlant=d=>Boolean(d.factory?.factoryWide&&d.factory.multi&&!d.fact
 export const areaName=(d,id)=>lookup(d.areas,id)?.name||(id?'授权车间':'全厂');
 export const currentArea=d=>d.factory?.areaId||(isPlant(d)?null:activeAreas(d)[0]?.id);
 export const areaLabel=d=>!d.factory?.factoryWide&&!activeAreas(d).length?'未分配工位':areaName(d,currentArea(d));
-export const areaFilter=(d,s)=>isPlant(d)?`<select data-area-filter aria-label="车间筛选">${listOptions([['','全部车间'],...items(activeAreas(d))],s.areaFilter)}</select>`:'';
+export function taskAreaFilter(ctx){
+  const {d,s}=ctx;
+  const areas=activeAreas(d).filter(a=>canInArea(ctx,a.id,'tasks.read'));
+  if(areas.length<2&&!s.areaFilter)return '';
+  return `<select data-area-filter aria-label="车间筛选">${listOptions([['','全部车间'],...items(areas)],s.areaFilter)}</select>`;
+}
 export const stationLabel=(d,st)=>[d.factory.multi&&areaName(d,st.areaId),st.code,st.name].filter(Boolean).join(' · ');
 export const placeLabel=(d,asset)=>asset.areaId?areaName(d,asset.areaId):'全厂共享';
 const mode=d=>d.factory.handoffMode==='strict'?'严格交接':'简易交接';
 
-export function areaPicker(d){
-  if(!d.factory.multi)return '';
-  const entry=(id,label,code,symbol)=>`<button type="button" data-do="scope" data-id="${esc(id)}" aria-pressed="${(d.factory.areaId||'')===id}">
-    ${icon(symbol)}<span>${esc(label)}<small>${esc(code)}</small></span>${(d.factory.areaId||'')===id?icon('check'):''}</button>`;
+// The scene is a local view preference. It never changes the authenticated workspace.
+export const areaAccess=(d,id)=>d.factory?.areaAccess?.find(a=>a.areaId===id);
+export const canInArea=({d,can},id,right)=>{
+  if(!can(right))return false;
+  return !d.factory?.areaAccess?.length||!!areaAccess(d,id)?.grants.includes(right);
+};
+export const canEditAsset=(ctx,asset)=>asset.areaId?canInArea(ctx,asset.areaId,'assets.edit'):
+  ctx.d.factory.factoryWide&&ctx.can('assets.edit');
+export const fullArea=(d,id)=>areaAccess(d,id)?.full??d.factory?.areaFull;
+export const canAt=(ctx,stationId,right)=>canInArea(ctx,lookup(ctx.d.stations,stationId)?.areaId,right);
+export const canForSteps=(ctx,steps,right)=>ctx.can(right)&&
+  (!ctx.d.factory?.areaAccess?.length||steps.every(t=>canAt(ctx,t.stationId,right)));
+export const canForOrder=(ctx,order,right)=>ctx.can(right)&&
+  (!ctx.d.factory?.areaAccess?.length||order?.items?.every(l=>l.batches.every(b=>b.tasks.every(t=>canAt(ctx,t.stationId,right)))));
+export function homeArea(d,choice){
+  const list=activeAreas(d);
+  if(list.some(a=>a.id===choice))return choice;
+  return d.factory.factoryWide&&list.length>1?null:list[0]?.id||null;
+}
+const key=p=>['minimom.home',p.workshop.id,p.id].join('.');
+export function rememberArea(p,id){
+  try{localStorage.setItem(key(p),id||'');}catch{/* Optional preference. */}
+}
+export function restoreArea(d,p,terminal){
+  let last;
+  try{last=localStorage.getItem(key(p));}catch{/* Private browser. */}
+  const selected=activeAreas(d).find(a=>a.id===terminal?.areaId);
+  return homeArea(d,selected?.id??last);
+}
+export function areaPicker(d,choice=null){
+  if(activeAreas(d).length<2)return '';
+  const entry=(id,label,code,symbol)=>`<button type="button" data-do="scope" data-id="${esc(id)}" aria-pressed="${(choice||'')===id}">
+    ${icon(symbol)}<span>${esc(label)}<small>${esc(code)}</small></span>${(choice||'')===id?icon('check'):''}</button>`;
   return `<div class="fx-picker">
-    <button type="button" class="fx-scope" data-do="work-area" aria-expanded="false" aria-controls="area-list" title="切换工作区">
-      <span>${esc(isPlant(d)?'全厂':areaLabel(d))}</span>${icon('chevron')}</button>
-    <section class="fx-picker-menu" id="area-list" aria-label="工作区" hidden><b>${esc(d.factory.name)}</b>
-      ${d.factory.factoryWide?entry('','全厂总览','全部授权业务','building'):''}
+    <button type="button" class="fx-scope" data-do="work-area" aria-expanded="false" aria-controls="area-list" title="切换车间视图" aria-label="切换车间视图，当前${esc(choice?areaName(d,choice):'全厂总览')}">
+      <span>${esc(choice?areaName(d,choice):'切换车间')}</span>${icon('chevron')}</button>
+    <section class="fx-picker-menu" id="area-list" aria-label="车间视图" hidden><b>${esc(d.factory.name)}</b>
+      ${d.factory.factoryWide?entry('','全厂总览','各车间生产概况','building'):''}
       ${activeAreas(d).map(a=>entry(a.id,a.name,a.code+' · '+areaTypes[a.type],a.type==='quality'?'shield':'shop')).join('')}
     </section></div>`;
 }
@@ -94,11 +128,10 @@ export function areaForm({d},kind,id,extra){
   }
   if(kind==='terminal'){
     const pref=terminal(),selected=activeAreas(d).find(a=>a.id===pref.areaId)?.id||'';
-    return fields('本机工作区',kind,
-      select('areaId','本浏览器登录后优先进入',[['','自动 · 上次工作区'],...items(activeAreas(d))],selected,true,false)+
+    return fields('本机首页',kind,
+      select('areaId','本浏览器的默认首页',[['','自动 · 上次车间视图'],...items(activeAreas(d))],selected,true,false)+
       `<label class="fx-field fx-wide"><span>定位工位</span><select name="stationId">${terminalStations(d,selected,pref.stationId)}</select></label>`+
-      hint('适用于车间共用终端。仅在本浏览器保存车间与工位偏好，每位员工仍需用个人账号登录。未获授权时自动忽略。')+
-      (d.factory.areaId&&d.factory.factoryWide?hint('设置其他车间的工位时，请先回到全厂总览。'):''),
+      hint('适用于车间共用终端。仅在本浏览器保存车间与工位偏好，每位员工仍需用个人账号登录。未获授权时自动忽略。此选项仅影响首页显示。'),
       '','保存到本机',data);
   }
 }

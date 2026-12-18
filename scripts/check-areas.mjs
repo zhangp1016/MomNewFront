@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 
 export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,click,fill,edit,snap}){
   const manager=getPage();
+  const scopeWrites=[];
+  const watch=page=>{
+    page.on('request',r=>{if(r.url().endsWith('/account/scope'))scopeWrites.push(r.method());});
+    page.on('response',r=>{if(r.status()===403)console.warn('Access denied',new URL(r.url()).pathname);});
+  };
+  watch(manager);
   const getMain=label=>q('.fx-main h1').filter({hasText:label}).waitFor();
   const row=name=>q('.fx-records tr[data-do]').filter({hasText:name}).first();
   const menu=async (action,id)=>{await click('account');await click(action,'.fx-menu',id);};
@@ -17,6 +23,8 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
     await edit({});
   };
   const switchTo=async name=>{
+    assert.equal(await q('.fx-top [data-do=work-area]').count(),0);
+    if(!await q('[data-do=work-area]:visible').count())await q('nav [data-do=view]').first().click();
     await click('work-area');
     await q('#area-list [data-do=scope]').filter({hasText:name}).click();
     if(name==='全厂总览')await getMain(name);
@@ -65,7 +73,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
     await click('scope','.fx-drawer');
     await q('.fx-scope').filter({hasText:name}).waitFor();
     await saveStation(st,machine,kind);
-    await q('.workshop-info h2').filter({hasText:name}).waitFor();
+    await q('.workshop-info .fx-scope').filter({hasText:name}).waitFor();
     assert.equal(await q('.fx-stats strong').first().innerText(),'1');
     await menu('plant-settings');await getMain('工厂与车间');
   }
@@ -99,8 +107,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await areaSelect.selectOption({label:'二号铣削车间'});
   assert.equal(await shelf.count(),2);
   await q('[data-tool=exit]').click();
-  // Reproduce the single-area entry path. The directory has three choices,
-  // but only the active area's layout is in the payload.
+  // Layout selection and undo must remain independent from the home scene.
   await switchTo('二号铣削车间');
   await menu('view','stations');
   await areaSelect.selectOption({label:'一号车削车间'});
@@ -109,11 +116,6 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.st-tiles button').filter({hasText:'工具工作台'}).click();
   await areaSelect.selectOption({label:'二号铣削车间'});
   await q('.st-dialog [value=stay]').click();
-  assert.equal(await areaSelect.locator('option:checked').innerText(),'一号车削车间');
-  await manager.route(url=>url.pathname.endsWith('/workspace'),route=>route.fulfill({status:503,json:{error:{code:'offline'}}}),{times:1});
-  await areaSelect.selectOption({label:'二号铣削车间'});
-  await q('.st-dialog [value=discard]').click();
-  await q('.fx-toast').filter({hasText:'无法切换车间'}).waitFor();
   assert.equal(await areaSelect.locator('option:checked').innerText(),'一号车削车间');
   assert.equal(await q('.fx-studio').getAttribute('data-modified'),'true');
   await areaSelect.selectOption({label:'二号铣削车间'});
@@ -129,6 +131,8 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await areaSelect.selectOption({label:'二号铣削车间'});
   await shelf.filter({hasText:'CNC-02'}).waitFor();
   assert.equal(await shelf.count(),2);
+  await areaSelect.selectOption({label:'一号车削车间'});
+  await shelf.filter({hasText:'CNC-01'}).waitFor();
   await studio('cancel');await studio('exit');
   await q('.fx-scope').filter({hasText:'二号铣削车间'}).waitFor();
   await switchTo('全厂总览');
@@ -158,6 +162,33 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.match(await people.innerText(),/操作工/);
   assert.doesNotMatch(await people.innerText(),/车间主管|刘质检|CNC-01/);
   await snap('29-area-people');
+  await view('resources');await click('resource.save');
+  await q('.fx-modal [name=type]').selectOption('material');
+  await edit({name:'共享铝料',code:'AL-1',unit:'件'});
+  const storage=q('.fx-main [aria-label="存放位置"]');
+  for(const [label,code,quantity] of [['全厂共享','MAT-0',5],['一号车削车间','MAT-1',7],['二号铣削车间','MAT-2',10]]){
+    await click('asset.new');
+    const scope=q('.fx-modal select[name=areaId]');
+    const area=await scope.locator('option').filter({hasText:label}).getAttribute('value');
+    await scope.selectOption(area);
+    await edit({source:'购入',location:'料架',code,quantity});
+  }
+  assert.match(await row('共享铝料').innerText(),/22 件可用/);
+  await storage.selectOption('shared');
+  assert.match(await row('共享铝料').innerText(),/5 件可用/);
+  await storage.selectOption({label:'二号铣削车间'});
+  await row('共享铝料').click();
+  assert.match(await row('共享铝料').innerText(),/10 件可用/);
+  assert.doesNotMatch(await q('.fx-drawer').textContent(),/MAT-0|MAT-1/);
+  await click('asset.new');
+  assert.equal(await q('.fx-modal select[name=areaId]').inputValue(),await storage.inputValue());
+  await q('.fx-modal').getByRole('button',{name:'取消'}).click();
+  await switchTo('一号车削车间');
+  await view('resources');
+  assert.equal(await storage.locator('option:checked').innerText(),'二号铣削车间');
+  await snap('57-independent-stock');
+  await storage.selectOption('');
+  assert.match(await row('共享铝料').innerText(),/22 件可用/);
   await view('products');await click('product.save');
   await edit({code:'P01',name:'精密联轴器',categoryId:'齿轮与传动件',material:'45 钢',customer:'启航客户',drawingNo:'DWG-01'});
   await click('version.new');
@@ -176,30 +207,58 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await click('pick-product');await q('.pc-pick-row').filter({hasText:'P01'}).click();
   await fill({customer:'客户名称保密'});await q('.pc-cross input').check();
   await edit({number:'MO-2026-018',due:'2027-02-01',quantity:20});
+  await click('close','.fx-drawer');
+  const orderArea=q('#cockpit-area');
+  if(!await orderArea.isVisible())await q('[data-action=toggle-order-filters]').click();
+  await orderArea.selectOption('unplanned');
+  assert.equal(await q('[data-action=order]').count(),1);
+  await q('[data-action=clear-order-filters]').first().click();
+  await q('[data-action=order]').first().click();
   await click('batch.dispatch');await edit({number:'LOT-018'});
   await switchTo('一号车削车间');
+  await view('orders');
+  assert.equal(await q('[data-do=work-area]').count(),0);
+  if(!await orderArea.isVisible())await q('[data-action=toggle-order-filters]').click();
+  for(const label of ['二号铣削车间','共享质检室','一号车削车间']){
+    await orderArea.selectOption({label});
+    assert.equal(await q('[data-action=order]').count(),1);
+  }
+  await orderArea.selectOption('unplanned');
+  assert.equal(await q('[data-action=order]').count(),0);
+  await q('[data-action=clear-order-filters]').first().click();
+  assert.equal(await q('[data-action=order]').count(),1);
+  await snap('55-business-orders');
+  await view('workshop');
   await q('.workshop-info summary').click();
   await click('locate','.workshop-info');
-  await q('.fx-drawer [data-do=plant-order]').waitFor();
-  assert.doesNotMatch(await q('.fx-drawer').textContent(),/客户名称保密/);
+  await q('.fx-drawer [data-do=open-order]').waitFor();
+  assert.match(await q('.fx-drawer').textContent(),/客户名称保密/);
+  const route=q('.fx-batch-route');
+  await route.locator('summary').click();
+  assert.doesNotMatch(await route.innerText(),/待摆放/);
+  await route.locator('[data-do=route-step]').filter({hasText:'二号铣削车间'}).click();
+  await q('.workshop-info .fx-scope').filter({hasText:'二号铣削车间'}).waitFor();
+  await route.locator('[data-do=route-step]').filter({hasText:'一号车削车间'}).click();
+  await q('.workshop-info .fx-scope').filter({hasText:'一号车削车间'}).waitFor();
   await click('monitor','.fx-drawer');
   await q('.eq-page').getByText('粗车',{exact:true}).first().waitFor();
-  assert.equal(await q('.eq-page [data-do=plant-order]').count(),1);
-  assert.equal(await q('.eq-page [data-do=open-order]').count(),0);
-  assert.doesNotMatch(await q('.eq-page').innerText(),/客户名称保密|订单合格|要求交期/);
+  assert.equal(await q('.eq-page [data-do=plant-order]').count(),0);
+  assert.equal(await q('.eq-page [data-do=open-order]').count(),1);
   assert.equal(await q('[data-eq-station] option').count(),1);
-  await click('plant-order','.eq-page');
+  await click('open-order','.eq-page');
   await q('.fx-drawer').getByText('客户名称保密').first().waitFor();
+  assert.match(await q('.fx-drawer').textContent(),/一号车削车间、二号铣削车间、共享质检室/);
   await click('back-to-equipment','.fx-drawer');
-  await q('.eq-page [data-do=plant-order]').waitFor();
+  await q('.eq-page [data-do=open-order]').waitFor();
   await click('return-workshop');
   await snap('52-cross-area-order');
-  await click('plant-order','.fx-drawer');
+  await click('open-order','.fx-drawer');
   await q('.fx-drawer').getByText('客户名称保密').first().waitFor();
   await click('back-to-equipment','.fx-drawer');
-  await q('.fx-drawer [data-do=plant-order]').waitFor();
+  await q('.fx-drawer [data-do=open-order]').waitFor();
   await switchTo('全厂总览');
   const worker=await newPage();
+  watch(worker);
   setPage(worker);
   await worker.goto(base);
   await q('.fx-login').waitFor();
@@ -221,7 +280,20 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await menu('view','stations');
   assert.equal(await q('.fx-studio [data-tool=edit]').count(),0);
   await studio('exit');
-  await view('tasks');await row('粗车').click();
+  await view('tasks');
+  assert.equal(await q('[data-do=work-area]').count(),0);
+  assert.equal(await q('.fx-records tr[data-do]').count(),2);
+  const local=q('.fx-main [data-area-filter]');
+  const second=await local.locator('option').filter({hasText:'二号铣削车间'}).getAttribute('value');
+  await local.selectOption(second);
+  assert.equal(await q('.fx-records tr[data-do]').count(),1);
+  assert.equal(await row('精铣').count(),1);
+  await switchTo('二号铣削车间');await switchTo('一号车削车间');
+  await view('tasks');
+  assert.equal(await local.inputValue(),second);
+  await local.selectOption('');
+  await snap('56-authorized-tasks');
+  await row('粗车').click();
   assert.equal(await q('.fx-drawer [data-do="task.assign"]').count(),1);
   await click('task.act');await edit({});
   await click('task.report');await edit({quantity:20});
@@ -229,20 +301,20 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await click('handoff.act');await edit({quantity:20});
   const stale=await worker.context().newPage();
   await stale.goto(base);
-  await stale.locator('.workshop-info h2').filter({hasText:'一号车削车间'}).waitFor();
+  await stale.locator('.workshop-info .fx-scope').filter({hasText:'一号车削车间'}).waitFor();
   await stale.locator('[data-do=quick]').click();
   await stale.locator('.fx-quick input').fill('CNC-01');
   await stale.locator('#fx-hits button').first().waitFor();
   await worker.bringToFront();
   await switchTo('二号铣削车间');
   await stale.bringToFront();
-  await stale.locator('.workshop-info h2').filter({hasText:'二号铣削车间'}).waitFor({timeout:15000});
-  assert.equal(await stale.locator('.fx-quick:visible').count(),0);
+  await stale.locator('.workshop-info .fx-scope').filter({hasText:'一号车削车间'}).waitFor();
+  assert.equal(await stale.locator('.fx-quick:visible').count(),1);
   await stale.close();
-  assert.equal(await q('nav [data-id=orders]').count(),0);
+  assert.equal(await q('nav [data-id=orders]').count(),1);
   await click('quick');
   await q('.fx-quick input').fill('CNC-01');
-  await q('.fx-quick [role=status]').filter({hasText:'没有找到'}).waitFor();
+  await q('#fx-hits button').filter({hasText:'CNC-01'}).first().waitFor();
   await q('.fx-quick input').fill('CNC-02');
   await q('#fx-hits button').first().waitFor();
   await worker.keyboard.press('Escape');
@@ -264,7 +336,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   setPage(manager);
   await manager.reload();await getMain('全厂总览');
   assert.deepEqual(await q('.fx-total strong').allTextContents(),['1','1','0','1','0']);
-  assert.equal(await q('.fx-heading button').count(),0);
+  assert.equal(await q('.fx-heading [data-do=work-area]').count(),1);
   assert.equal(await q('[data-do=plant-settings],[data-do=view][data-id=settings]').count(),1);
   assert.equal(await q('.fx-menu [data-do=plant-settings]').count(),1);
   assert.equal(await q('#area-list button:not([data-do=scope])').count(),0);
@@ -282,6 +354,16 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.equal(await q('.fx-main [data-filter]').inputValue(),'');
   await view('factory');
   await dimensions(390);await snap('25-mobile-overview');
+  await click('work-area');
+  for(const width of [390,320]){
+    await dimensions(width);
+    assert.ok(await q('#area-list').evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return box.left>=0&&box.right<=innerWidth&&box.top>=0&&box.bottom<=innerHeight;
+    }));
+  }
+  await snap('58-mobile-scenes');
+  await manager.keyboard.press('Escape');
   await click('account');await dimensions(360,640);await snap('32-mobile-account');
   await dimensions(320,568);await manager.keyboard.press('Escape');
   await dimensions(1024,768);await dimensions(1440,900);
@@ -298,11 +380,13 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.fx-drawer').getByText('B02',{exact:true}).waitFor();
   await setMode('simple');
   setPage(worker);
+  // Pick up the administrator’s new revision. A camera change no longer refreshes business data.
+  await worker.reload();await q('.fx-top').waitFor();
   await switchTo('一号车削车间');await view('tasks');
-  await click('view','.fx-main','transfers');await row('LOT-018').click();
+  await click('area-transfers','.fx-main');await row('LOT-018').click();
   await click('handoff.act');await edit({quantity:20,note:'已核对第二层料盘并补齐 2 件'});
   await switchTo('二号铣削车间');await view('tasks');
-  await click('view','.fx-main','transfers');await row('LOT-018').click();
+  await click('area-transfers','.fx-main');await row('LOT-018').click();
   await click('handoff.act');await edit({quantity:20});
   await view('tasks');await row('精铣').click();
   await click('task.act');await edit({});
@@ -331,7 +415,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.fx-drawer').getByText('已交付').first().waitFor();
   await snap('28-route');
   await click('locate','.fx-drawer');
-  await q('.workshop-info h2').filter({hasText:'共享质检室'}).waitFor();
+  await q('.workshop-info .fx-scope').filter({hasText:'共享质检室'}).waitFor();
   await q('.fx-drawer').getByText('QC-01',{exact:true}).waitFor();
   await switchTo('全厂总览');
   await click('view','.fx-totals','transfers');
@@ -352,4 +436,5 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.workshop-info h2').filter({hasText:'共享质检室'}).waitFor();
   assert.equal(await q('.fx-drawer:visible').count(),0);
   await menu('exit');
+  assert.deepEqual(scopeWrites,[]);
 }

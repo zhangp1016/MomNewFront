@@ -1,5 +1,5 @@
 import {esc,icon,lookup} from './ui.js';
-import {activeAreas,currentArea} from './areas.js';
+import {activeAreas,canInArea} from './areas.js';
 import {buildPlan,canDesign,deviceKind,draftPlan,freePosition,modelOf,newElement,planCommand,point,problems,restorePlan,roomPlan,round} from './floor-plan.js';
 import {inspector,palette,tool,toolbar,viewportTools} from './studio-panels.js';
 import {binding} from './station-data.js';
@@ -52,11 +52,11 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     const draft=draftPlan(buildPlan(d(),areaId));
     const items=draft.value.items;
     const inactive=d().stations.filter(s=>s.areaId===areaId&&!s.active).map(s=>({...s,stationId:s.id,key:s.id,device:true,inactive:true}));
-    const editable=canDesign(ctx());
+    const editable=canDesign(ctx(),areaId);
     editing=editing&&editable;
     retry=drag=null;
     if(state?.areaId!==areaId){root.dataset.left=root.dataset.right='';}
-    state={areaId,revision:d().revision,draft,get plan(){return draft.value;},inactive,editable,editing,can:ctx().can,
+    state={areaId,revision:d().revision,draft,get plan(){return draft.value;},inactive,editable,editing,can:right=>canInArea(ctx(),areaId,right),
       selected:[...items,...inactive].find(i=>i.key===focus)?.key||'',tab:editing&&!items.length&&!inactive.length?'models':'items',
       camera:scene.failed()?'plan':camera||'angle',reset:1,pan:false,snap:state?.snap??true,
       search:'',historyOpen:false,move,select,fallback};
@@ -69,7 +69,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
   }
   function open(id=''){
     const areas=activeAreas(d());
-    const area=currentArea(d())||lookup(areas,lookup(d().stations,id)?.areaId)?.id||areas[0]?.id;
+    const area=lookup(areas,lookup(d().stations,id)?.areaId)?.id||ctx().sceneArea||areas[0]?.id;
     if(!roomPlan(d(),area))return toast('暂无可查看的车间布局，请核对车间授权。',true);
     start(area,id,ctx().s.view==='workshop'&&ctx().s.plan?'plan':'');
   }

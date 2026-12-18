@@ -19,7 +19,7 @@ const errors={
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
   invalid_limits:'检验下限不能高于上限。',out_of_tolerance:'有实测值超差，请核对尺寸或登记返工。',not_a_gauge:'请选择有效的量具。',
   session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'账号、工号或密码不正确，或账号已停用。',
-  area_required:'请选择操作所属车间。',area_denied:'没有该车间的权限，请核对当前工作区。',duplicate_area:'同一车间只能配置一组岗位和工位。',
+  area_required:'请选择操作所属车间。',area_denied:'没有该车间的权限，请核对人员授权。',duplicate_area:'同一车间只能配置一组岗位和工位。',
   last_area:'工厂至少需要保留一个启用的车间。',no_active_area:'没有可用车间，请联系管理员调整授权。',
   area_busy:'车间仍有未完工工序，请先完成生产和交接。',area_staff:'请先在人员与权限中调整此车间的人员授权。',
   area_history:'车间存在历史引用，请使用停用功能。',area_not_empty:'请先处理车间内的工位和实物。仅无关联的空车间可删除。',
@@ -38,7 +38,7 @@ const errors={
   invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',
   category_missing:'分类已变更，请刷新目录。',category_name:'请填写分类名称，避开「全部产品」「全部分类」「未分类」。',
   category_cycle:'不能移动到自身或下级分类。',category_depth:'目录最多三级，请调整上级分类。',category_duplicate:'同级已有该分类，请换一个名称。',
-  category_in_use:'分类仍有产品或子类，请先移出。',factory_directory_only:'请在全厂范围管理分类。',product_selection:'选中的产品有变更，请重新选择。',
+  category_in_use:'分类仍有产品或子类，请先移出。',factory_directory_only:'管理分类需要全厂产品维护权限。',product_selection:'选中的产品有变更，请重新选择。',
   product_tag:'业务标记最多 12 个，每个不超过 40 个字。',
   invalid_query:'请检查筛选条件，搜索时最多输入 12 个关键词。',
   product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已开工或已分配，不能换版。',
@@ -99,7 +99,8 @@ export async function request(path,{method='GET',person,body,binary=false,signal
   return binary?response.blob():response.json();
 }
 export const enter=(data,setup)=>request('/account/'+(setup?'setup':'login'),{method:'POST',body:data});
-export const chooseArea=(person,areaId)=>request('/account/scope',{method:'POST',person,body:{areaId}});
+// Upgrade an existing pre-0.99.15 tab once. Scene changes never call this endpoint.
+export const restoreBusiness=person=>request('/account/scope',{method:'POST',person,body:{areaId:null,authorized:true}});
 const terminalKey='minimom-terminal-v1';
 export function terminal(){
   try{

@@ -28,7 +28,18 @@ async def authenticated(request: Request) -> Actor:
     # Scope itself is bound to stable IDs and the current set of permissions.
     identity["workshop"].pop("name")
     material = json.dumps(
-        [identity, sorted(actor.files), actor.area_id, actor.roles, actor.factory_wide, actor.area_full],
+        [
+            identity,
+            sorted(actor.files),
+            actor.area_id,
+            actor.roles,
+            actor.factory_wide,
+            actor.area_full,
+            [
+                (p.area_id, p.roles, p.area_full, sorted(p.grants), sorted(p.stations), sorted(p.files))
+                for p in actor.parts
+            ],
+        ],
         sort_keys=True,
     ).encode()
     revision = hmac.new(token.encode(), material, hashlib.sha256).hexdigest()

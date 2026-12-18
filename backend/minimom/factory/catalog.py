@@ -80,7 +80,7 @@ class ProductQuery:
             outside = (
                 select(1)
                 .select_from(self.steps)
-                .where(self.station.not_in(self.actor.stations))
+                .where(self.station.not_in(self.actor.for_right("versions.read").stations))
                 .correlate(Version)
             )
             condition = and_(condition, ~outside.exists())
@@ -345,7 +345,7 @@ async def browse(request: Request, actor: Principal, workshop_id: str, filters: 
     async with request.app.state.database.sessions() as db:
         revision = await begin(db, workshop_id)
         directory = await Directory.load(db, workshop_id)
-        return await ProductQuery(db, actor, directory, filters).results(revision)
+        return await ProductQuery(db, actor.for_right("products.read"), directory, filters).results(revision)
 
 
 async def relatives(db, shop, product):
@@ -386,6 +386,7 @@ async def detail(request: Request, actor: Principal, workshop_id: str, product_i
     actor.require("products.read", workshop_id)
     ensure(not request.query_params, "invalid_query", 422)
     async with request.app.state.database.sessions() as db:
+        actor = actor.for_right("products.read")
         book = Book(db, actor, await begin(db, workshop_id))
         item = await record(db, Product, workshop_id, product_id)
         book.stations = {s.id: s for s in await book.rows(Station) if actor.can_view_station(s.id)}

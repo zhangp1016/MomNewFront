@@ -83,6 +83,7 @@ async def statistics(
     async with state.database.sessions() as db:
         channel = await binding(db, actor, stationId, channelId)
         at = millis()
+        actor = actor.at_station(stationId)
         permissions = ("engineering.read" in actor.grants, "tasks.read" in actor.grants)
         key = (actor.workshop_id, channel.id, seconds, permissions)
         cached = state.machine_stats.get(key)
@@ -98,6 +99,7 @@ async def statistics(
 @router.get("/device-diagnostics")
 async def diagnostics(request: Request, actor: Principal, workshop_id: str, stationId: Id, channelId: Id):
     actor.require("stations.read", workshop_id)
+    actor = actor.at_station(stationId)
     actor.require("devices.configure", workshop_id)
     ensure(len(request.query_params.multi_items()) == 2, "invalid_query", 422)
     state = request.app.state
@@ -168,7 +170,7 @@ def enqueue(directory, channel, data, operator):
 @router.post("/device-simulation")
 async def exercise(request: Request, actor: Principal, workshop_id: str, data: Exercise):
     for right in ("stations.read", "devices.configure", "guard.review"):
-        actor.require(right, workshop_id)
+        actor.at_station(data.stationId).require(right, workshop_id)
     ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
     ensure(not request.query_params, "invalid_query", 422)
     state = request.app.state

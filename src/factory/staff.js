@@ -21,10 +21,10 @@ function describe(d,effective,area,stationIds){
   if(!effective.length)return hint('暂无有效权限。');
   const restricted=area&&(d.areas.length>1||stationIds!==null)||stationIds?.length===0;
   const restrictions=[];
-  if(restricted&&effective.includes('orders.plan'))restrictions.push('新增订单、保存草稿须有全厂范围。');
+  if(restricted&&effective.includes('orders.plan'))restrictions.push('新建订单和保存草稿需要全厂计划权限。');
   if(stationIds!==null&&effective.includes('layout.edit'))restrictions.push('限工位授权不允许修改整间布局。');
   if(effective.includes('documents.read')&&!effective.includes('documents.download'))restrictions.push('可按任务或资料授权预览，不能下载原件。');
-  if(!area&&d.areas.length>1&&effective.some(g=>d.factoryRights.includes(g)))restrictions.push('进入单个车间后隐藏全厂管理权限。');
+  if(area&&d.areas.length>1)restrictions.push('本组岗位仅对该车间授权工位生效。');
   return ['业务操作','查阅权限'].map((label,i)=>{
     const list=effective.filter(k=>Number(k.endsWith('.read')||k==='orders.detail')===i);
     return list.length?`<div class="fx-grants-list"><strong>${label}</strong><span>${list.map(g=>esc(grants[g]||g)).join('、')}</span></div>`:'';
@@ -86,7 +86,7 @@ function permissions(d,person){
       </div></section>`;
   }).join('');
   return select('accessMode','授权方式',options,all?'factory':legacy?'none':'area',true)+
-    `<div class="fx-wide" data-by-area ${all||legacy?'hidden':''}>${hint('勾选参与的车间，分别设置岗位和工位。跨车间切换后仅使用所在车间的权限。')}${blocks}</div>
+    `<div class="fx-wide" data-by-area ${all||legacy?'hidden':''}>${hint('按车间设置岗位和工位。登录后可同时查看获授权的业务，操作权限按目标工位核对。')}${blocks}</div>
     <div class="fx-wide" data-by-factory ${all||legacy?'':'hidden'}>${choices('全厂岗位 · 可多选',roles(person?.roles,'globalRoles'))}
     ${hint('全厂授权涵盖所有车间及后续新增的车间。适用于经营负责人、跨车间计划员等岗位。')}
     ${previewBox(preview(d,person?.roles||[],false,all))}</div>`+

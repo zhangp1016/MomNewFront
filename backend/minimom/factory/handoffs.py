@@ -14,7 +14,7 @@ from .tables import Batch, Factory, Handoff, Station, Task
 
 async def require_execution(job: Job, task: Task, *, handoff=False):
     station = await job.station(task.station_id)
-    grants = job.actor.grants
+    grants = job.actor.at_station(station.id).grants
     # The inspector may execute the inspection operation without getting machining rights.
     ensure(
         "tasks.report" in grants

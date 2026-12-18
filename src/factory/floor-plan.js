@@ -1,10 +1,11 @@
+import {canInArea,fullArea} from './areas.js';
 // The resource catalogue owns dimensions and appearance. Only references and poses are saved.
 export const deviceKind=kind=>['mill','lathe','drill','qc'].includes(kind);
 export const defaultRoom={width:24,depth:22,walls:['left','back','right'],markings:true};
 export const modelTypes={mill:'铣削与加工中心',lathe:'车床',drill:'立式钻床',qc:'检验工位',rack:'物料货架',cart:'周转料车',bench:'工具工作台'};
 export const roomPlan=(d,areaId)=>d.layouts?.find(p=>p.areaId===areaId);
 export const modelOf=(d,id)=>d.sceneModels?.find(m=>m.id===id);
-export const canDesign=({d,can})=>can('layout.edit')&&d.factory.areaFull&&d.layouts?.length>0;
+export const canDesign=(ctx,id=ctx.sceneArea)=>canInArea(ctx,id,'layout.edit')&&fullArea(ctx.d,id)&&ctx.d.layouts?.length>0;
 
 // An unrelated task report can advance the factory revision mid-drag. Retry only
 // when the workshop, existing positions and every referenced model are identical.

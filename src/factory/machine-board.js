@@ -1,5 +1,5 @@
 import {esc,icon,lookup,tag} from './ui.js';
-import {areaLabel} from './areas.js';
+import {areaName} from './areas.js';
 import {signalLabel,timeLabel} from './measurements.js';
 
 const states=[['all','采集设备'],['running','运行'],['idle','待机'],['alarm','告警'],['lost','离线或无效']];
@@ -39,10 +39,10 @@ export function openBoard(ctx,inspect){
   const dialog=document.createElement('dialog');
   dialog.className='fx-modal mc-board';dialog.setAttribute('aria-label','多机监测');
   const list=d.channels.map(channel=>({channel,st:lookup(d.stations,channel.stationId)}))
-    .filter(({st})=>st?.active&&st.type!=='qc')
+    .filter(({st})=>st?.active&&st.type!=='qc'&&st.areaId===ctx.sceneArea)
     .sort((a,b)=>a.st.code.localeCompare(b.st.code,'zh-CN',{numeric:true}));
   const simulated=list.length&&list.every(x=>x.channel.adapter?.simulated);
-  dialog.innerHTML=`<header>${icon('machine')}<h2>多机监测</h2><span>${esc(areaLabel(d))}</span>
+  dialog.innerHTML=`<header>${icon('machine')}<h2>多机监测</h2><span>${esc(areaName(d,ctx.sceneArea))}</span>
     ${simulated?tag('模拟采集','info'):''}<time></time>
     <button aria-label="关闭" type="button" data-dismiss>${icon('close')}</button></header>
     <div class="mb-states">${states.map(([key,title])=>`<button data-state="${key}" aria-pressed="${key==='all'}"><span>${title}</span><b>0</b></button>`).join('')}</div>

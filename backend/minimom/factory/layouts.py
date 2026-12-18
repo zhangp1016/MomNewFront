@@ -458,14 +458,15 @@ async def layout_data(book):
     actor = book.actor
     models = await catalogue(book.db, book.shop)
     visible_areas = [actor.area_id] if actor.area_id else actor.areas
-    editable = actor.area_full and book.can("layout.edit")
-    history = await revisions(book.db, book.shop, visible_areas, 10 if editable else 1)
+    history = await revisions(book.db, book.shop, visible_areas, 10 if book.can("layout.edit") else 1)
     plans = []
     for area in visible_areas:
+        local = actor.at_area(area)
+        editable = local.area_full and "layout.edit" in local.grants
         logs = [p for p in history if p.area_id == area]
         stations = [s for s in book.stations.values() if s.area_id == area]
         plan = current_plan(logs[0].plan if logs else None, stations, models)
-        if not actor.area_full:
+        if not local.area_full:
             plan["fixtures"] = []
         plans.append(
             {

@@ -146,6 +146,7 @@ class IssueProgram(Action):
 async def authorized(job, issue_id):
     issue = await job.get(ProgramIssue, issue_id)
     job.check_station(issue.station_id)
+    job.actor = job.actor.at_station(issue.station_id)
     if "programs.issue" not in job.actor.grants:
         task = await job.get(Task, issue.task_id)
         ensure(
@@ -264,6 +265,7 @@ async def returned_file(request: Request, actor: Principal, workshop_id: str, is
 
     actor.require("programs.issue", workshop_id)
     actor.require("documents.download", workshop_id)
+    actor = actor.for_right("programs.issue").for_right("documents.download")
     ensure(not request.query_params, "invalid_query", 422)
     async with request.app.state.database.sessions() as db:
         job = Job(db, actor, await begin(db, workshop_id))

@@ -26,6 +26,7 @@ class Scope:
     area_full: bool = False
     roles: tuple[str, ...] = ()
     display_name: str | None = None
+    parts: tuple["Scope", ...] = ()
 
 
 FACTORY_RIGHTS = {"people.manage", "workshop.edit", "audit.read"}
@@ -76,7 +77,9 @@ async def resolve(
             )
         )
         target = tuple(a for a in ids if a in linked)
-    if signing_in:
+    # Only explicitly scoped legacy clients pass a terminal. The factory UI
+    # keeps its scene preference in the browser, independently of this session.
+    if signing_in and terminal:
         selected = terminal if terminal in target else account.last_area_id
         if selected not in target:
             selected = None
@@ -84,10 +87,45 @@ async def resolve(
     # another administrator deletes the other (empty) workshops.
     if wide and len(directory) == 1 and selected in target:
         selected = None
-    if not wide and not selected and target:
+    if not wide and not selected and len(target) == 1:
         selected = target[0]
     if assignments and not target:
         ensure(False, "no_active_area", 403)
+    if not wide and not selected and len(target) > 1:
+        # A person can supervise A and operate B. Keep the per-area grant and
+        # station sets even when the two areas have exactly the same role names.
+        stations_by_area = {area: set() for area in target}
+        for sid, area in await db.execute(
+            select(Station.id, Station.area_id).where(
+                Station.workshop_id == factory, Station.area_id.in_(target)
+            )
+        ):
+            stations_by_area[area].add(sid)
+        parts = []
+        for area in target:
+            grant = assignments.get(area)
+            allowed = grant.station_ids if grant else legacy_stations
+            rights = area_rights(grant, account, member) if grant else set(member.grants) - FACTORY_RIGHTS
+            ids_here = stations_by_area[area]
+            parts.append(
+                Scope(
+                    grants=frozenset(rights),
+                    stations=frozenset(ids_here if allowed is None else ids_here.intersection(allowed)),
+                    area_id=area,
+                    areas=(area,),
+                    area_full=allowed is None,
+                    roles=tuple(grant.roles if grant else account.roles),
+                )
+            )
+        return Scope(
+            grants=frozenset().union(*(p.grants for p in parts)),
+            stations=frozenset().union(*(p.stations for p in parts)),
+            areas=target,
+            area_full=all(p.area_full for p in parts),
+            roles=tuple(sorted({role for p in parts for role in p.roles})),
+            display_name=directory[0].factory_name,
+            parts=tuple(parts),
+        )
     if selected:
         ensure(selected in target, "area_denied", 403)
     grant = assignments.get(selected)

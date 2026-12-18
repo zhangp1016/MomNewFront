@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Request, Response
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -46,10 +46,14 @@ async def allowed_files(db: AsyncSession, member: Membership, scope: Scope) -> f
             await db.scalars(select(FileRevision.id).where(FileRevision.workshop_id == member.workshop_id))
         )
     else:
-        local = select(FileRevision.id).where(
-            FileRevision.workshop_id == member.workshop_id,
-            FileRevision.area_id == scope.area_id,
-        )
+        location = FileRevision.area_id == scope.area_id
+        if scope.area_id and "engineering.read" in scope.grants:
+            # A multi-area author can retrieve their own unscoped uploads. This
+            # does not expose the other shared originals to local technicians.
+            location = or_(
+                location, FileRevision.area_id.is_(None) & (FileRevision.created_by == member.person_id)
+            )
+        local = select(FileRevision.id).where(FileRevision.workshop_id == member.workshop_id, location)
         if not (scope.area_id and scope.area_full and "engineering.read" in scope.grants):
             local = local.where(FileRevision.created_by == member.person_id)
         ids.update(await db.scalars(local))
@@ -236,11 +240,14 @@ async def preview(
             ).one_or_none()
             ensure(pair and actor.can_view_station(pair[0].station_id), "not_found", 404)
             task, version = pair
+            actor = actor.at_station(task.station_id)
+            ensure(actor.can_view_file(file_id) and "tasks.read" in actor.grants, "not_found", 404)
             ensure(file_id in task_files(version, task.operation_id, set()), "not_found", 404)
             if "engineering.read" not in actor.grants:
                 ensure(task.operator_id == actor.person_id and task.state != "completed", "not_found", 404)
         else:
             actor.require("engineering.read", workshop_id)
+            ensure(actor.for_right("engineering.read").can_view_file(file_id), "not_found", 404)
         ensure(hashlib.sha256(doc.content).hexdigest() == doc.sha256, "file_damaged", 500)
         content, ext = doc.content, doc.name.rsplit(".", 1)[-1].lower()
     async with _previews:
@@ -303,7 +310,9 @@ async def display_model(
             for rev in await revisions(db, workshop_id, areas):
                 local = [s for s in stations if s.area_id == rev.area_id and actor.can_view_station(s.id)]
                 current = current_plan(rev.plan, local, models)
-                items = current["stations"] + (current["fixtures"] if actor.area_full else [])
+                items = current["stations"] + (
+                    current["fixtures"] if actor.at_area(rev.area_id).area_full else []
+                )
                 if any(i["modelId"] == scene.id for i in items):
                     visible = True
                     break
@@ -332,6 +341,7 @@ async def display_model(
 @router.get("/files/{file_id}")
 async def download(request: Request, actor: Principal, workshop_id: str, file_id: Id) -> Response:
     actor.require("documents.download", workshop_id)
+    actor = actor.for_right("documents.download")
     ensure(actor.can_view_file(file_id), "not_found", 404)
     ensure(not request.query_params, "invalid_query", 422)
     async with request.app.state.database.sessions() as db:
@@ -371,6 +381,7 @@ async def model_bundle(request: Request, actor: Principal, workshop_id: str, ids
     """Only explicit, authorized revisions. Do not follow or unpack uploaded archives."""
     actor.require("models.read", workshop_id)
     actor.require("documents.download", workshop_id)
+    actor = actor.for_right("models.read").for_right("documents.download")
     keys = ids.split(",")
     ensure(
         1 <= len(keys) <= 24

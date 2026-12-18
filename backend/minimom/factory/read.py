@@ -119,7 +119,13 @@ class Book(Fulfillment, Library):
             "factoryWide": self.actor.factory_wide,
             "areaFull": self.actor.area_full,
             "roles": list(self.actor.roles),
-            "multi": len(directory) > 1 if self.actor.factory_wide else len(self.actor.areas) > 1,
+            "areaAccess": [
+                {"areaId": a.area_id, "grants": sorted(a.grants), "full": a.area_full, "roles": list(a.roles)}
+                for a in self.actor.parts
+            ],
+            "multi": sum(a.active for a in directory) > 1
+            if self.actor.factory_wide
+            else len(self.actor.areas) > 1,
         }
         data["areas"] = [
             {"id": a.id, "name": a.name, "code": a.code, "type": a.kind, "active": a.active}
@@ -129,7 +135,9 @@ class Book(Fulfillment, Library):
         if self.can("stations.read"):
             data.update(await layout_data(self))
             pending = await outstanding(self.db, self.actor, list(self.stations))
-            data["channels"] = [channel_info(c, self.actor) for c in self.channels.values()]
+            data["channels"] = [
+                channel_info(c, self.actor.at_station(c.station_id)) for c in self.channels.values()
+            ]
             data["stations"] = [
                 {
                     **station_item(s),
@@ -207,7 +215,9 @@ class Book(Fulfillment, Library):
                     permitted := [
                         st.id
                         for st in self.stations.values()
-                        if st.active and runs_station(a, m, permissions.get(a.id, {}), st)
+                        if st.active
+                        and self.actor.permits(st.id, "tasks.assign")
+                        and runs_station(a, m, permissions.get(a.id, {}), st)
                     ]
                 )
             ]

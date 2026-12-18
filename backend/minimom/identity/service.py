@@ -3,7 +3,7 @@
 import hashlib
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -30,11 +30,55 @@ class Actor:
     factory_wide: bool = False
     area_full: bool = False
     roles: tuple[str, ...] = ()
+    parts: tuple["Actor", ...] = ()
+
+    def for_right(self, right: str) -> "Actor":
+        """Only stations, files and secondary rights from the qualifying areas."""
+        self.require(right, self.workshop_id)
+        if not self.parts:
+            return self
+        parts = tuple(a for a in self.parts if right in a.grants)
+        if len(parts) == 1:
+            return parts[0]
+        if not parts:
+            raise Problem(403, "access_denied")
+        if parts == self.parts:
+            return self
+        return replace(
+            self,
+            grants=frozenset().union(*(a.grants for a in parts)),
+            stations=frozenset().union(*(a.stations for a in parts)),
+            files=frozenset().union(*(a.files for a in parts)),
+            areas=tuple(a.area_id for a in parts),
+            area_full=all(a.area_full for a in parts),
+            parts=parts,
+        )
+
+    def at_station(self, station_id: str) -> "Actor":
+        if not self.parts and self.can_view_station(station_id):
+            return self
+        for part in self.parts:
+            if part.can_view_station(station_id):
+                return part
+        raise Problem(403, "station_denied")
+
+    def at_area(self, area_id: str) -> "Actor":
+        if not self.parts and area_id in self.areas and (self.area_id is None or self.area_id == area_id):
+            return self
+        for part in self.parts:
+            if part.area_id == area_id:
+                return part
+        raise Problem(403, "area_denied")
+
+    def permits(self, station_id: str, right: str) -> bool:
+        return self.can_view_station(station_id) and right in self.at_station(station_id).grants
 
     def can_view_station(self, station_id: str) -> bool:
         return self.stations is None or station_id in self.stations
 
     def can_view_asset(self, area_id: str | None, station_id: str | None) -> bool:
+        if self.parts:
+            return any(a.can_view_asset(area_id, station_id) for a in self.parts)
         return (not station_id or self.can_view_station(station_id)) and (
             not area_id or area_id == self.area_id or (self.factory_wide and self.area_id is None)
         )
@@ -159,6 +203,26 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
 
     today = business_date or datetime.now(ZoneInfo(shop.timezone)).date().isoformat()
     scope = await resolve(session, member, selected)
+    parts = []
+    for part in scope.parts:
+        parts.append(
+            Actor(
+                person.id,
+                person.name,
+                shop.id,
+                scope.display_name or shop.name,
+                shop.timezone,
+                today,
+                part.grants,
+                part.stations,
+                await allowed_files(session, member, part),
+                part.area_id,
+                part.areas,
+                False,
+                part.area_full,
+                part.roles,
+            )
+        )
     return Actor(
         person.id,
         person.name,
@@ -168,10 +232,13 @@ async def current(session: AsyncSession, token: str, *, business_date: str | Non
         today,
         scope.grants,
         scope.stations,
-        await allowed_files(session, member, scope),
+        frozenset().union(*(p.files for p in parts))
+        if parts
+        else await allowed_files(session, member, scope),
         scope.area_id,
         scope.areas,
         scope.factory_wide,
         scope.area_full,
         scope.roles,
+        tuple(parts),
     )

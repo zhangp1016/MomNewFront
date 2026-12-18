@@ -87,6 +87,7 @@ class Gateway:
     ) -> dict:
         action = READS[operation]
         actor.require(action.grant, path.get("workshopId", ""))
+        actor = actor.for_right(action.grant)
         query = contracts().query(operation, path, params)
         reader = self.readers.get(action.module)
         if reader is None:
