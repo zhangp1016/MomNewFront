@@ -36,6 +36,11 @@ const errors={
   inactive_station:'此工位已停用。',order_scope:'当前工位权限不足以操作整张订单。',order_closed:'已交付的订单不可修改。',
   duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
   invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',
+  category_missing:'分类已变更，请刷新目录。',category_name:'请填写分类名称，避开「全部产品」「全部分类」「未分类」。',
+  category_cycle:'不能移动到自身或下级分类。',category_depth:'目录最多三级，请调整上级分类。',category_duplicate:'同级已有该分类，请换一个名称。',
+  category_in_use:'分类仍有产品或子类，请先移出。',factory_directory_only:'请在全厂范围管理分类。',product_selection:'选中的产品有变更，请重新选择。',
+  product_tag:'业务标记最多 12 个，每个不超过 40 个字。',
+  invalid_query:'请检查筛选条件，搜索时最多输入 12 个关键词。',
   product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已开工或已分配，不能换版。',
   invalid_plan:'计划完工日期不能早于计划开工日期。',
   delivery_date:'交付日期应在订单登记日和今天之间。',
@@ -114,8 +119,8 @@ export const account=async()=>identity(await request('/me'));
 export const revision=p=>request(sitePath(p)+'/revision',{person:p});
 export const previewPage=(p,id,task,page,signal)=>request(sitePath(p)+'/files/'+encodeURIComponent(id)+'/preview/'+page+
   (task?'?taskId='+encodeURIComponent(task):''),{person:p,signal});
-export async function readWorkspace(p,signal){
-  const data=await request(sitePath(p)+'/workspace',{person:p,signal});
+export async function readWorkspace(p,signal,compact=false){
+  const data=await request(sitePath(p)+'/workspace'+(compact?'?catalog=compact':''),{person:p,signal});
   if(data.workshopId!==p.workshop.id||!Number.isSafeInteger(data.revision))throw new ServiceError('scope_changed');
   return data;
 }

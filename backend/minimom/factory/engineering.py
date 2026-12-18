@@ -8,6 +8,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from ..identity.tables import key, now
+from .categories import Tags, resolve_category, save_tags
 from .context import Action, Job, iso
 from .documents import check_documents, task_files
 from .fields import Code, Count, Id, Input, Name, Note, ensure
@@ -20,7 +21,9 @@ class SaveProduct(Action):
     id: Id | None = None
     code: Code
     name: Name
-    category: Name
+    category: Name | None = None
+    categoryId: Id | None = None
+    tags: Tags | None = None
     material: Name
     drawingNo: Name
     partNo: Name | None = None
@@ -43,12 +46,13 @@ class SaveProduct(Action):
             )
         product.code = self.code
         product.name = self.name
-        product.category = self.category
+        legacy_tag = await resolve_category(job, product, self)
         product.material = self.material
         product.drawing_no = self.drawingNo
         product.customer = self.customer
         product.active = self.active
         await job.put(product)
+        await save_tags(job, product, self.tags, legacy_tag)
         return product.id, f"产品 {product.code} · {product.name}"
 
 

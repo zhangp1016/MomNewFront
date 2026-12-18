@@ -1,5 +1,7 @@
 import {bar,btn,data,esc,fields,fileInput,filesHtml,fileTypes,listOptions,filter,find,group,hint,input,items,link,lookup,match,note,primary,row,select,stateTag,tag,tools,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
+import {categoryName} from './product-directory.js';
+import {star} from './product-catalog.js';
 import {balance,orderLines,versionImpact} from './order-book.js';
 
 export const decisions={submit:'提交审核',sign:'质量会签',approve:'审核通过',return:'退回修改',publish:'发布',archive:'停用',draft:'保存草稿'};
@@ -106,8 +108,8 @@ export function productBook(ctx,p,versions,versionCard){
   const files=kind=>p.files.filter(f=>kind==='program'?f.kind===kind:f.kind!=='program');
   const upload=p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus');
   const card=v=>versionCard(ctx,v);
-  const overview=()=>panel('product','产品信息',strip(['客户',p.customer],['客户图号',p.drawingNo],['客户零件号',p.partNo],['适用图版',p.currentDrawing||'按已发布工艺'],['材料',p.material],['类别',p.category])+
-    bar(tag(p.active?'启用':'停用',p.active?'ok':'neutral'),base&&link('product-book','来源 · '+base.code,base.id),can('products.edit')&&link('product.copy','派生新产品',p.id)))+
+  const overview=()=>panel('product','产品信息',strip(['客户',p.customer],['客户图号',p.drawingNo],['客户零件号',p.partNo],['适用图版',p.currentDrawing||'按已发布工艺'],['材料',p.material],['主分类',categoryName(d.productCategories,p)],['业务标记',p.tags?.join('、')||'—'])+
+    bar(star(p),tag(p.active?'启用':'停用',p.active?'ok':'neutral'),base&&link('product-book','来源 · '+base.code,base.id),can('products.edit')&&link('product.copy','派生新产品',p.id)))+
     grid(panel('process','工艺准备',routes.map(v=>group(v.version,'图版 '+v.drawing,stateTag(v.state),row('工序',v.operations.length+' 道')+
       row('适用新批次',v.effective?'是':'否'))).join('')||hint('尚未编制工艺。'),link('book-tab','查看工艺','route')),
       panel('drawing','技术资料',strip(['图纸与文件',files('other').length+' 份'],['程序',files('program').length+' 份'])+bar(link('book-tab','查看资料','docs'),link('book-tab','查看程序','programs'))));
@@ -128,6 +130,21 @@ export function productBook(ctx,p,versions,versionCard){
   const review=()=>panel('history','审核与发布',routes.flatMap(v=>v.decisions.map(e=>({...e,version:v.version}))).sort((a,b)=>b.at.localeCompare(a.at)).map(e=>
     group(e.version+' · '+decisions[e.action],e.actor+' · '+when(e.at),'',e.note?hint(e.note):'')).join('')||hint('暂无审核记录。'),
     btn('open-book','工艺审批','approval','clipboard'));
+  const family=()=>{
+    const all=p.family||[p],children=new Map();
+    for(const item of all){
+      const key=item.derivedFrom||'';
+      if(!children.has(key))children.set(key,[]);
+      children.get(key).push(item);
+    }
+    const tree=(key,level=0)=>(children.get(key)||[]).map(item=>
+      `<div class="pc-relative" data-current="${item.id===p.id}" style="--indent:${Math.min(6,level)}">
+        ${level?'<span>↳</span>':''}${item.id===p.id?'<b>'+esc(item.code)+'</b>':link('product-book',item.code,item.id)}
+        <span>${esc(item.name)} · ${esc(item.customer)}</span>${item.id===p.id?tag('当前产品','info'):!item.active?tag('停用'):''}
+      </div>`+tree(item.id,level+1)).join('');
+    return panel('layers','派生关系',tree('')+(all.length===1?hint('尚无来源或派生产品。'):hint('派生产品分别管理图纸、工艺和订单。')),
+      can('products.edit')?btn('product.copy','派生新产品',p.id,'plus'):'');
+  };
   const linked=()=>panel('clipboard','关联订单',orders.map(({order,line})=>group(order.orderNo,order.customer.name+' · 交期 '+order.due,link('open-order','查看订单',order.id),
     row('合格 / 数量',line.good+' / '+line.quantity)+row('批次',line.batches.map(b=>b.batchNo).join(' · ')||'尚未下达'))).join('')||hint('暂无可见的关联订单。'),
     (p.active&&can('orders.plan')&&ctx.p.stationIds===null&&btn('order.create','按产品开单',p.id,'plus','ui-primary','product'))||'');
@@ -135,7 +152,7 @@ export function productBook(ctx,p,versions,versionCard){
     p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id)),[
     ['overview','产品概览',overview],['docs','图纸与技术资料',docs],['route','工艺与工序',route],['programs','加工程序',programs],
     ['change','版本与变更',()=>grid(panel('process','工艺版本对比',comparison(ctx,routes)),panel('layers','换版影响与处置',impact(ctx,p)))],
-    ['review','审核与发布',review],['orders','关联订单',linked]]);
+    ['review','审核与发布',review],['orders','关联订单',linked],['family','派生关系',family]]);
 }
 export function approvalBook(ctx,versions,versionCard){
   const {s,d}=ctx;

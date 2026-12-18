@@ -111,6 +111,10 @@ async def initialize(db: AsyncSession, data: Setup, request_id: str, *, adopt: b
     db.add(Workspace(workshop_id=data.workshop))
     db.add(Factory(id=data.workshop, name=data.factoryName or data.name))
     await db.flush()
+    from .category_defaults import seed_categories
+    from .tables import ProductCategory
+
+    await db.execute(ProductCategory.__table__.insert(), list(seed_categories(data.workshop)))
     db.add(Area(factory_id=data.workshop, code="A01", name=data.name, kind="machining"))
     db.add_all(
         SceneModel(**item) for item in (*seed_models(data.workshop), *additional_models(data.workshop))

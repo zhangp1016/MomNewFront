@@ -112,11 +112,26 @@ class Station(Owned, Base):
     active: Mapped[bool] = mapped_column(default=True)
 
 
+class ProductCategory(Owned, Base):
+    __tablename__ = "product_categories"
+    __table_args__ = (UniqueConstraint("workshop_id", "parent_id", "name"),)
+    parent_id: Mapped[str | None] = mapped_column(ForeignKey("product_categories.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    position: Mapped[int]
+
+
 class Product(Owned, Base):
     __tablename__ = "products"
-    __table_args__ = (UniqueConstraint("workshop_id", "code"),)
+    __table_args__ = (
+        UniqueConstraint("workshop_id", "code"),
+        Index("ix_product_directory", "workshop_id", "category_id", "code"),
+        Index("ix_product_customer_drawing", "workshop_id", "customer", "drawing_no"),
+        Index("ix_product_parent", "workshop_id", "derived_from"),
+    )
     code: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(120))
+    category_id: Mapped[str | None] = mapped_column(ForeignKey("product_categories.id"))
+    # Compatibility label for earlier clients. Preserve unmatched text until reviewed.
     category: Mapped[str] = mapped_column(String(120))
     material: Mapped[str] = mapped_column(String(120))
     drawing_no: Mapped[str] = mapped_column(String(120))
@@ -127,11 +142,30 @@ class Product(Owned, Base):
     active: Mapped[bool] = mapped_column(default=True)
 
 
+class ProductTag(Base):
+    __tablename__ = "product_tags"
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    __table_args__ = (Index("ix_product_tag_name", "name", "product_id"),)
+
+
+class ProductMark(Base):
+    __tablename__ = "product_marks"
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    person_id: Mapped[str] = mapped_column(ForeignKey("people.id"), primary_key=True)
+    favorite: Mapped[bool] = mapped_column(default=False)
+    opened_at: Mapped[int | None] = mapped_column(BigInteger)
+    __table_args__ = (Index("ix_product_recent", "person_id", "opened_at"),)
+
+
 class FileRevision(Owned, Base):
     """Immutable original. Payload excluded from normal projections and covered by DB backup."""
 
     __tablename__ = "file_revisions"
-    __table_args__ = (UniqueConstraint("product_id", "kind", "name", "version"),)
+    __table_args__ = (
+        UniqueConstraint("product_id", "kind", "name", "version"),
+        Index("ix_files_product_drawing", "workshop_id", "product_id", "kind", "version"),
+    )
     product_id: Mapped[str | None] = mapped_column(ForeignKey("products.id"))
     area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
     kind: Mapped[str] = mapped_column(String(24))
@@ -247,7 +281,10 @@ class Version(Owned, Base):
     """Published routes retain exact revision IDs and immutable operation sequences."""
 
     __tablename__ = "process_versions"
-    __table_args__ = (UniqueConstraint("product_id", "version"),)
+    __table_args__ = (
+        UniqueConstraint("product_id", "version"),
+        Index("ix_process_product_state", "workshop_id", "product_id", "state"),
+    )
     product_id: Mapped[str] = mapped_column(ForeignKey("products.id"))
     version: Mapped[str] = mapped_column(String(40))
     state: Mapped[str] = mapped_column(String(24), default="draft")

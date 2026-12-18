@@ -1,5 +1,8 @@
 """Project only authorized technical evidence. No document bytes enter JSON responses."""
 
+from sqlalchemy import or_, select
+
+from .categories import Directory, read_tags
 from .context import iso
 from .documents import common_ids, task_files
 from .fields import ensure
@@ -9,7 +12,9 @@ from .tables import (
     Calibration,
     DrawingReceipt,
     FileRevision,
+    Line,
     Manifest,
+    OrderDraft,
     Product,
     Resource,
     ResourceModel,
@@ -19,20 +24,76 @@ from .tables import (
 
 
 class Library:
-    async def load_library(self):
-        self.products = {p.id: p for p in sorted(await self.rows(Product), key=lambda p: p.code)}
-        self.versions = {v.id: v for v in sorted(await self.rows(Version), key=lambda v: v.version)}
+    async def workspace_products(self):
+        """IDs required outside the product browser (orders, drafts, incoming drawings and setups)."""
+        shop = self.shop
+        needs = [
+            select(Line.product_id).where(Line.workshop_id == shop),
+            select(Version.product_id)
+            .join(Manifest, Manifest.version_id == Version.id)
+            .where(Version.workshop_id == shop, Manifest.workshop_id == shop),
+        ]
+        if self.can("engineering.read") and self.can("documents.read"):
+            needs.append(
+                select(Product.id)
+                .join(
+                    DrawingReceipt,
+                    (Product.customer == DrawingReceipt.customer)
+                    & (Product.drawing_no == DrawingReceipt.drawing_no)
+                    & (Product.workshop_id == DrawingReceipt.workshop_id),
+                )
+                .where(Product.workshop_id == shop, DrawingReceipt.state.in_(("pending", "conflict")))
+            )
+        ids = set(await self.db.scalars(needs[0].union(*needs[1:])))
+        if self.can("orders.plan") and self.actor.stations is None:
+            drafts = await self.db.scalars(
+                select(OrderDraft.payload).where(
+                    OrderDraft.workshop_id == shop, OrderDraft.author_id == self.actor.person_id
+                )
+            )
+            ids.update(
+                line["productId"]
+                for draft in drafts
+                for line in draft.get("items", [])
+                if line.get("productId")
+            )
+        return ids
+
+    async def load_products(self, only=None, *, detail=False):
+        async def related(table, column):
+            query = select(table).where(table.workshop_id == self.shop)
+            if only is not None:
+                where = column.in_(only)
+                if table is FileRevision and not detail:
+                    where = or_(
+                        where,
+                        column.is_(None),
+                        FileRevision.id.in_(
+                            select(DrawingReceipt.file_id).where(DrawingReceipt.workshop_id == self.shop)
+                        ),
+                    )
+                query = query.where(where)
+            return list(await self.db.scalars(query.order_by(table.id)))
+
+        products = await related(Product, Product.id)
+        versions = await related(Version, Version.product_id)
+        self.products = {p.id: p for p in sorted(products, key=lambda p: p.code)}
+        self.versions = {v.id: v for v in sorted(versions, key=lambda v: v.version)}
         self.allowed_versions = {
             k: v
             for k, v in self.versions.items()
             if all(step["stationId"] in self.stations for step in v.operations)
         }
         self.routes = grouped(self.allowed_versions.values(), "product_id")
-        self.files = {f.id: f for f in await self.rows(FileRevision)}
-        self.receipts = await self.rows(DrawingReceipt) if self.can("engineering.read") else []
+        self.files = {f.id: f for f in await related(FileRevision, FileRevision.product_id)}
         self.prepared = {v.product_id for v in self.allowed_versions.values() if self.effective(v)}
         self.program_ids = {fid for fid, f in self.files.items() if f.kind == "program"}
         self.originals = grouped(self.files.values(), "product_id")
+
+    async def load_library(self):
+        only = await self.workspace_products() if self.compact else None
+        await self.load_products(only)
+        self.receipts = await self.rows(DrawingReceipt) if self.can("engineering.read") else []
         self.manifests = {m.id: m for m in await self.rows(Manifest) if m.version_id in self.allowed_versions}
         self.resources = {r.id: r for r in sorted(await self.rows(Resource), key=lambda r: r.code)}
         all_assets = sorted(await self.rows(Asset), key=lambda a: a.code)
@@ -318,6 +379,11 @@ class Library:
             ],
         }
 
+    async def directory_data(self):
+        if self.can("products.read"):
+            self.directory = await Directory.load(self.db, self.shop)
+            self.tags = await read_tags(self.db, list(self.products))
+
     def library_data(self):
         data = {}
         if self.can("engineering.read") and self.can("documents.read"):
@@ -333,12 +399,24 @@ class Library:
                 for r in sorted(self.receipts, key=lambda r: self.files[r.file_id].created_at, reverse=True)
                 if self.actor.can_view_file(r.file_id)
             ]
+        data.update(self.product_data())
+        if self.can("manifests.read"):
+            data["manifests"] = [self.manifest(m) for m in self.manifests.values()]
+        if self.can("resources.read"):
+            data["resources"] = [self.spec(r, True) for r in self.resources.values()]
+        return data
+
+    def product_data(self):
+        data = {}
         if self.can("products.read"):
+            data["productCategories"] = self.directory.items()
             data["products"] = [
                 {
                     **self.product(p),
                     "customer": p.customer,
                     "category": p.category,
+                    "categoryId": p.category_id,
+                    "tags": self.tags[p.id],
                     "drawingNo": p.drawing_no,
                     "partNo": p.part_no,
                     "derivedFrom": p.derived_from,
@@ -377,8 +455,4 @@ class Library:
                 }
                 for v in self.allowed_versions.values()
             ]
-        if self.can("manifests.read"):
-            data["manifests"] = [self.manifest(m) for m in self.manifests.values()]
-        if self.can("resources.read"):
-            data["resources"] = [self.spec(r, True) for r in self.resources.values()]
         return data

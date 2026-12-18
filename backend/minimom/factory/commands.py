@@ -18,6 +18,7 @@ from ..identity.api import Principal
 from ..identity.service import current
 from .appearances import BinaryAppearance, BinaryFacility, LinkAppearance, SaveAppearance
 from .areas import AreaStatus, SaveArea, SaveFactory
+from .categories import DeleteCategory, MoveProducts, SaveCategory
 from .context import Job
 from .devices import CloseChannel, OpenChannel
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
@@ -64,6 +65,9 @@ Command = (
     | SceneStatus
     | SaveLayout
     | AssignStation
+    | SaveCategory
+    | DeleteCategory
+    | MoveProducts
     | SaveProduct
     | FileDrawing
     | EffectiveDrawing
@@ -185,6 +189,12 @@ async def commit(
     state = request.app.state
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
+    if isinstance(cmd, SaveProduct):
+        # The previous clients omit categoryId/tags. An explicit null categoryId
+        # clears a selection, whereas an absent field retains the legacy value.
+        for key in ("categoryId", "tags"):
+            if key not in cmd.model_fields_set:
+                payload.pop(key)
     if isinstance(cmd, (BinaryModel, BinaryAppearance, BinaryFacility)):
         payload["_sha256"] = hashlib.sha256(cmd.content).hexdigest()
     if actor.area_id:

@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import API
@@ -53,6 +53,7 @@ class Book(Fulfillment, Library):
         self.actor = actor
         self.shop = actor.workshop_id
         self.revision = revision
+        self.compact = False
         self.meta = {"workshopId": self.shop, "asOf": datetime.now(UTC).isoformat()}
 
     def can(self, grant: str):
@@ -94,6 +95,18 @@ class Book(Fulfillment, Library):
 
         self.appearances = await choices(self.db, self.shop, limit=10) if self.can("models.read") else {}
         data = {**self.meta, "revision": self.revision}
+        await self.directory_data()
+        if self.can("products.read"):
+            from .tables import Product
+
+            data["productCatalog"] = {
+                "compact": self.compact,
+                "active": await self.db.scalar(
+                    select(func.count())
+                    .select_from(Product)
+                    .where(Product.workshop_id == self.shop, Product.active)
+                ),
+            }
         plant = await self.db.get(Factory, self.shop)
         directory = (
             await self.db.scalars(select(Area).where(Area.factory_id == self.shop).order_by(*area_order()))
@@ -302,9 +315,11 @@ class FactoryReader:
 @router.get("/workspace")
 async def workspace(request: Request, actor: Principal, workshop_id: str) -> dict:
     ensure(actor.workshop_id == workshop_id and actor.grants, "access_denied", 403)
-    ensure(not request.query_params, "invalid_query", 422)
+    compact = request.query_params.multi_items() == [("catalog", "compact")]
+    ensure(not request.query_params or compact, "invalid_query", 422)
     async with request.app.state.database.sessions() as db:
         book = Book(db, actor, await begin(db, workshop_id))
+        book.compact = compact
         await book.load()
         from ..model_planner import capability
 

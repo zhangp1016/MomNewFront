@@ -74,7 +74,11 @@ async function verify(){
   const click=async (a,area='',id='')=>q(area+' [data-do="'+a+'"]'+(id?'[data-id="'+id+'"]':'')).filter({visible:true}).first().click();
   const view=id=>click('view','nav',id);
   const fill=async values=>{
-    for(const [name,value] of Object.entries(values))await q('form:visible [name="'+name+'"]').first().fill(String(value));
+    for(const [name,value] of Object.entries(values)){
+      const control=q('form:visible [name="'+name+'"]').first();
+      if(name==='categoryId')await control.selectOption({label:value});
+      else await control.fill(String(value));
+    }
   };
   const edit=async values=>{
     await fill(values);
@@ -91,6 +95,13 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--products')){
+    const {checkProducts}=await import('./check-products.mjs');
+    await checkProducts({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: factory product catalog, category maintenance, search, favorites, family and order selection.');
+    return;
+  }
   if(process.argv.includes('--mdc')){
     await pilot.check({page,q,view,click,fill,snap,secret,service});
     assert.deepEqual(errors,[]);
@@ -176,7 +187,7 @@ async function verify(){
   await employee.reload();await employee.locator('.fx-login').waitFor();
   await employee.context().close();
   await view('products');await click('product.save');
-  await edit({code:'PL-10',name:'安装连接板',category:'连接件',material:'铝合金',customer:'启航精密',drawingNo:'DWG-10'});
+  await edit({code:'PL-10',name:'安装连接板',categoryId:'板类零件 / 连接板',material:'铝合金',customer:'启航精密',drawingNo:'DWG-10'});
   await click('file.upload');
   await q('[name=file]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 A.1')});
   await edit({version:'A.1'});
@@ -195,6 +206,7 @@ async function verify(){
   await q('.fx-drawer').getByText('B-AL01',{exact:true}).waitFor();
   await snap('05-resource');
   await view('orders');await click('order.create');
+  await click('pick-product');await q('.pc-pick-row').filter({hasText:'PL-10'}).click();
   await edit({number:'SO-010',customer:'启航精密',due:'2027-01-06',quantity:5});
   await click('batch.dispatch');
   await edit({number:'L-01'});

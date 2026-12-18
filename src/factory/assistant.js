@@ -19,7 +19,7 @@ export function promptsFor(c,{p,s,d}){
   if(can('tasks.read')&&can('resources.read'))prompts.push('哪些工序有备料缺口？');
   if(can('quality.decide'))prompts.push('哪些批次待判定或待放行？');
   if(can('orders.detail')&&c.orderId)prompts.push('当前订单按图版可交多少件？');
-  if(eligible(p)&&d.products?.length)prompts.push('预填订单草稿');
+  if(eligible(p)&&(d.productCatalog?.active??d.products?.length))prompts.push('预填订单草稿');
   return {...c,prompts:[...prompts,...c.prompts],key:JSON.stringify([c.key,s.id,s.full,s.resourceTab,s.taskId]),
     model:d.assistant?.optIn?d.assistant.mode:null,
     scope:eligible(p)?'查询与预填':'只读',

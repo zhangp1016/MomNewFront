@@ -1,9 +1,10 @@
 export {resources} from './resource-ledger.js';
 import {installationFields} from './installation-form.js';
-import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,table,tag,text,title,tools,when} from './ui.js';
+import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,input,items,lines,link,lookup,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,tag,when} from './ui.js';
 
 import {approvalBook,decisions,drawingForm,productBook,receiptBook} from './product-book.js';
-import {grid,panel} from './book.js';
+import {renderCatalog,star,versionSummary} from './product-catalog.js';
+import {categoryName,productForm} from './product-directory.js';
 import {catalogForm,modelName,manifestModels} from './model-catalog.js';
 import {bulk} from './preparation.js';
 function versionCard(ctx,v){
@@ -59,31 +60,26 @@ export function products(ctx){
   const {d,s,can}=ctx;
   const versions=d.versions||[];
   const p=lookup(d.products,s.id);
+  const c=s.catalog;
+  const waiting=c.detailError?hint(c.detailError)+bar(link('pc-detail-retry','重新加载')):hint('正在读取产品档案…');
+  if((s.full==='approval'||s.full==='product')&&(c.detailError||c.detailLoading||s.full==='product'&&!p))
+    return {body:bar(btn('book-close','返回','','undo','ui-link'))+waiting};
   if(s.full==='product'&&p)return productBook(ctx,p,versions,versionCard);
   if(s.full==='approval'&&d.versions)return approvalBook(ctx,versions,versionCard);
   if(s.full==='receipts'&&d.receipts)return receiptBook(ctx);
-  const pending=versions.filter(v=>['submitted','approved','returned'].includes(v.state));
-  const filtered=d.products.filter(p=>(!s.category||s.category===p.category)&&match(s.q,p.code,p.name,p.material,p.category,p.customer,p.drawingNo,p.partNo)&&
-    (!s.filter||s.filter==='active'&&p.active||s.filter==='pending'&&pending.some(v=>v.productId===p.id)||s.filter==='inactive'&&!p.active));
-  const actions=bar(d.receipts&&btn('open-book','来图收件箱 · '+d.receipts.filter(r=>['conflict','pending'].includes(r.state)).length,'receipts','drawing'),
-    d.versions&&btn('open-book','工艺审批 · '+pending.length,'approval','process'),can('products.edit')&&primary('product.save','新增产品'));
-  const categories=[...new Set(d.products.map(p=>p.category))].sort();
-  const list=filtered.map(p=>[p.id,text(p.name,p.code),text(p.drawingNo,p.customer),text(p.category,p.material),p.versions.map(v=>tag(v.version+' · '+({draft:'草稿',approved:'待发布',submitted:'待审核',returned:'已退回',published:'已发布',archived:'已停用'})[v.state],v.state==='published'?'ok':'neutral')).join(' ')||'—',tag(p.active?'启用':'停用',p.active?'ok':'neutral')]);
-  const body=title('product','产品与工艺',`${d.products.length} 个产品 · ${versions.length} 个工艺版本 · ${pending.length} 项待处理`,actions)+
-    tools(find(s.q,'搜索产品、图号、零件号或客户'),filter('产品类别',[['','全部类别'],...categories.map(k=>[k,k])],s.category).replace('data-filter','data-category'),
-      filter('产品状态',[['','全部产品'],['pending','待处理工艺'],['active','启用'],['inactive','停用']],s.filter),
-      btn('product-style',s.cards?'列表':'卡片','',s.cards?'list':'layers'))+
-    (s.cards&&list.length?grid(...filtered.map(item=>panel('product',item.name,row('编号',item.code)+row('图号',item.drawingNo)+row('客户',item.customer)+
-      row('类别 / 材料',item.category+' · '+item.material)+bar(...item.versions.map(v=>stateTag(v.state)),link('select','查看',item.id)),
-      tag(item.active?'启用':'停用',item.active?'ok':'neutral')))):
-    table(['产品 / 编号','图号 / 客户','类别 / 材料','工艺版本','状态'],list,s.id,'暂无符合条件的产品','登记产品后可上传技术资料、编制工艺并提交审批。'));
-  if(!p)return {body};
+  const body=renderCatalog(ctx);
+  if(!s.id)return {body};
+  if(c.detailError||c.detailLoading||!p)return {body,drawer:{title:'产品档案',symbol:'product',ref:'',body:waiting}};
   const routes=versions.filter(v=>v.productId===p.id).reverse();
   return {body,drawer:{title:'产品档案',symbol:'product',ref:p.code,
-    body:section('product',p.name,p.category,row('客户',p.customer)+row('图号',p.drawingNo)+row('材料',p.material))+
+    body:section('product',p.name,p.active?'启用':'停用',row('主分类',categoryName(d.productCategories,p))+
+      (!p.categoryId&&p.category!=='未分类'?row('原类别',p.category):'')+row('客户',p.customer)+row('客户图号',p.drawingNo)+row('客户零件号',p.partNo)+row('材料',p.material)+
+      row('业务标记',p.tags?.join('、')||'—')+
+      (can('versions.read')?versionSummary({...p,versions:routes},true,true):'')+
+      bar(star(p,true),p.family?.length>1&&link('product-book','派生关系 · '+p.family.length,p.id,'family')))+
       section('drawing','图纸与文件',p.files.length+' 份可见',filesHtml(ctx,p.files)+
         bar(p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus')))+
-      (routes.map(v=>versionCard(ctx,v)).join('')||section('process','工艺路线','',hint('暂无工艺版本。'))),
+      (can('versions.read')?routes.map(v=>versionCard(ctx,v)).join('')||section('process','工艺路线','',hint('暂无可见工艺版本。')):''),
     actions:bar(btn('open-book','完整档案','product','product'),can('products.edit')&&btn('product.save','编辑档案',p.id,'edit'),p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id))}};
 }
 
@@ -110,19 +106,11 @@ const boolSelect=active=>select('active','启用状态',[['true','启用'],['fal
 const enabled=form=>({...data(form),active:data(form).active==='true'});
 const codeField=(value,read=false)=>input('code','编号',value,'text','maxlength="40" required'+(read?' readonly':''));
 const versionField=value=>input('version','版本',value,'text','maxlength="40" required placeholder="A.1"');
-export function libraryForm({d,can,s},kind,id,extra){
+export function libraryForm(ctx,kind,id,extra){
+  const {d,can,s}=ctx;
   if(kind.startsWith('drawing.'))return drawingForm({d},kind,id,extra);
-  if(['product.save','product.from-drawing','product.copy'].includes(kind)){
-    const source=kind==='product.copy'&&lookup(d.products,id);
-    const receipt=kind==='product.from-drawing'&&lookup(d.receipts,id);
-    const p=source?{name:source.name,category:source.category,material:source.material}:receipt||lookup(d.products,id);
-    const edit=kind==='product.save'&&id;
-    return fields(edit?'编辑产品':source?'派生新产品':'新增产品','product.save',codeField(p?.code)+input('name','产品名称',p?.name)+
-      input('category','类别',p?.category)+input('material','材料',p?.material)+input('customer','客户',p?.customer)+
-      input('drawingNo','客户图号',p?.drawingNo)+input('partNo','客户零件号（选填）',p?.partNo||'','text','maxlength="120"')+boolSelect(p?.active)+
-      (source?hint('沿用类别和材料。请重新填写客户及图号，原件和程序不会复制。'):receipt?hint('保存后请在来图收件箱核对并确认归档。'):''),
-      edit||'','保存产品',form=>({...enabled(form),partNo:data(form).partNo.trim()||null,...(source?{derivedFrom:id}:{})}));
-  }
+  const productEditor=productForm(ctx,kind,id,extra);
+  if(productEditor)return productEditor;
   if(kind==='file.upload'){
     return fields('上传技术资料',kind,select('type','资料类型',can('products.edit')?Object.entries(fileTypes):[['drawing','图纸']])+versionField('')+fileInput(),
       '','上传',form=>({...data(form),productId:id}));

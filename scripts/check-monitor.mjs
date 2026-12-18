@@ -61,7 +61,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await choose('form [name=stationId]','CNC-02');
   await edit({code:'EQ-02',source:'自有设备',location:'精加工区'});
   await view('products');await click('product.save');
-  await edit({code:'B-008',name:'精密阀体',category:'阀体',material:'铝合金',customer:'启航精密',drawingNo:'DWG-08'});
+  await edit({code:'B-008',name:'精密阀体',categoryId:'箱体类零件 / 液压阀块',material:'铝合金',customer:'启航精密',drawingNo:'DWG-08'});
   await click('file.upload');
   await q('[name=file]').setInputFiles({name:'阀体加工说明.txt',mimeType:'text/plain',buffer:Buffer.from('A.1')});
   await edit({version:'A.1'});
@@ -84,6 +84,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
     await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
   }
   await view('orders');await click('order.create');
+  await click('pick-product');await q('.pc-pick-row').filter({hasText:'B-008'}).click();
   await edit({number:'SO-017',customer:'启航精密',due:'2027-02-08',quantity:24});
   for(const [number,quantity] of [['LOT-08',16],['LOT-09',8]]){
     await click('batch.dispatch');await edit({number,quantity});
@@ -267,6 +268,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await page.keyboard.press('Escape');await q('.fx-drawer [data-do=monitor]').waitFor();
   // Starting from a second order must keep its batch even while LOT-08 occupies CNC-02.
   await view('orders');await click('order.create');
+  await click('pick-product');await q('.pc-pick-row').filter({hasText:'B-008'}).click();
   await edit({number:'SO-018',customer:'启航精密',due:'2027-02-09',quantity:9});
   await click('batch.dispatch');await edit({number:'LOT-10',quantity:9});
   await click('locate','.fx-drawer');

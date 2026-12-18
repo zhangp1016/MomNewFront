@@ -110,7 +110,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await areaSelect.selectOption({label:'二号铣削车间'});
   await q('.st-dialog [value=stay]').click();
   assert.equal(await areaSelect.locator('option:checked').innerText(),'一号车削车间');
-  await manager.route('**/workspace',route=>route.fulfill({status:503,json:{error:{code:'offline'}}}),{times:1});
+  await manager.route(url=>url.pathname.endsWith('/workspace'),route=>route.fulfill({status:503,json:{error:{code:'offline'}}}),{times:1});
   await areaSelect.selectOption({label:'二号铣削车间'});
   await q('.st-dialog [value=discard]').click();
   await q('.fx-toast').filter({hasText:'无法切换车间'}).waitFor();
@@ -159,7 +159,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.doesNotMatch(await people.innerText(),/车间主管|刘质检|CNC-01/);
   await snap('29-area-people');
   await view('products');await click('product.save');
-  await edit({code:'P01',name:'精密联轴器',category:'机加',material:'45 钢',customer:'启航客户',drawingNo:'DWG-01'});
+  await edit({code:'P01',name:'精密联轴器',categoryId:'齿轮与传动件',material:'45 钢',customer:'启航客户',drawingNo:'DWG-01'});
   await click('version.new');
   for(let i=0;i<2;i++)await click('add-op','.fx-modal');
   for(const [index,op,station] of [[0,'粗车','CNC-01'],[1,'精铣','CNC-02'],[2,'终检','QC-01']]){
@@ -173,7 +173,9 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
     await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
   }
   await view('orders');await click('order.create');
-  await edit({number:'MO-2026-018',customer:'客户名称保密',due:'2027-02-01',quantity:20});
+  await click('pick-product');await q('.pc-pick-row').filter({hasText:'P01'}).click();
+  await fill({customer:'客户名称保密'});await q('.pc-cross input').check();
+  await edit({number:'MO-2026-018',due:'2027-02-01',quantity:20});
   await click('batch.dispatch');await edit({number:'LOT-018'});
   await switchTo('一号车削车间');
   await q('.workshop-info summary').click();

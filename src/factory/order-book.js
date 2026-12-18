@@ -1,8 +1,9 @@
+import {orderChoice} from './product-picker.js';
 import {orderStates} from '../services/order-query.js';
 import {shippingPage} from './shipping.js';
 import {taskStates} from '../services/contracts.js';
 import {areaName} from './areas.js';
-import {bar,btn,confirm,count,data,fields,group,hint,input,items,lines,link,lookup,note,primary,removeRow,row,select,tag,when} from './ui.js';
+import {bar,btn,confirm,count,data,fields,group,hint,input,lines,link,lookup,note,primary,removeRow,row,tag,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
 
 export const effectiveVersions=(d,productId)=>{
@@ -86,10 +87,10 @@ export const draftBook=({d,s})=>book(s,'clipboard','我的订单草稿','仅本�
   ['drafts','草稿',()=>grid(...d.drafts.map(draft=>panel('clipboard',draft.number||'未填编号',row('客户',draft.customer)+row('交期',draft.due)+row('明细',draft.items.length+' 行')+
     bar(btn('order.discard','删除草稿',draft.id),primary('order.create','继续填写',draft.id,'edit','draft')),hint(when(draft.savedAt)))))+(!d.drafts.length?hint('暂无个人草稿。'):'')] ]);
 export function orderLine(d,line={}){
-  const products=items(d.products.filter(p=>p.active));
-  if(line.productId==='')products.unshift(['','请选择产品']);
-  if(line.productId&&!products.some(([id])=>line.productId===id))products.unshift(['','原产品不可用，请重新选择']);
-  return `<div class="fx-line-edit" data-item>${select('product','产品',products,line.productId)}${count('quantity','数量（件）',line.quantity===null?'':line.quantity)}${removeRow()}</div>`;
+  const product=lookup(d.products,line.productId);
+  return `<div class="fx-line-edit pc-line" data-item><div class="fx-field"><span>产品</span>
+    <div class="pc-choice">${orderChoice(product?.active?product:null,!!line.productId)}</div></div>
+    ${count('quantity','数量（件）',line.quantity===null?'':line.quantity)}${removeRow()}</div>`;
 }
 const planFields=o=>input('reference','客户单号（选填）',o.reference||'','text','maxlength="120"')+
   input('due','要求交期',o.due||'','date')+input('planStart','计划开工',o.planStart||'','date','')+
@@ -109,14 +110,19 @@ export function orderEntry({d},kind,id,extra){
   const product=extra==='product'?lookup(d.products,id):null;
   const source=copy?{customer:copy.customer.name,items:copy.items}:product?{customer:product.customer,items:[{productId:id,quantity:null}]}:
     draft||(typeof extra==='object'?extra:{});
-  if(!d.products.some(p=>p.active))throw Error('请先在产品库中登记产品。');
+  if(!(d.productCatalog?.active??d.products.some(p=>p.active)))throw Error('请先在产品库中登记产品。');
   return fields(copy?'复制返单 · '+copy.orderNo:draft?'继续填写草稿':'新增订单',kind,
     (copy?hint('仅沿用客户、产品和数量。请重新确认交期，下达批次时选择有效图版与工艺。'):'')+
     input('number','订单编号',source.number||'','text','required maxlength="40"')+input('customer','客户',source.customer||'')+
-    planFields(source)+lines('订单明细','add-item',(source.items?.length?source.items:[{}]).map(line=>orderLine(d,line)).join('')),'','登记订单',(form,partial)=>{
+    planFields(source)+lines('订单明细','add-item',(source.items?.length?source.items:[{}]).map(line=>orderLine(d,line)).join(''))+
+    '<label class="fx-wide pc-cross" hidden><b>产品客户与订单客户不同</b><span></span><input type="checkbox"> 已核对客户及图号，确认使用</label>','','登记订单',(form,partial)=>{
       const {number,customer}=data(form);
       const rows=[...form.querySelectorAll('[data-item]')];
       if(!partial&&!rows.length)throw Error('至少保留一条明细。');
+      const missing=rows.findIndex(el=>!el.querySelector('[name=product]').value);
+      if(!partial&&missing>=0)throw Error('请为第 '+(missing+1)+' 行选择启用的产品。');
+      const caution=form.querySelector('.pc-cross');
+      if(!partial&&!caution.hidden&&!caution.querySelector('input').checked)throw Error('请核对客户不同的产品及图号。');
       return {number:number.trim()||null,customer:customer.trim()||null,...planValues(form),...(draft?{draftId:id}:{}),
         items:rows.map(el=>({productId:el.querySelector('[name=product]').value||null,quantity:Number(el.querySelector('[name=quantity]').value)||null}))};
     });

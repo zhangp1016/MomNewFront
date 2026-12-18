@@ -33,7 +33,7 @@
 .fx-login>div>.ui-icon,.fx-start-icon { width:44px; height:44px; padding:10px; background:var(--accent-soft); color:var(--icon-accent); border-radius:12px; }
 .fx-login .ui-primary { margin-top:6px; min-height:44px; }
 .fx-login>small { text-align:center; }
-.fx-field:has(input[type=hidden]) { display:none; }
+.fx-field:has(>input[type=hidden]) { display:none; }
 .fx-top { position:fixed; top:14px; left:var(--fx-gap); right:var(--fx-gap); z-index:7; display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .fx-end,.fx-top nav { display:flex; align-items:center; gap:6px; }
 .fx-top nav,.fx-end>button,.fx-menu,.fx .bottom .fx-actions { background:var(--panel-surface); border-radius:13px; border:1px solid var(--panel-border); box-shadow:var(--page-shadow); }

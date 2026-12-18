@@ -19,9 +19,10 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
     await snap(name);
     assert.deepEqual(overflow,[],name+' overflow '+JSON.stringify(overflow));
   };
-  const tabs=async()=>{
+  const tabs=async(product=false)=>{
     const ids=await q('.fx-book-tabs [data-do]').evaluateAll(tabs=>tabs.map(e=>e.dataset.id));
-    assert.equal(ids.length,7);
+    assert.equal(ids.length,product?8:7);
+    if(product)assert.ok(ids.includes('family'));
     for(const id of ids){
       await click('book-tab','.fx-book-tabs',id);
       await q('.fx-book-page[data-section="'+id+'"]').waitFor();
@@ -94,10 +95,10 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   await edit({customer:'精工厂',drawingNo:'DW-01',version:'B',note:'客户提供'});
   await click('preview-file');await q('.fx-preview pre').getByText('图纸 PL-10 B').waitFor();await click('end-preview');
   await click('product.from-drawing');
-  await edit({code:'PL-10',name:'安装连接板',category:'连接件',material:'6061',partNo:'J-10'});
+  await edit({code:'PL-10',name:'安装连接板',categoryId:'板类零件 / 连接板',material:'6061',partNo:'J-10'});
   await action('drawing.decide','file');await edit({note:'依据图号与客户核实'});
   await click('book-close');
-  await q('.fx-records tr[data-do]').filter({hasText:'PL-10'}).click();
+  await q('.pc-rows tr[data-do]').filter({hasText:'PL-10'}).click();
   await click('file.upload');
   await q('.fx-modal [name=type]').selectOption('part');
   await attachment('PL-10-B.step','sample part');
@@ -122,10 +123,11 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   for(const [,code] of samples)assert.ok(pack.includes('sample '+code));
   await click('open-book','','product');
   await fit('93-product',1440);
-  await tabs();
+  await tabs(true);
+  await click('book-tab','.fx-book-tabs','orders');
   await action('order.create','product');
   assert.equal(await q('.fx-modal [name=customer]').inputValue(),'精工厂');
-  assert.match(await q('.fx-modal [name=product] option:checked').innerText(),/PL-10/);
+  assert.match(await q('.fx-modal .pc-open-picker').innerText(),/PL-10/);
   await click('cancel','.fx-modal');await click('book-close');
   await click('open-book','','approval');await q('.fx-book h1').getByText('工艺审批工作台').waitFor();
   await view('orders');
@@ -183,7 +185,7 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   await fit('96-delivery',1440);
   await fit('97-delivery-mobile',390,810);
   await page.setViewportSize({width:1440,height:900});
-  await view('products');await q('.fx-records tr[data-do]').filter({hasText:'PL-10'}).click();
+  await view('products');await q('.pc-rows tr[data-do]').filter({hasText:'PL-10'}).click();
   assert.match(await ask('当前产品哪些批次受到换版影响？'),/B-01/);
   await q('.ask-card [data-link]').first().click();
   await q('.fx-book-page[data-section=change]').waitFor();

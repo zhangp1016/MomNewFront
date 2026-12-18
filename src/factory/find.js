@@ -1,4 +1,5 @@
 import {esc,icon,tag,text,purposes} from './ui.js';
+import {browseProducts} from './product-source.js';
 
 // Search the current authorized projection only. No persistent index or cached query history.
 export function matches(d,query,can=()=>false){
@@ -37,7 +38,7 @@ export function matches(d,query,can=()=>false){
 
 export function quickFind(dialog,context,go){
   const search=dialog.querySelector('input'),list=dialog.querySelector('[role=listbox]');
-  let results=[],index=0;
+  let results=[],index=0,timer,searching;
   function openSelected(i){
     const hit=results[i];
     if(hit){dialog.close();go(hit.view,hit.id,'',hit.kind==='工程模型'?{resourceTab:'engineering',modelTarget:'',modelState:'',modelFormat:'',modelPurpose:''}:
@@ -52,14 +53,32 @@ export function quickFind(dialog,context,go){
       current.scrollIntoView({block:'nearest'});
     }else search.removeAttribute('aria-activedescendant');
   }
-  function update(){
-    const q=search.value.trim();
-    const {d,can}=context();
-    results=q?matches(d,q,can):[];
+  function paint(q,note=''){
     list.innerHTML=results.map((item,i)=>`<button type="button" id="fx-item-${i}" tabindex="-1" data-index="${i}" role="option">
       ${icon(item.symbol)}<span>${text(item.title,item.detail)}</span>${tag(item.kind)}</button>`).join('');
-    dialog.querySelector('[role=status]').textContent=q?(results.length?'↑ ↓ 选择，回车打开':'没有找到符合条件的授权记录。'):'可按订单、批次、工位、交接、产品、资源、工程模型或人员查找。';
+    dialog.querySelector('[role=status]').textContent=note||(q?(results.length?'↑ ↓ 选择，回车打开':'没有找到符合条件的授权记录。'):'可按订单、批次、工位、交接、产品、资源、工程模型或人员查找。');
     mark(0);
+  }
+  function update(){
+    clearTimeout(timer);searching?.abort();
+    const q=search.value.trim(),{d,p,can}=context();
+    const remote=q&&d.productCatalog?.compact&&can('products.read');
+    results=q?matches(remote?{...d,products:[]}:d,q,can):[];
+    paint(q,remote?'正在检索产品…':'');
+    if(!remote)return;
+    searching=new AbortController();
+    const {signal}=searching;
+    timer=setTimeout(async()=>{
+      try{
+        const r=await browseProducts(p,{q,mode:'quick',size:15},signal);
+        if(signal.aborted||!dialog.open||context().d!==d)return;
+        const hits=r.items.map(item=>({kind:'产品',view:'products',symbol:'product',id:item.id,title:item.code,
+          detail:[item.name,item.drawingNo,item.customer,item.partNo,!item.active?'停用':''].filter(Boolean).join(' · '),
+          priority:[item.code,item.drawingNo,item.partNo,item.name].some(v=>v?.toLowerCase()===q.toLowerCase())?0:1}));
+        results=[...results,...hits].sort((a,b)=>a.priority-b.priority).slice(0,15);
+        paint(q);
+      }catch(e){if(!signal.aborted)paint(q,'产品检索失败，'+e.message);}
+    },150);
   }
   list.addEventListener('click',e=>{
     const option=e.target.closest('[data-index]');
@@ -78,13 +97,13 @@ export function quickFind(dialog,context,go){
     }
   });
   dialog.querySelector('[aria-label=关闭]').onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{search.value='';list.replaceChildren();results=[];});
+  dialog.addEventListener('close',()=>{clearTimeout(timer);searching?.abort();search.value='';list.replaceChildren();results=[];});
   return ()=>{dialog.showModal();update();search.focus();};
 }
 
 export const searchBox=`<dialog class="fx-quick fx-modal-search" aria-label="搜索车间">
   <div>${icon('search')}<input type="search" role="combobox" aria-expanded="true" aria-autocomplete="list"
-   aria-controls="fx-hits" autocomplete="off" aria-label="搜索编号或名称" placeholder="搜索编号或名称">
+   aria-controls="fx-hits" maxlength="120" autocomplete="off" aria-label="搜索编号或名称" placeholder="搜索编号或名称">
    <button class="fx-close" aria-label="关闭" type="button">${icon('close')}</button></div>
   <div id="fx-hits" role="listbox" aria-label="匹配记录"></div>
   <p role="status"></p></dialog>`;
