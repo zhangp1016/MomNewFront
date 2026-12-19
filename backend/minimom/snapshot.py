@@ -22,6 +22,7 @@ V090 = "0006_layouts"
 V099 = "0007_workbench"
 V0991 = "0008_devices"
 V0999 = "0009_appearances"
+V09919 = "0010_product_catalog"
 CATALOG_TABLES = {"product_categories", "product_tags", "product_marks"}
 PILOT_TABLES = {"machine_channels", "machine_samples", "monitor_cases", "program_issues", "assistant_runs"}
 RELEASE_TABLES = {"delivery_notes", "drawing_receipts", "order_drafts"}
@@ -33,6 +34,10 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head in (V080, V086, V090, V099, V0991, V0999, V09919):
+        expected_tables.discard("stock_moves")
+        if "stock_moves" in tables:
+            raise SnapshotError("Unexpected inventory records in a pre-V0.99.20 database.")
     if head in (V080, V086, V090, V099, V0991, V0999):
         expected_tables -= CATALOG_TABLES
         if tables & CATALOG_TABLES:
@@ -70,6 +75,12 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         if len(content) != size or hashlib.sha256(content).hexdigest() != expected:
             raise SnapshotError("File verification failed.")
         count += 1
+    if head == "0011_production":
+        from .release import GATES
+
+        for check, statement in GATES.items():
+            if copy.execute(statement).fetchone()[0]:
+                raise SnapshotError("Audit failed: " + check)
     return count
 
 
@@ -84,6 +95,7 @@ def snapshot(
     from_v099: bool = False,
     from_v0991: bool = False,
     from_v0999: bool = False,
+    from_v09919: bool = False,
 ) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
@@ -116,6 +128,8 @@ def snapshot(
                 if from_v0991
                 else V0999
                 if from_v0999
+                else V09919
+                if from_v09919
                 else db.head
             )
             verified = validate(copy, revision)

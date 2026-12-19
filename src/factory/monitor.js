@@ -89,6 +89,20 @@ function investigation(ctx,info){
   return {head,body};
 }
 
+function offlinePanel(ctx,info){
+  const {station,asset,spec,work,task}=info;
+  const queue=work.filter(t=>t!==task);
+  return '<aside class="monitor-card monitor-right monitor-manual fx-unlinked" aria-label="工位与任务">'+
+    '<h2>'+icon('clipboard')+'工位与任务<small>未联网</small></h2><dl>'+
+    '<dt>所在车间</dt><dd>'+esc(areaName(ctx.d,station.areaId))+'</dd><dt>设备实物</dt><dd>'+
+    esc(asset?asset.code+' · '+spec.name:ctx.can('resources.read')?'尚未安装':'—')+'</dd>'+
+    (task?'<dt>锁定图版 / 工艺</dt><dd>'+esc(task.drawing+' / '+task.version)+'</dd>':'')+
+    (ctx.can('tasks.read')?'<dt>在制与排队</dt><dd>'+work.length+' 项</dd>':'')+
+    '</dl>'+queue.slice(0,3).map(t=>btn('open-task',t.batchNo+' · '+t.name,t.id,'tasks','')).join('')+
+    hint('尚无机床采集通道。生产进度来自现场报工。')+
+    '<button data-action="monitor-link" data-id="archive">'+icon('layers')+'设备档案'+icon('arrow')+'</button></aside>';
+}
+
 function trend(ctx,info,options){
   const {task}=info;
   const canRead=ctx.can('tasks.read');
@@ -117,8 +131,13 @@ export function monitor(ctx){
   const overview=expanded?'':`<div class="monitor-overview">
     ${taskPanel(status)}
     ${modelPanel(device,{readOnly:true,custom:usesWholeModel(model),phase:model?modelLabel(model):'结构示意'})}
-    ${telemetryPanel(status)}</div>`;
-  const content=tab==='trend'?trend(ctx,info,options):analysis(ctx,info,options);
+    ${!manual&&!info.channel?offlinePanel(ctx,info):telemetryPanel(status)}</div>`;
+  const content=tab==='trend'&&!manual&&!info.channel&&!expanded&&!can('tasks.read')?
+    '<div class="monitor-empty">当前账号无任务查看权限</div>':
+    tab==='trend'&&options.analysis==='trend'&&!manual&&!info.channel&&!expanded?
+    '<div class="fx-unlinked-log"><section id="monitor-pending">'+pending(info)+'</section><section><div class="monitor-pending-title"><h3>最近作业</h3>'+btn('open-playback','回放联调','','history','ui-link')+'</div>'+
+    (recordsOf(info).slice(0,4).map(r=>'<p>'+esc(eventName(r.kind)+' · '+r.actor+' · '+when(r.at))+'</p>').join('')||hint('暂无作业记录。'))+'</section></div>':
+    tab==='trend'?trend(ctx,info,options):analysis(ctx,info,options);
   const dock=analysisDock(tabs,options,{content,count:info.issues.length+(station.openCases||0),investigation:expanded?investigation(ctx,info):null});
   return {body:`<section id="monitor" class="eq-page" data-view="${s.monitor.view}" data-guard="${station.openCases?'review':'offline'}"
     aria-label="${manual?'检验工位全景':'设备全景监控'}" data-manual="${manual}" data-expanded="${expanded}">

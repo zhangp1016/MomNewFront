@@ -1,3 +1,4 @@
+import {training,hasTraining} from '../services/site.js';
 import {areaLabel} from './areas.js';
 import {esc,icon,when} from './ui.js';
 
@@ -21,8 +22,8 @@ export function accountMenu({d,p,s,can}){
     <section class="fx-menu" id="account-options" aria-label="个人与设置" hidden>
       <div class="fx-menu-identity"><strong>${esc(p.name)}</strong><small>${esc([...new Set([d.factory.name,d.factory.factoryWide?'全厂授权':d.factory.multi?'多车间授权':areaLabel(d)])].join(' · '))}</small></div>
       ${controls}
-      ${group('个人设置',can('stations.read')&&item('locate','本机首页','terminal'),item('key','修改密码','password'))}
-      <div class="fx-menu-group">${item('reset','刷新数据','refresh','',when(d.asOf))}${item('signout','退出账号','exit')}</div>
+      ${group('个人设置',can('stations.read')&&item('locate','本机首页','terminal'),!training&&item('key','修改密码','password'),training?item('undo','返回本机工厂','switch-factory'):hasTraining&&item('building','进入体验工厂','switch-factory'))}
+      <div class="fx-menu-group">${item('reset','刷新数据','refresh','',when(d.asOf))}${item('signout',training?'切换体验身份':'退出账号','exit')}</div>
     </section>`;
 }
 

@@ -38,6 +38,7 @@ const snap=async name=>{if(process.env.FACTORY_SCREENSHOTS)await page.screenshot
   path:resolve(shots,name+'.png'),animations:'disabled',style:'.fx-toast{visibility:hidden}'
 });};
 async function verify(){
+  for(const name of ['EXPERIENCE_DIRECTORY','MDC_DIRECTORY','BACKUP_DIRECTORY'])delete env['MINIMOM_'+name];
   // Browser checks must never inherit a configured external model or credential.
   Object.assign(env,{MINIMOM_AI_KEY:'',MINIMOM_AI_MODE:'off',MINIMOM_AI_ALLOW_EXTERNAL:'false',
     MINIMOM_AI_URL:'',MINIMOM_AI_MODEL:''});
@@ -46,6 +47,11 @@ async function verify(){
     pilot=await startPilot(base,env);
   }
   execFileSync(python,[...run,'migrate'],{cwd,env});
+  if(process.argv.includes('--experience')){
+    assert.ok(!pg,'The trial factory is a separate local SQLite copy.');
+    env.MINIMOM_EXPERIENCE_DIRECTORY=resolve(temp,'training');
+    execFileSync(python,['-m','examples.experience.install','--directory',env.MINIMOM_EXPERIENCE_DIRECTORY],{cwd,env});
+  }
   if(process.argv.includes('--mdc')){
     assert.ok(!pg,'Use the temporary SQLite database for the protocol lab.');
     const {prepareLab}=await import('./check-mdc.mjs');
@@ -95,6 +101,13 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--experience')){
+    const {checkExperience}=await import('./check-experience.mjs');
+    await checkExperience({page,q,view,click,edit,base,snap});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: isolated experience, six roles, orders, private drafts, drawings, paging and mobile reports.');
+    return;
+  }
   if(process.argv.includes('--products')){
     const {checkProducts}=await import('./check-products.mjs');
     await checkProducts({page,q,view,click,fill,edit,snap,secret});

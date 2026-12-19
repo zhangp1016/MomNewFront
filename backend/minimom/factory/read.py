@@ -1,8 +1,15 @@
 """Scope first, then project the same records for the workbench and public contracts."""
 
+import asyncio
+import gzip
+import zlib
+from collections import OrderedDict, defaultdict
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,12 +23,29 @@ from ..paging import Pager
 from .access import FACTORY_RIGHTS, area_order, area_rights, runs_station
 from .context import iso
 from .devices import channel_info, channels, outstanding, overview
-from .fields import ensure
+from .fields import Id, Input, ensure
 from .fulfillment import Fulfillment
 from .layouts import layout_data
 from .library import Library
 from .roles import templates
-from .tables import Account, Area, AreaGrant, Change, Factory, OrderDraft, Station, Workspace
+from .tables import (
+    Account,
+    Area,
+    AreaGrant,
+    Batch,
+    Change,
+    Delivery,
+    Factory,
+    Handoff,
+    Line,
+    Order,
+    OrderDraft,
+    Station,
+    Task,
+    Trace,
+    Usage,
+    Workspace,
+)
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
 
@@ -47,6 +71,66 @@ def station_item(s: Station):
     }
 
 
+class ProductionIndexes:
+    """Share only file-free production rows between equivalent scopes at the same revision.
+
+    Private drafts, file access, preferences, operator directories, telemetry and account
+    details are rebuilt per request. Scoped accounts never share an index with anyone.
+    """
+
+    def __init__(self):
+        self.entries = OrderedDict()
+        self.lock = asyncio.Lock()
+        # Bound SQLite worker contention without delaying sign-in or commands.
+        self.page_slots = asyncio.Semaphore(3)
+
+    async def get(self, book):
+        a = book.actor
+        scope = (
+            a
+            if a.parts or a.stations is not None
+            else (book.shop, a.grants, a.areas, a.area_id, a.factory_wide, a.business_date, a.timezone)
+        )
+        key = (book.revision, scope)
+        async with self.lock:
+            if key not in self.entries:
+                await book.load_orders(history=True)
+                self.entries[key] = (EncodedIndex(book.production()), dict(book.package_batches))
+                if len(self.entries) > 4:
+                    self.entries.popitem(last=False)
+            self.entries.move_to_end(key)
+            return self.entries[key]
+
+
+class EncodedIndex:
+    """A non-empty JSON object prefix. Finish a private stream with fresh workspace data."""
+
+    def __init__(self, rows):
+        self.prefix = JSONResponse(rows).body[:-1] + b","
+        self.encoder = zlib.compressobj(2, wbits=31)
+        self.compressed = self.encoder.compress(self.prefix)
+
+    def combine(self, body, compressed):
+        if compressed:
+            stream = self.encoder.copy()
+            return self.compressed + stream.compress(body[1:]) + stream.flush()
+        return self.prefix + body[1:]
+
+
+def production_response(request, data, index=None):
+    body = JSONResponse(data).body
+    accepted = {x.strip() for x in request.headers.get("accept-encoding", "").split(",")}
+    zipped = "gzip" in accepted and (index is not None or len(body) > 32768)
+    if index is not None:
+        body = index.combine(body, zipped)
+    elif zipped:
+        body = gzip.compress(body, compresslevel=2, mtime=0)
+    headers = {"Vary": "Accept-Encoding"}
+    if zipped:
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/json", headers=headers)
+
+
 class Book(Fulfillment, Library):
     def __init__(self, db: AsyncSession, actor: Actor, revision: int):
         self.db = db
@@ -54,20 +138,46 @@ class Book(Fulfillment, Library):
         self.shop = actor.workshop_id
         self.revision = revision
         self.compact = False
+        self.indexed = False
+        self.indexes = None
+        self.index_rows = None
+        self.order_ids = None
+        self.cancelled = []
         self.meta = {"workshopId": self.shop, "asOf": datetime.now(UTC).isoformat()}
 
     def can(self, grant: str):
         return grant in self.actor.grants
 
     async def rows(self, table):
-        return list(
-            await self.db.scalars(select(table).where(table.workshop_id == self.shop).order_by(table.id))
-        )
+        sql = select(table).where(table.workshop_id == self.shop)
+        if self.order_ids is not None:
+            lines = select(Line.id).where(Line.order_id.in_(self.order_ids))
+            lots = select(Batch.id).where(Batch.line_id.in_(lines))
+            if table is Order:
+                sql = sql.where(Order.id.in_(self.order_ids))
+            elif table is Line:
+                sql = sql.where(Line.order_id.in_(self.order_ids))
+            elif table in (Batch, Delivery):
+                sql = sql.where(table.line_id.in_(lines))
+            elif table in (Task, Handoff, Trace):
+                sql = sql.where(table.batch_id.in_(lots))
+            elif table is Usage:
+                sql = sql.where(Usage.task_id.in_(select(Task.id).where(Task.batch_id.in_(lots))))
+        if self.indexed and table is Trace:
+            # The index only needs the dates, the last blocking reason and outstanding final reports.
+            sql = sql.where(
+                Trace.action.in_(("report", "claim", "block", "transfer.receive", "report.correct"))
+            )
+        return list(await self.db.scalars(sql.order_by(table.id)))
 
     async def load(self, operation: str = "workspace"):
         self.stations = {s.id: s for s in await self.rows(Station) if self.actor.can_view_station(s.id)}
         self.channels = {}
-        if operation in {"workspace", "listStations"} and self.can("stations.read"):
+        if (
+            operation in {"workspace", "listStations"}
+            and self.order_ids is None
+            and self.can("stations.read")
+        ):
             self.channels = await channels(self.db, self.actor, list(self.stations))
         self.measured = int(datetime.now(UTC).timestamp() * 1000)
         if operation == "listStations":
@@ -88,7 +198,11 @@ class Book(Fulfillment, Library):
             "readPackage",
             "readUsage",
         } or (operation == "workspace" and (self.can("orders.read") or self.can("tasks.read"))):
-            await self.load_orders(history=operation == "workspace")
+            if self.indexed and self.indexes is not None:
+                self.index_rows, batches = await self.indexes.get(self)
+                self.package_batches = defaultdict(list, batches)
+            else:
+                await self.load_orders(history=operation == "workspace")
 
     async def workbench(self):
         from .appearances import choices
@@ -248,7 +362,33 @@ class Book(Fulfillment, Library):
                 }
                 for e in events
             ]
-        return {**data, **self.library_data(), **self.live_orders()}
+        ops = {} if self.index_rows is not None else self.production()
+        return {**data, **self.library_data(), **ops}
+
+    def production(self):
+        ops = self.live_orders()
+        if self.indexed:
+            ops["productionIndex"] = {"pageSize": 36}
+            # The complete task rows are shared by the shop, quick search and the attention counters.
+            # Avoid duplicating them for each lot. The web client rejoins these opaque IDs.
+            task_ids = {t["id"] for t in ops.get("tasks", [])}
+            for o in ops.get("orders", []):
+                for line in o.get("items", []):
+                    for lot in line["batches"]:
+                        if all(t["id"] in task_ids for t in lot["tasks"]):
+                            lot["taskKeys"] = [t["id"] for t in lot.pop("tasks")]
+                        lot["records"] = (
+                            [e for e in lot["records"] if e["kind"] == "report"] if lot["hold"] else []
+                        )
+                o.pop("note", None)
+                o.pop("adjustments", None)
+                if "deliveries" in o:
+                    o["deliveries"] = [
+                        {"number": x["number"], "shippedOn": x["shippedOn"]} for x in o["deliveries"]
+                    ]
+            for t in ops.get("tasks", []):
+                t["records"] = t["records"][:1]
+        return ops
 
     def project(self, query: Query, pager: Pager):
         if query.operation == "listStations":
@@ -325,11 +465,20 @@ class FactoryReader:
 @router.get("/workspace")
 async def workspace(request: Request, actor: Principal, workshop_id: str) -> dict:
     ensure(actor.workshop_id == workshop_id and actor.grants, "access_denied", 403)
-    compact = request.query_params.multi_items() == [("catalog", "compact")]
+    index = sorted(request.query_params.multi_items()) == [("catalog", "compact"), ("operations", "index")]
+    compact = index or request.query_params.multi_items() == [("catalog", "compact")]
     ensure(not request.query_params or compact, "invalid_query", 422)
     async with request.app.state.database.sessions() as db:
         book = Book(db, actor, await begin(db, workshop_id))
         book.compact = compact
+        if index and (book.can("orders.read") or book.can("tasks.read")):
+            for table in (Order, Task):
+                if await db.scalar(
+                    select(table.id).where(table.workshop_id == workshop_id).offset(36).limit(1)
+                ):
+                    book.indexed = True
+                    book.indexes = request.app.state.production_indexes
+                    break
         await book.load()
         from ..model_planner import capability
 
@@ -339,7 +488,39 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
             if source and source.matches(book.channels[channel["stationId"]]):
                 channel["adapter"] = source.public()
         data["assistant"] = capability(request.app.state.settings, actor)
-        return data
+        return production_response(request, data, book.index_rows)
+
+
+class ProductionPage(Input):
+    revision: Annotated[int, Field(ge=0)]
+    orderIds: Annotated[list[Id], Field(min_length=1, max_length=36)]
+
+
+@router.post("/operations/page")
+async def production_page(request: Request, actor: Principal, workshop_id: str, page: ProductionPage) -> dict:
+    """One revision, at most one page of order IDs. Use the same projection as the workspace."""
+    ensure(
+        actor.workshop_id == workshop_id and actor.grants.intersection({"tasks.read", "orders.read"}),
+        "access_denied",
+        403,
+    )
+    ensure(not request.query_params and len(page.orderIds) == len(set(page.orderIds)), "invalid_query", 422)
+    database = request.app.state.database
+    from contextlib import nullcontext
+
+    slots = (
+        request.app.state.production_indexes.page_slots
+        if database.engine.dialect.name == "sqlite"
+        else nullcontext()
+    )
+    async with slots, database.sessions() as db:
+        revision = await begin(db, workshop_id)
+        ensure(page.revision == revision, "revision_conflict")
+        book = Book(db, actor, revision)
+        book.order_ids = page.orderIds
+        book.compact = True
+        await book.load()
+        return production_response(request, {"revision": revision, **book.live_orders()})
 
 
 @router.get("/revision")

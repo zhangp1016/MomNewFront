@@ -1,7 +1,8 @@
 export {resources} from './resource-ledger.js';
 import {installationFields} from './installation-form.js';
-import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,input,items,lines,link,lookup,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,tag,when} from './ui.js';
+import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,icon,input,items,lines,link,lookup,note,primary,purposes,removeRow,resourceTypes,row,section,select,stateTag,tag,when} from './ui.js';
 
+import {productFiles} from './product-files.js';
 import {approvalBook,decisions,drawingForm,productBook,receiptBook} from './product-book.js';
 import {renderCatalog,star,versionSummary} from './product-catalog.js';
 import {categoryName,productForm} from './product-directory.js';
@@ -72,13 +73,19 @@ export function products(ctx){
   if(!s.id)return {body};
   if(c.detailError||c.detailLoading||!p)return {body,drawer:{title:'产品档案',symbol:'product',ref:'',body:waiting}};
   const routes=versions.filter(v=>v.productId===p.id).reverse();
+  const {current,others}=productFiles(p,routes);
+  const documents=current.length&&others.length?
+    hint('当前图版与适用工艺 · '+current.length+' 份')+filesHtml(ctx,current)+
+    `<details class="fx-history"><summary>其他版本与未关联资料 · ${others.length} 份</summary>${filesHtml(ctx,others)}</details>`:
+    filesHtml(ctx,[...current,...others]);
   return {body,drawer:{title:'产品档案',symbol:'product',ref:p.code,
-    body:section('product',p.name,p.active?'启用':'停用',row('主分类',categoryName(d.productCategories,p))+
+    body:section('product',p.name,p.active?'启用':'停用',
+      (p.cover?`<button type="button" class="pc-cover" data-do="preview-file" data-id="${esc(p.cover.id)}" aria-label="预览产品图片"><img src="data:image/jpeg;base64,${esc(p.cover.jpeg)}" alt="${esc(p.name)}"><span>${icon('expand')}</span></button>`:'')+row('主分类',categoryName(d.productCategories,p))+
       (!p.categoryId&&p.category!=='未分类'?row('原类别',p.category):'')+row('客户',p.customer)+row('客户图号',p.drawingNo)+row('客户零件号',p.partNo)+row('材料',p.material)+
       row('业务标记',p.tags?.join('、')||'—')+
       (can('versions.read')?versionSummary({...p,versions:routes},true,true,ctx.p.stationIds!==null):'')+
       bar(star(p,true),p.family?.length>1&&link('product-book','派生关系 · '+p.family.length,p.id,'family')))+
-      section('drawing','图纸与文件',p.files.length+' 份可见',filesHtml(ctx,p.files)+
+      section('drawing','图纸与文件',p.files.length+' 份可见',documents+
         bar(p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus')))+
       (can('versions.read')?routes.map(v=>versionCard(ctx,v)).join('')||section('process','工艺路线','',hint('暂无可见工艺版本。')):''),
     actions:bar(btn('open-book','完整档案','product','product'),can('products.edit')&&btn('product.save','编辑档案',p.id,'edit'),p.active&&can('products.edit')&&primary('version.new','编制工艺',p.id))}};
@@ -142,6 +149,12 @@ export function libraryForm(ctx,kind,id,extra){
   if(kind==='version.decide')return fields(decisions[extra]+' · '+lookup(d.versions,id).version,kind,
     note('处理意见',['archive','return','sign'].includes(extra))+hint(extra==='archive'?'停用后不能用于新批次，已下达批次保留原版。':'提交后可通过工艺记录追溯本次操作。'),id,
     decisions[extra],form=>({...data(form),action:extra}));
+  if(kind==='stock.count'){
+    const r=lookup(d.resources,extra),a=lookup(r.assets,id);
+    return fields('盘点调整 · '+a.code,kind,hint(r.name+' · 账面结余 '+a.balance+' '+r.unit+'。请填入实际库存，差额将写入台账流水。')+
+      input('balance','实盘数量（'+r.unit+'）','','number','required min="0" max="10000000" step="1"',true)+
+      input('reason','盘点依据','','text','required maxlength="120"',true),id,'确认调整');
+  }
   if(kind==='resource.save'){
     const r=lookup(d.resources,id);
     return fields(r?'编辑规格':'新增资源规格',kind,codeField(r?.code)+input('name','名称',r?.name)+
@@ -162,7 +175,7 @@ export function libraryForm(ctx,kind,id,extra){
     const stations=d.stations.filter(st=>canInArea(ctx,st.areaId,'assets.edit'));
     const station=machine?installationFields(d,r,a,stations):select('stationId','绑定工位',[['','不绑定'],
       ...items(stations.filter(st=>st.active||st.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false);
-    const title=machine?(a?'编辑实物与安装':'登记实物与安装'):a?'编辑实物':'登记实物或批次';
+    const title=machine?(a?'编辑实物与安装':'登记实物与安装'):a?'编辑与调拨':'登记实物或批次';
     const form=fields(title,'asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
       site+(machine?boolSelect(a?.active)+station:station+(!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active)),
       a?.id,'保存',el=>{

@@ -1,3 +1,5 @@
+import {siteRoot} from '../services/site.js';
+import {prepareIndex} from './operation-pages.js';
 import {identity} from '../services/contracts.js';
 
 const errors={
@@ -41,7 +43,12 @@ const errors={
   category_in_use:'分类仍有产品或子类，请先移出。',factory_directory_only:'管理分类需要全厂产品维护权限。',product_selection:'选中的产品有变更，请重新选择。',
   product_tag:'业务标记最多 12 个，每个不超过 40 个字。',
   invalid_query:'请检查筛选条件，搜索时最多输入 12 个关键词。',
-  product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已开工或已分配，不能换版。',
+  product_disabled:'此产品已停用。',version_required:'请选择该产品已发布的工艺版本。',batch_locked:'批次已有作业、已分配、已暂停或属于关联批次，无法进行此变更。',
+  order_allocated:'请填写不同的数量。缩减至已下达数量以下时，请先撤回批次。',
+  correction_stale:'该笔已不是最近一次报工，请刷新核对。',correction_count:'只能冲减本次实报数量，少报时请追加报工。',
+  correction_locked:'下游已交接、开工、判定或原报工已更正。请核对批次履约记录。',
+  replacement_limit:'补投量超过原批尚未补投的报废量。',first_required:'请先报 1 件并通过首件检验。',
+  delivery_limit:'请核对该交付单中原批次的净交付量。',return_busy:'该批次正在返修，完成后再办理退回。',
   invalid_plan:'计划完工日期不能早于计划开工日期。',
   delivery_date:'交付日期应在订单登记日和今天之间。',
   drawing_duplicate:'同客户、图号、版次的原件已收到，请勿重复上传。',drawing_conflict:'此版次已有不同的原件，请在来图收件箱核对并使用经确认的新版本。',
@@ -49,6 +56,8 @@ const errors={
   signature_required:'请先完成质量会签。',technical_hold:'技术暂停中，请由变更负责人复核并解除后再操作。',
   inactive_model:'该模型或所属规格已停用，不能继续下载。',bundle_size:'所选原件合计超过 128 MB，请分批下载。',
   model_size:'通用工程、编程用和仿真用模型支持 64 MB 以内的非空原件，车间展示模型限 10 MB。',
+  csv_format:'列名或分隔符有误，请按模板填写。',csv_rows:'每次请登记 1 至 100 条数据。',csv_conflict:'编号或分类已变更，请重新选择文件核对。',
+  stock_return:'退回数量超过本次领用的未退数量。',stock_reserved:'剩余数量不足以覆盖已报工用量。',stock_same:'实盘数量与账面一致，无需调整。',stock_limit:'退回后库存超过数量上限。',
   stock_consumed:'已扣减的材料或耗材不能按器具归还。',requirement_limit:'本批用量超过上限，请减少下达数量。',
   version_locked:'已提交的版本不可修改，请新建版本。',over_allocated:'下达数量超过订单行剩余数量。',file_size:'请上传 10 MB 以内的非空文件。',
   invalid_name:'文件名中不能有路径。',file_denied:'当前身份不能使用所选文件。',file_damaged:'文件校验失败，请联系管理员。',
@@ -71,7 +80,7 @@ export class ServiceError extends Error{
     this.code=code;this.status=status;
   }
 }
-const base='/api/v1';
+const base=siteRoot+'/api/v1';
 export const sitePath=person=>'/workshops/'+encodeURIComponent(person.workshop.id);
 export async function request(path,{method='GET',person,body,binary=false,signal,model}={}){
   const headers={};
@@ -101,7 +110,7 @@ export async function request(path,{method='GET',person,body,binary=false,signal
 export const enter=(data,setup)=>request('/account/'+(setup?'setup':'login'),{method:'POST',body:data});
 // Upgrade an existing pre-0.99.15 tab once. Scene changes never call this endpoint.
 export const restoreBusiness=person=>request('/account/scope',{method:'POST',person,body:{areaId:null,authorized:true}});
-const terminalKey='minimom-terminal-v1';
+const terminalKey=siteRoot+'minimom-terminal-v1';
 export function terminal(){
   try{
     const value=JSON.parse(localStorage.getItem(terminalKey));
@@ -121,9 +130,9 @@ export const revision=p=>request(sitePath(p)+'/revision',{person:p});
 export const previewPage=(p,id,task,page,signal)=>request(sitePath(p)+'/files/'+encodeURIComponent(id)+'/preview/'+page+
   (task?'?taskId='+encodeURIComponent(task):''),{person:p,signal});
 export async function readWorkspace(p,signal,compact=false){
-  const data=await request(sitePath(p)+'/workspace'+(compact?'?catalog=compact':''),{person:p,signal});
+  const data=await request(sitePath(p)+'/workspace'+(compact?'?catalog=compact&operations=index':''),{person:p,signal});
   if(data.workshopId!==p.workshop.id||!Number.isSafeInteger(data.revision))throw new ServiceError('scope_changed');
-  return data;
+  return prepareIndex(data);
 }
 export function commit(p,revision,nonce,command){
   if(['model.upload','appearance.upload','facility.upload'].includes(command.kind)&&command.file){

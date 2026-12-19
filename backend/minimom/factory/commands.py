@@ -24,9 +24,12 @@ from .devices import CloseChannel, OpenChannel
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
 from .drawings import EffectiveDrawing, FileDrawing, ReceiveDrawing
 from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
+from .exceptions import AdjustDelivery, AdjustOrder, CorrectReport, FirstArticle, Replenish
 from .fields import Input, ensure
 from .files import BinaryModel, UploadFile, UploadModel
 from .handoffs import HandoffAction
+from .imports import ImportRows
+from .inventory import ReturnStock, StockCount
 from .layouts import SaveLayout, SaveSceneModel, SceneStatus
 from .monitoring import ReportCase, ReviewCase
 from .production import (
@@ -53,6 +56,7 @@ router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
 Command = (
     SavePerson
     | SaveFactory
+    | ImportRows
     | SaveArea
     | AreaStatus
     | PersonStatus
@@ -77,6 +81,11 @@ Command = (
     | ArchiveSetup
     | CreateOrder
     | CreateDelivery
+    | AdjustDelivery
+    | AdjustOrder
+    | Replenish
+    | CorrectReport
+    | FirstArticle
     | SaveDraft
     | DeleteDraft
     | UpdateOrder
@@ -86,6 +95,8 @@ Command = (
     | AssignTask
     | UseAsset
     | ReturnAsset
+    | ReturnStock
+    | StockCount
     | Report
     | HandoffAction
     | Disposition
@@ -189,6 +200,11 @@ async def commit(
     state = request.app.state
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
+    # Old clients retain the same nonce fingerprint after optional fields were introduced.
+    if isinstance(cmd, Dispatch) and not cmd.firstArticle:
+        payload.pop("firstArticle")
+    if isinstance(cmd, Disposition) and not cmd.reworkTaskId:
+        payload.pop("reworkTaskId")
     if isinstance(cmd, SaveProduct):
         # The previous clients omit categoryId/tags. An explicit null categoryId
         # clears a selection, whereas an absent field retains the legacy value.

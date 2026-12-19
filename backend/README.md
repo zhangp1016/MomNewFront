@@ -1,8 +1,12 @@
 # MiniMOM 后端运行说明
 
-适用于 V0.99.19。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+适用于 V0.99.29。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
 
-V0.99.19 将首页车间选择保存在浏览器，登录时读取账号的有效车间和工位授权。设备、任务和资料操作按目标授权判断。V0.99.14 的数据库可直接使用，无需重建或重新初始化。请同步更新前后端，再刷新已有页面。详见[车间视图与业务范围](../docs/V0.99.19车间视图与业务范围.md)。
+可选的[体验工厂](../docs/星桥精密体验工厂.md)通过 `cd backend && .venv/bin/python -m examples.experience.install` 安装。使用本机默认库时重启网页服务即可。独立目录的缺省位置是 `backend/.local/experience`。安装命令拒绝覆盖。正式运行环境关闭身份快捷入口。不要把体验库、身份文件和本机业务数据库一起分发。
+
+V0.99.29 需要 `0011_production`。升级前按第 4 节做副本恢复演练。新增只读命令 `python -m minimom verify`，统计表记录并核对批次数量、返工来源、交付净额和库存。返回非零时先核查原始记录。详见[试运行核对单](../docs/V0.99.29试运行核对单.md)。
+
+V0.99.19 将首页车间选择保存在浏览器，登录时读取账号的有效车间和工位授权。设备、任务和资料操作按目标授权判断。当时 V0.99.14 的数据库可直接使用，无需重建或重新初始化。请同步更新前后端，再刷新已有页面。详见[车间视图与业务范围](../docs/V0.99.19车间视图与业务范围.md)。
 
 V0.99.14 的 `0010_product_catalog` 增加全厂产品目录、业务标记、个人收藏与最近查看。8100 工作台使用精简工作区和分页产品查询，原工作区接口继续支持完整读取。详见[产品库分类检索与订单选品](../docs/V0.99.14产品库分类检索与订单选品.md)。
 
@@ -118,30 +122,31 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/restored.sqlite3" \
 
 工具默认只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的会话和登录码。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
 
-### V0.99 系列升级到 V0.99.19
+### V0.99 系列升级到 V0.99.29
 
-以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。示例针对 V0.99.4 至 V0.99.9 的 `0009_appearances`。若源库为 `0008_devices`，将两处 `--from-v0999` 换为 `--from-v0991`。若为 `0007_workbench`，换为 `--from-v099`。先在后端目录运行 `uv sync --locked`，使用模拟车间时保留 `--group mdc`。
+以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。示例针对 V0.99.10 至 V0.99.19 的 `0010_product_catalog`。若源库为 `0009_appearances`，将两处 `--from-v09919` 换为 `--from-v0999`。若源库为 `0008_devices`，换为 `--from-v0991`。若为 `0007_workbench`，换为 `--from-v099`。先在后端目录运行 `uv sync --locked`，使用模拟车间时保留 `--group mdc`。
 
 ```bash
 set -eu
 umask 077
 release=$(mktemp -d "$PWD/.local/catalog-upgrade-XXXXXXXX")
 export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3"
-.venv/bin/python -m minimom backup --from-v0999 --output "$release/source.sqlite3"
+.venv/bin/python -m minimom backup --from-v09919 --output "$release/source.sqlite3"
 (
   export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$release/trial.sqlite3"
-  .venv/bin/python -m minimom restore --from-v0999 --input "$release/source.sqlite3"
+  .venv/bin/python -m minimom restore --from-v09919 --input "$release/source.sqlite3"
   .venv/bin/python -m minimom migrate
   .venv/bin/alembic check
+  .venv/bin/python -m minimom verify
   .venv/bin/python -m minimom backup --output "$release/verified.sqlite3"
 )
 ```
 
-核对 `0010_product_catalog`、业务数据、未分类产品和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级保留所有已有选择，旧工位不会按名称自动换型。升级不会开通机床通道、写入演示实物或启用大模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
+核对 `0011_production`、业务数据、未分类产品和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级保留所有已有选择，旧工位不会按名称自动换型。升级不会开通机床通道、写入演示实物或启用大模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
 
 恢复已开通采集的新版库时，快照也包含通道密钥摘要。先隔离网关流量，核对备份时间点后发生的撤销、换绑和程序交接，必要时撤销旧通道并重新开通，再允许采集端发送。
 
-### V0.87 至 V0.90 升级到 V0.99.19
+### V0.87 至 V0.90 升级到 V0.99.29
 
 旧库版本为 `0006_layouts` 时先演练副本升级。以下示例适用默认 SQLite 路径。
 
@@ -162,7 +167,7 @@ uv run --locked python -m minimom backup --from-v090 --output "$release/source.s
 
 核对版本号、表数据和附件。正式升级时先暂停写入，再用 `--from-v090` 备份到另一个新文件，执行原库迁移和 `alembic check`。同步发布 `dist-api`，重启并核对 `/health/ready`。升级不会推测旧加工程序与工序的关系。技术人员需在新工艺中逐道选定程序，历史批次保留原依据。回退时请保留新版库并用对应旧代码和升级前备份另行恢复。
 
-### V0.86 升级到 V0.99.19
+### V0.86 升级到 V0.99.29
 
 旧库版本为 `0005_handoffs` 时，在 `backend/` 下先用副本验证。以下命令使用默认路径，原服务指定其他 SQLite 文件时，请用实际文件路径。
 
@@ -182,7 +187,7 @@ uv run --locked python -m minimom backup --from-v086 --output "$release/source.s
 
 核对原工位、车间和模型数。切换时暂停原服务，使用 `--from-v086` 再备份一份最新数据，在原库执行 `migrate` 和 `alembic check`。同步更新前端，启动后检查 `/health/ready`。经 `0006_layouts` 初始化模型目录与布局修订表后继续升级到 `0010_product_catalog`。需要回退时保留新版库，另用 V0.86 代码恢复升级前备份，避免丢弃新增的业务记录。
 
-### V0.80 升级到 V0.99.19
+### V0.80 升级到 V0.99.29
 
 在受保护的目录预演。以下命令在 `backend/` 运行，假定原服务使用默认本机路径。`--from-v080` 明确要求源为 `0003_inspection`。先复制再迁移，原库保持不变。
 

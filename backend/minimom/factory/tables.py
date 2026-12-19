@@ -8,6 +8,7 @@ from sqlalchemy import (
     Index,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, deferred, mapped_column
@@ -173,6 +174,7 @@ class FileRevision(Owned, Base):
     name: Mapped[str] = mapped_column(String(180))
     size: Mapped[int]
     sha256: Mapped[str] = mapped_column(String(64))
+    thumbnail: Mapped[str | None] = deferred(mapped_column(Text))
     content: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
     created_by: Mapped[str] = mapped_column(ForeignKey("people.id"))
     created_at: Mapped[int] = mapped_column(BigInteger, default=now)
@@ -313,7 +315,10 @@ class Customer(Owned, Base):
 
 class Order(Owned, Base):
     __tablename__ = "sales_orders"
-    __table_args__ = (UniqueConstraint("workshop_id", "number"),)
+    __table_args__ = (
+        UniqueConstraint("workshop_id", "number"),
+        Index("ix_order_calendar", "workshop_id", "due", "number"),
+    )
     number: Mapped[str] = mapped_column(String(40))
     customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"))
     due: Mapped[str] = mapped_column(String(10))
@@ -325,6 +330,8 @@ class Order(Owned, Base):
     registered: Mapped[str] = mapped_column(String(10))
     note: Mapped[str] = mapped_column(String(240))
     delivered: Mapped[str | None] = mapped_column(String(10))
+    cancel_reason: Mapped[str | None] = mapped_column(String(120))
+    adjustments: Mapped[list[dict] | None] = mapped_column(JSON)
 
 
 class Line(Owned, Base):
@@ -352,12 +359,24 @@ class Batch(Owned, Base):
     released: Mapped[int] = mapped_column(default=0)
     shipped: Mapped[int] = mapped_column(default=0)
     technical_hold: Mapped[str | None] = mapped_column(String(240))
+    withdrawn: Mapped[str | None] = mapped_column(String(120))
+    origin_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    purpose: Mapped[str | None] = mapped_column(String(16))
+    first_article: Mapped[str | None] = mapped_column(String(16))
+    scrapped: Mapped[int] = mapped_column(default=0, server_default="0")
+    diverted: Mapped[int] = mapped_column(default=0, server_default="0")
+
+    @property
+    def eligible(self):
+        """Parts still attributable to this lot after scrap and explicit rework splits."""
+        return self.quantity - self.scrapped - self.diverted
 
 
 class Task(Owned, Base):
     __tablename__ = "tasks"
     __table_args__ = (
         UniqueConstraint("batch_id", "sequence"),
+        Index("ix_task_station_state", "workshop_id", "station_id", "state"),
         CheckConstraint("done >= 0", name="done_nonnegative"),
     )
     batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
@@ -408,12 +427,27 @@ class Usage(Owned, Base):
     reason: Mapped[str] = mapped_column(String(240))
     started_at: Mapped[int] = mapped_column(BigInteger, default=now)
     ended_at: Mapped[int | None] = mapped_column(BigInteger)
+    returned: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class StockMove(Owned, Base):
+    __tablename__ = "stock_moves"
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), index=True)
+    usage_id: Mapped[str | None] = mapped_column(ForeignKey("asset_usage.id"))
+    action: Mapped[str] = mapped_column(String(24))
+    delta: Mapped[int]
+    balance: Mapped[int]
+    actor: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str] = mapped_column(String(240))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
 
 
 class Trace(Owned, Base):
     """Append-only production, inspection, disposition and shipping ledger."""
 
     __tablename__ = "production_records"
+    __table_args__ = (Index("ix_production_task_revision", "task_id", "revision"),)
     batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
     task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id"))
     action: Mapped[str] = mapped_column(String(32))
@@ -451,6 +485,7 @@ class Delivery(Owned, Base):
     drawing: Mapped[str] = mapped_column(String(120))
     shipped_on: Mapped[str] = mapped_column(String(10))
     allocations: Mapped[list[dict]] = mapped_column(JSON)
+    adjustments: Mapped[list[dict] | None] = mapped_column(JSON)
     actor: Mapped[str] = mapped_column(String(120))
     note: Mapped[str] = mapped_column(String(240))
     recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)

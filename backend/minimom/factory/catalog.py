@@ -302,6 +302,7 @@ class ProductQuery:
         ).all()
         ids = [p.id for p, _ in rows]
         tags = await read_tags(self.db, ids)
+        images = await covers(self.db, self.actor, ids) if ids and f.mode != "quick" else {}
         versions = defaultdict(list)
         if self.technical and ids and f.mode != "quick":
             result = await self.db.execute(
@@ -327,6 +328,7 @@ class ProductQuery:
                 currentDrawing=p.current_drawing,
                 active=p.active,
                 tags=tags[p.id],
+                **({"cover": images[p.id]} if p.id in images else {}),
                 favorite=bool(favorite),
                 versions=versions[p.id],
             )
@@ -336,6 +338,35 @@ class ProductQuery:
         if f.mode != "quick":
             result["facets"] = await self.facets(base, category, customer)
         return result
+
+
+async def covers(db, actor, product_ids):
+    if not {"documents.read", "engineering.read"} <= actor.grants:
+        return {}
+    # Fetch only reduced images from this page and from the effective drawing revision.
+    result = await db.execute(
+        select(FileRevision.product_id, FileRevision.id, FileRevision.thumbnail)
+        .join(Product, Product.id == FileRevision.product_id)
+        .where(
+            FileRevision.workshop_id == actor.workshop_id,
+            Product.workshop_id == actor.workshop_id,
+            FileRevision.product_id.in_(product_ids),
+            FileRevision.kind == "image",
+            FileRevision.thumbnail.is_not(None),
+            or_(Product.current_drawing.is_(None), FileRevision.version == Product.current_drawing),
+        )
+        .order_by(FileRevision.created_at.desc(), FileRevision.id.desc())
+    )
+    images = {}
+    scope = actor.for_right("engineering.read")
+    for product_id, fid, thumb in result:
+        if (
+            product_id not in images
+            and scope.can_view_file(fid)
+            and actor.for_right("documents.read").can_view_file(fid)
+        ):
+            images[product_id] = {"id": fid, "jpeg": thumb}
+    return images
 
 
 @router.get("")
@@ -395,11 +426,16 @@ async def detail(request: Request, actor: Principal, workshop_id: str, product_i
         )
         await book.directory_data()
         mark = await db.get(ProductMark, (item.id, actor.person_id))
+        data = book.product_data()
+        images = await covers(db, actor, [item.id])
+        for row in data["products"]:
+            if row["id"] in images:
+                row["cover"] = images[row["id"]]
         return dict(
             revision=book.revision,
             family=await relatives(db, workshop_id, product_id),
             favorite=bool(mark and mark.favorite),
-            **book.product_data(),
+            **data,
         )
 
 

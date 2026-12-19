@@ -1,4 +1,5 @@
 import {bar,esc,group,hint,link,lookup,row,tag} from './ui.js';
+import {firstPending,firstTag} from './adjustments.js';
 import {taskStates} from '../services/contracts.js';
 import {areaName} from './areas.js';
 import {claimable,pendingTransfer,waitingFor} from './transfers.js';
@@ -39,7 +40,7 @@ export function reportLimit(d,t){
     if(!req.perPiece)return n<req.quantity?0:total;
     return Math.min(total,Math.floor(n/(req.quantity/t.quantity)));
   },t.quantity);
-  return Math.max(0,limit-t.done);
+  return Math.max(0,Math.min(limit,t.firstArticle==='pending'?1:t.quantity)-t.done);
 }
 export function prepRows(d,t){
   return preparation(d,t).map(r=>group(r.code,r.name||'资源核对',tag(r.label,r.short||r.expired?'danger':r.gap?'info':'ok'),
@@ -62,7 +63,7 @@ export function batchReadiness(d,versionId,quantity){
 export function fieldCards(ctx,visible){
   const {d,p}=ctx;
   const buckets=[['mine','我的作业'],['issue','暂停与待判'],['ready','可领取'],['next','等待与协作'],['done','已完成']];
-  const key=t=>t.state==='completed'?'done':t.technicalHold||['blocked','pendingInspection'].includes(t.state)?'issue':
+  const key=t=>t.state==='completed'?'done':firstPending(t)||t.technicalHold||['blocked','pendingInspection'].includes(t.state)?'issue':
     t.operatorId===p.id&&t.state==='running'?'mine':claimable(ctx,t)?t.operatorId===p.id?'mine':'ready':'next';
   return '<div class="fx-field-board">'+buckets.map(([id,label])=>{
     const rows=visible.filter(t=>key(t)===id);
@@ -71,7 +72,7 @@ export function fieldCards(ctx,visible){
       const lacks=t.state!=='completed'&&preparation(d,t).find(r=>r.short||r.expired);
       const wait=waitingFor(d,t);
       return `<button data-do="select" data-id="${esc(t.id)}" aria-pressed="${ctx.s.id===t.id}" class="fx-task-card">
-      <span class="fx-pair"><b>${esc(t.stationCode+' · '+t.name)}</b>${tag(t.technicalHold&&t.state!=='completed'?'技术暂停':pendingTransfer(d,t.id)?'待交接':taskStates[t.state],id==='issue'?'danger':'info')}</span>
+      <span class="fx-pair"><b>${esc(t.stationCode+' · '+t.name)}</b>${firstTag(t)||tag(t.technicalHold&&t.state!=='completed'?'技术暂停':pendingTransfer(d,t.id)?'待交接':taskStates[t.state],id==='issue'?'danger':'info')}</span>
       <strong>${esc(t.product)}</strong><span>${esc(t.orderNo+' · '+t.batchNo)}</span>
       <span class="fx-pair"><span>${esc([areaName(d,t.areaId),t.operator].filter(Boolean).join(' · '))}</span><b>${t.done} / ${t.quantity} 件</b></span>
       <progress max="${t.quantity}" value="${t.done}" aria-label="工序进度"></progress>

@@ -120,13 +120,14 @@ function resultList(ctx,paths){
   const rows=r.items.map(p=>{
     const path=lookup(paths,p.categoryId),category=path?.name||'未分类';
     const mark=p.tags.length?`<span class="pc-marks">${p.tags.map(x=>tag(x,'info')).join('')}</span>`:'';
-    const name=`<div class="pc-name">${partIcon(path?.label||'')}<div>${text(p.name,p.code)}${s.cards?mark:''}</div></div>`;
+    const photo=p.cover?`<img class="pc-photo" src="data:image/jpeg;base64,${esc(p.cover.jpeg)}" alt="" loading="lazy">`:null;
+    const name=`<div class="pc-name">${!s.cards&&photo||(!photo?partIcon(path?.label||''):'')}<div>${text(p.name,p.code)}${s.cards?mark:''}</div></div>`;
     const drawing=text(p.drawingNo,p.customer+(p.partNo?' · 料号 '+p.partNo:''));
     const material=`<div title="${esc(path?.label||category)}">${text(category,p.material)}</div>`;
     const versions=versionSummary(p,can('versions.read'),false,ctx.p.stationIds!==null);
     const view=btn('select','查看',p.id,'arrow','ui-link pc-view');
     const attrs=`data-do="select" data-id="${esc(p.id)}" data-selected="${p.id===s.id}"`;
-    if(s.cards)return `<article ${attrs}><header>${tick(p)}${name}${star(p)}</header><div>${drawing}</div>${material}<footer>${versions}${view}</footer></article>`;
+    if(s.cards)return `<article ${attrs}><header>${tick(p)}${name}${star(p)}</header>${photo||''}<div>${drawing}</div>${material}<footer>${versions}${view}</footer></article>`;
     return `<tr ${attrs}>${edit?'<td class="pc-tick">'+tick(p)+'</td>':''}<td>${name}</td><td>${drawing}</td><td>${material}</td><td>${versions}</td>
       <td><div class="pc-row-actions">${star(p)}${view}</div></td></tr>`;
   }).join('');
@@ -144,6 +145,7 @@ export function pageBar(r,changeSize=true){
 export function renderCatalog(ctx){
   const {d,s,can}=ctx,c=s.catalog,r=c.result,counts=r?.facets||{},paths=categoryPaths(d.productCategories);
   const actions=bar(d.receipts&&btn('open-book','来图收件箱 · '+d.receipts.filter(r=>['conflict','pending'].includes(r.state)).length,'receipts','drawing'),
+    can('products.edit')&&d.factory?.factoryWide&&btn('directory.import','批量登记','products','layers'),
     d.versions&&btn('open-book','工艺审批 · '+(counts.pendingCount??'…'),'approval','process'),can('products.edit')&&primary('product.save','新增产品'));
   const selection=c.selected.length?`<div class="pc-selection">${tag('已选 '+c.selected.length+' 个产品','info')}${btn('product.classify','调整分类','','folder')}${link('pc-deselect','取消选择')}</div>`:'';
   const dir=!c.collapsed&&!s.id;

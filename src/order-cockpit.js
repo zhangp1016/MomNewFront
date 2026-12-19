@@ -164,7 +164,7 @@ export function renderCockpit(orders,options,ui){
       <span>符合 <b>${matched}</b> / ${total} 单${remote&&matched>visible.length?' · 已载入 '+visible.length+' 单':''}</span>
       ${metric!=='all'?`<span class="mode">${controls.find(([id])=>id===metric)[1]}</span>`:''}
       ${hasFilters?'<button class="ui-link" data-action="clear-order-filters">清除筛选</button>':''}
-      ${stepControls('滚动订单视图')}
+      ${ui.paging||''}${stepControls('滚动订单视图')}
     </div>
     ${visible.length?(orderView==='board'?board(visible,args):(orderView==='timeline'?dateTimeline(chunk,args):orderTable(chunk,args))+moreOrders(visible.length,limit))
     :hasFilters?emptyState('当前筛选下暂无订单','请更换条件或查看全部订单','filter','<button class="ui-secondary" data-action="clear-order-filters">查看全部订单</button>')

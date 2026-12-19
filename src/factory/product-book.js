@@ -1,6 +1,7 @@
 import {canForSteps} from './areas.js';
 import {bar,btn,data,esc,fields,fileInput,filesHtml,fileTypes,listOptions,filter,find,group,hint,input,items,link,lookup,match,note,primary,row,select,stateTag,tag,tools,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
+import {productFiles} from './product-files.js';
 import {categoryName} from './product-directory.js';
 import {star} from './product-catalog.js';
 import {balance,orderLines,versionImpact} from './order-book.js';
@@ -108,7 +109,8 @@ export function productBook(ctx,p,versions,versionCard){
   const orders=orderLines(d,p);
   const base=lookup(d.products,p.derivedFrom);
   const templates=versions.filter(v=>v.productId===base?.id&&canForSteps(ctx,v.operations,'products.edit')&&v.state==='published'&&!v.restrictedFiles);
-  const files=kind=>p.files.filter(f=>kind==='program'?f.kind===kind:f.kind!=='program');
+  const {current,others}=productFiles(p,routes);
+  const files=kind=>[...current,...others].filter(f=>kind==='program'?f.kind===kind:f.kind!=='program');
   const upload=p.active&&can('drawings.receive')&&btn('file.upload','上传文件',p.id,'plus');
   const card=v=>versionCard(ctx,v);
   const overview=()=>panel('product','产品信息',strip(['客户',p.customer],['客户图号',p.drawingNo],['客户零件号',p.partNo],['适用图版',p.currentDrawing||'按已发布工艺'],['材料',p.material],['主分类',categoryName(d.productCategories,p)],['业务标记',p.tags?.join('、')||'—'])+

@@ -20,6 +20,7 @@ async def issue_note(
     only: Batch | None = None,
 ):
     order = await job.get(Order, line.order_id)
+    ensure(not order.cancel_reason and not order.delivered, "excess_delivery")
     shipped_on = day or job.actor.business_date
     ensure(order.registered <= shipped_on <= job.actor.business_date, "delivery_date", 422)
     rows = (
@@ -31,6 +32,7 @@ async def issue_note(
                 Batch.line_id == line.id,
                 Version.drawing == drawing,
                 Batch.technical_hold.is_(None),
+                Batch.withdrawn.is_(None),
                 Batch.released > Batch.shipped,
             )
             .order_by(Batch.number, Batch.id)
@@ -90,7 +92,14 @@ async def issue_note(
         select(func.sum(Batch.shipped)).join(Line).where(Line.order_id == line.order_id)
     )
     if total == shipped:
-        order.delivered = await job.db.scalar(
-            select(func.max(Delivery.shipped_on)).join(Line).where(Line.order_id == line.order_id)
+        notes = await job.db.scalars(select(Delivery).join(Line).where(Line.order_id == line.order_id))
+        order.delivered = max(
+            (
+                row.shipped_on
+                for row in notes
+                if sum(x["quantity"] for x in row.allocations)
+                > sum(x["quantity"] for x in row.adjustments or [])
+            ),
+            default=shipped_on,
         )
     return doc

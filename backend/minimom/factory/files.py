@@ -132,7 +132,7 @@ class UploadFile(Original):
     right = "drawings.receive"
     kind: Literal["file.upload"]
     productId: Id
-    type: Literal["drawing", "route", "program", "inspection", "fixture", "part", "process"]
+    type: Literal["drawing", "route", "program", "inspection", "fixture", "part", "process", "image"]
 
     async def execute(self, job: Job):
         if self.type != "drawing":
@@ -140,6 +140,15 @@ class UploadFile(Original):
         product = await job.get(Product, self.productId)
         ensure(product.active, "product_disabled")
         doc = await self.save(job, self.type, product.id)
+        if self.type == "image":
+            ext = self.name.rsplit(".", 1)[-1].lower()
+            ensure(ext in {"png", "jpeg", "jpg", "webp"}, "invalid_file", 422)
+            try:
+                async with _previews:
+                    preview = await asyncio.to_thread(render_page, doc.content, 0, ext)
+                doc.thumbnail = preview["image"]
+            except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+                ensure(False, "invalid_file", 422)
         if self.type == "drawing":
             prior = (
                 await job.db.scalars(
@@ -227,7 +236,11 @@ async def preview(
             .options(undefer(FileRevision.content))
             .where(FileRevision.workshop_id == workshop_id, FileRevision.id == file_id)
         )
-        ensure(doc and doc.kind in {"drawing", "inspection", "route", "fixture", "process"}, "not_found", 404)
+        ensure(
+            doc and doc.kind in {"drawing", "inspection", "route", "fixture", "process", "image"},
+            "not_found",
+            404,
+        )
         if taskId:
             actor.require("tasks.read", workshop_id)
             pair = (

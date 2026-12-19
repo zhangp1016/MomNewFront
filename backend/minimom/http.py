@@ -19,6 +19,8 @@ log = logging.getLogger("minimom.http")
 
 def check_request(request: Request, settings: Settings) -> None:
     headers = request.headers
+    path = request.url.path.removeprefix("/experience/").lstrip("/")
+    path = "/" + path
     origin = headers.get("origin")
     scheme = "https" if settings.secure else "http"
     allowed = f"{scheme}://{headers.get('host', '')}"
@@ -26,7 +28,7 @@ def check_request(request: Request, settings: Settings) -> None:
         raise Problem(400, "invalid_host")
     if origin is not None and (origin != allowed or len(headers.getlist("origin")) != 1):
         raise Problem(403, "invalid_origin")
-    if headers.get("sec-fetch-site") == "cross-site" and request.url.path.startswith("/api/"):
+    if headers.get("sec-fetch-site") == "cross-site" and path.startswith("/api/"):
         raise Problem(403, "invalid_origin")
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         if not origin:
@@ -40,11 +42,12 @@ def check_request(request: Request, settings: Settings) -> None:
         if headers.get("content-type", "").split(";")[0].strip().lower() != expected:
             raise Problem(415, "json_required")
         length = headers.get("content-length", "")
-        path = request.url.path
         limit = 512
         if path.startswith("/api/v1/account/"):
             limit = 2048
-        elif path.endswith(("/commands", "/device-observations", "/device-replay")):
+        elif path.endswith(
+            ("/commands", "/device-observations", "/device-replay", "/imports/check", "/operations/page")
+        ):
             limit = 128 * 1024
         elif path.endswith("/assistant/ask"):
             limit = 4096
@@ -100,7 +103,7 @@ def install_http(app: FastAPI, settings: Settings, preview: bool) -> None:
                 "base-uri 'none'; form-action 'self'",
             }
         )
-        if request.url.path == "/api/v1/me" and response.status_code in (200, 401):
+        if request.url.path in {"/api/v1/me", "/experience/api/v1/me"} and response.status_code in (200, 401):
             response.headers["X-MiniMOM-Session"] = "preview" if preview else "ticket"
         route = request.scope.get("route")
         log.log(

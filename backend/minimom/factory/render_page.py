@@ -24,8 +24,8 @@ def render(data: bytes, number: int, ext: str):
     elif ext in {"jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp"}:
         raw = Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP", "TIFF", "BMP"])
         count = getattr(raw, "n_frames", 1)
-        raw.seek(number - 1)
-        raw.thumbnail((2400, 2400))
+        raw.seek(max(0, number - 1))
+        raw.thumbnail((300, 200) if number == 0 else (2400, 2400))
         img = ImageOps.exif_transpose(raw).convert("RGBA")
         bg = Image.new("RGB", img.size, "white")
         bg.paste(img, mask=img.getchannel("A"))

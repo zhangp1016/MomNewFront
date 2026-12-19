@@ -1,4 +1,6 @@
 import {bar,btn,count,data,esc,fields,filesHtml,group,hint,input,link,lookup,note,row,tag,when} from './ui.js';
+import {canAt} from './areas.js';
+import {netSent} from './adjustments.js';
 import {grid,panel} from './book.js';
 
 export function drawingBalances(line){
@@ -6,7 +8,8 @@ export function drawingBalances(line){
   for(const b of line.batches){
     const key=b.drawing||'';
     const entry=groups.get(key)||{drawing:key,quantity:0,shipped:0,released:0,available:0,batches:[]};
-    for(const key of ['quantity','shipped','released','available'])entry[key]+=b[key];
+    entry.quantity+=b.eligible??b.quantity;
+    for(const key of ['shipped','released','available'])entry[key]+=b[key];
     entry.batches.push(b);
     groups.set(key,entry);
   }
@@ -33,10 +36,15 @@ export function shippingPage(ctx,order,ledger){
     tag('可交 '+g.available+' 件',g.available?'ok':'neutral'),row('已放行 / 已交',g.released+' / '+g.shipped+' 件')+
     g.batches.map(b=>row(b.batchNo+' · '+(b.packageCode||'—'),b.technicalHold?'技术暂停':'可交 '+b.available+' 件')).join('')+
     bar(can('deliveries.create')&&g.drawing&&g.available>0&&btn('delivery.create','按图版交付',line.id,'clipboard','ui-primary',g.drawing)))));
-  const docs=entries.map(entry=>group(entry.number,entry.shippedOn+' · '+entry.actor,tag(entry.quantity+' 件','ok'),
+  const docs=entries.map(entry=>{
+    const net=entry.allocations.reduce((n,a)=>n+netSent(entry,a),0);
+    return group(entry.number,entry.shippedOn+' · '+entry.actor,tag('净交 '+net+' 件',net?'ok':'neutral'),
+    row('原交付',entry.quantity+' 件')+
     row('产品 / 图版',entry.product+' · '+entry.drawing)+(entry.note?hint(entry.note):'')+
     entry.allocations.map(a=>`<details class="fx-history"><summary>${rowCaption(a)}</summary>${traceBatch(ctx,a.batchId,ledger)}</details>`).join('')+
-    row('登记时间',when(entry.at))));
+    row('登记时间',when(entry.at))+(entry.adjustments||[]).map(x=>row(x.action==='return'?'客户退回':'出厂前冲销',x.batchNo+' · '+x.quantity+' 件')+hint(x.actor+' · '+when(x.at)+' · '+x.reason)).join('')+
+    bar(net>0&&can('deliveries.create')&&order.stations.every(s=>canAt(ctx,s.id,'deliveries.create'))&&link('delivery.adjust','更正或退回',entry.id)));
+  });
   return grid(panel('layers','按图版核对可交量',balances.join('')||hint('暂无生产批次。')),
     panel('clipboard','交付单',docs.join('')+(historic.length?hint('升级前的交付记录')+ledger(historic):'')||hint('尚未登记交付。'),tag(entries.length+' 份')));
 }

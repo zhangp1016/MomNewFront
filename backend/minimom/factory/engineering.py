@@ -68,8 +68,8 @@ class Operation(Input):
     requirements: Annotated[list[Requirement], Field(max_length=30)] = []
     fileIds: Annotated[list[Id], Field(max_length=80)] = []
     requiredTypes: Annotated[
-        list[Literal["drawing", "program", "route", "fixture", "inspection", "process", "part"]],
-        Field(max_length=7),
+        list[Literal["drawing", "program", "route", "fixture", "inspection", "process", "part", "image"]],
+        Field(max_length=8),
     ] = []
 
 

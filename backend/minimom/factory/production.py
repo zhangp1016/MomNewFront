@@ -11,6 +11,7 @@ from .context import Action, Job
 from .engineering import validate_route
 from .fields import Code, Count, Day, Id, Input, Name, Note, ensure
 from .handoffs import after_completion, check_claim, require_execution
+from .inventory import movement
 from .records import inspection_sources, trace
 from .resources import available
 from .shipping import issue_note
@@ -150,6 +151,7 @@ class CreateOrder(Plan):
 
 
 async def check_order(job: Job, order_id: str):
+    ensure(not (await job.get(Order, order_id)).cancel_reason, "order_closed")
     if job.actor.stations is None:
         return
     stations = list(
@@ -175,10 +177,15 @@ class UpdateOrder(Plan):
         return order.id, f"{order.number} · 更新交期 {self.due}"
 
 
-async def steps(job: Job, batch: Batch, version: Version):
+async def steps(job: Job, batch: Batch, version: Version, *, start=0):
     for index, step in enumerate(version.operations):
+        if index < start:
+            continue
         requirements = []
         for req in step["requirements"]:
+            # A redirected part keeps its original blank. Tools and gauges must be checked out anew.
+            if batch.purpose == "rework" and (await job.get(Resource, req["resourceId"])).kind == "material":
+                continue
             amount = req["quantity"] * (batch.quantity if req.get("perPiece") else 1)
             ensure(amount <= 10000000, "requirement_limit")
             requirements.append({**req, "quantity": amount})
@@ -190,7 +197,7 @@ async def steps(job: Job, batch: Batch, version: Version):
                 name=step["name"],
                 operation_id=step["id"],
                 station_id=step["stationId"],
-                state="waiting" if index else "ready",
+                state="waiting" if index > start else "ready",
                 requirements=requirements,
             )
         )
@@ -227,12 +234,17 @@ class Dispatch(Action):
     versionId: Id
     number: Code
     quantity: Count
+    firstArticle: bool = False
 
     async def execute(self, job: Job):
         line = await job.get(Line, self.lineId)
         await check_order(job, line.order_id)
         version = await published(job, line, self.versionId)
-        total = await job.db.scalar(select(func.sum(Batch.quantity)).where(Batch.line_id == line.id))
+        total = await job.db.scalar(
+            select(func.sum(Batch.quantity)).where(
+                Batch.line_id == line.id, Batch.withdrawn.is_(None), Batch.purpose.is_(None)
+            )
+        )
         ensure((total or 0) + self.quantity <= line.quantity, "over_allocated")
         batch = await job.put(
             Batch(
@@ -241,6 +253,7 @@ class Dispatch(Action):
                 line_id=line.id,
                 version_id=version.id,
                 quantity=self.quantity,
+                first_article="pending" if self.firstArticle else None,
             )
         )
         await steps(job, batch, version)
@@ -259,6 +272,7 @@ class ChangeVersion(Action):
         batch = await job.get(Batch, self.id)
         line = await job.get(Line, batch.line_id)
         await check_order(job, line.order_id)
+        ensure(not batch.withdrawn and not batch.purpose and not batch.technical_hold, "batch_locked")
         version = await published(job, line, self.versionId)
         old = await job.get(Version, batch.version_id)
         started = await job.db.scalar(
@@ -299,7 +313,9 @@ class TechnicalDecision(Action):
         line = await job.get(Line, batch.line_id)
         await check_order(job, line.order_id)
         ensure(
-            batch.shipped < batch.quantity and bool(batch.technical_hold) == (self.action == "release"),
+            not batch.withdrawn
+            and batch.shipped < batch.eligible
+            and bool(batch.technical_hold) == (self.action == "release"),
             "invalid_state",
         )
         batch.technical_hold = self.note if self.action == "hold" else None
@@ -309,7 +325,7 @@ class TechnicalDecision(Action):
             job,
             batch,
             "technical." + self.action,
-            batch.quantity - batch.shipped,
+            batch.eligible - batch.shipped,
             f"图版 {version.drawing} · {self.note}"[:240],
         )
         return batch.id, f"{batch.number} · {label} · {self.note}"
@@ -401,7 +417,7 @@ class UseAsset(Action):
         await available(job, asset, spec, task.station_id, self.quantity)
         if spec.kind == "material" or spec.consumable:
             asset.balance -= self.quantity
-        job.db.add(
+        use = await job.put(
             Usage(
                 workshop_id=job.shop,
                 task_id=task.id,
@@ -413,7 +429,17 @@ class UseAsset(Action):
                 reason=self.note or "现场领用",
             )
         )
-        trace(job, batch, "use", self.quantity, asset.code + " · " + spec.name, task)
+        if spec.kind == "material" or spec.consumable:
+            movement(job, asset, "issue", -self.quantity, use.reason, use)
+        trace(
+            job,
+            batch,
+            "use",
+            self.quantity,
+            asset.code + " · " + spec.name,
+            task,
+            detail={"unit": spec.unit, "usageId": use.id},
+        )
         return task.id, f"领用 {asset.code} · {self.quantity} {spec.unit}"
 
 
@@ -471,6 +497,8 @@ class Report(Action):
         owns(job, task)
         ensure(task.state == "running", "invalid_state")
         ensure(self.quantity + task.done <= batch.quantity, "excess_report")
+        if batch.first_article == "pending":
+            ensure(task.sequence == 0 and task.done == 0 and self.quantity == 1, "first_required")
         amounts = {}
         rows = await job.db.execute(
             select(Asset, Usage, Resource)
@@ -487,7 +515,7 @@ class Report(Action):
         for asset, use, spec in rows:
             if spec.kind == "gauge":
                 ensure(asset.valid_until and asset.valid_until >= job.actor.business_date, "gauge_overdue")
-            amounts[spec.id] = amounts.get(spec.id, 0) + use.quantity
+            amounts[spec.id] = amounts.get(spec.id, 0) + use.quantity - use.returned
         for req in task.requirements:
             required = req["quantity"]
             if req.get("perPiece"):
@@ -497,19 +525,23 @@ class Report(Action):
             ensure(amounts.get(req["resourceId"], 0) >= required, "missing_resources")
         task.done += self.quantity
         trace(job, batch, "report", self.quantity, self.note, task)
-        if task.done == batch.quantity:
-            await job.db.execute(
-                update(Usage).where(Usage.task_id == task.id, Usage.ended_at.is_(None)).values(ended_at=now())
-            )
-            following = await job.db.scalar(
-                select(Task).where(Task.batch_id == batch.id, Task.sequence == task.sequence + 1)
-            )
-            if following:
-                task.state = "completed"
-                await after_completion(job, batch, task, following)
-            else:
-                task.state = "pendingInspection"
+        if task.done == batch.quantity and batch.first_article != "pending":
+            await finish_step(job, batch, task)
         return task.id, f"报工 {batch.number} · {task.name} · {self.quantity} 件"
+
+
+async def finish_step(job: Job, batch: Batch, task: Task):
+    await job.db.execute(
+        update(Usage).where(Usage.task_id == task.id, Usage.ended_at.is_(None)).values(ended_at=now())
+    )
+    following = await job.db.scalar(
+        select(Task).where(Task.batch_id == batch.id, Task.sequence == task.sequence + 1)
+    )
+    if following:
+        task.state = "completed"
+        await after_completion(job, batch, task, following)
+    else:
+        task.state = "pendingInspection"
 
 
 # Preserve the precision the inspector entered, including trailing zeros.
@@ -561,7 +593,8 @@ class CreateDelivery(Action):
 class Disposition(Action):
     kind: Literal["batch.decide"]
     id: Id
-    action: Literal["pass", "rework", "freeze", "unfreeze", "release", "ship"]
+    action: Literal["pass", "rework", "scrap", "freeze", "unfreeze", "release", "ship"]
+    reworkTaskId: Id | None = None
     number: Code | None = None
     shippedOn: Day | None = None
     measurements: Annotated[list[Measurement], Field(max_length=30)] = Field(default_factory=list)
@@ -574,6 +607,8 @@ class Disposition(Action):
 
     async def execute(self, job: Job):
         batch = await job.get(Batch, self.id)
+        ensure(not batch.withdrawn, "batch_locked")
+        ensure(not self.reworkTaskId or self.action == "rework", "invalid_state", 422)
         ensure(not batch.technical_hold or self.action == "freeze", "technical_hold")
         line = await job.get(Line, batch.line_id)
         if self.action == "ship":
@@ -585,22 +620,36 @@ class Disposition(Action):
         # physical station is retired. Its original area/permission still applies.
         await job.station(task.station_id, active=self.action in ("pass", "rework"))
         n = self.quantity
-        ensure(not self.measurements or self.action in ("pass", "rework"), "invalid_state", 422)
+        ensure(not self.measurements or self.action in ("pass", "rework", "scrap"), "invalid_state", 422)
         measurements = [await m.capture(job, task, self.action == "pass") for m in self.measurements]
         ensure(self.action == "ship" or not (self.number or self.shippedOn), "invalid_state", 422)
         detail = None
-        if self.action in ("pass", "rework"):
-            ensure(task.state == "pendingInspection" and n <= task.done - batch.good, "excess_inspection")
+        if self.action in ("pass", "rework", "scrap"):
+            ensure(
+                task.state == "pendingInspection" and n <= batch.eligible - batch.good, "excess_inspection"
+            )
             detail = await inspection_sources(job, task, n)
+            if batch.purpose == "rework":
+                detail.update(rechecked=n, originId=batch.origin_id)
+            if self.action != "pass":
+                ensure(self.note, "reason_required", 422)
             if self.action == "pass":
                 batch.good += n
-                if batch.good == batch.quantity:
-                    task.state = "completed"
+            elif self.action == "scrap":
+                batch.scrapped += n
+            elif self.reworkTaskId:
+                from .exceptions import redirect
+
+                following = await redirect(job, batch, self.reworkTaskId, n, self.note)
+                batch.diverted += n
+                detail.update(childId=following.id, childNo=following.number)
             else:
-                ensure(self.note, "reason_required", 422)
+                # Older clients only support repeating the last step, without a separate lot.
                 task.done -= n
                 task.state = "ready"
                 task.operator_id = None
+            if batch.good == batch.eligible and task.state == "pendingInspection":
+                task.state = "completed"
         elif self.action == "freeze":
             ensure(self.note, "reason_required", 422)
             ensure(n <= batch.good - batch.frozen - batch.shipped, "excess_freeze")
@@ -623,6 +672,7 @@ class Disposition(Action):
         label = {
             "pass": "检验合格",
             "rework": "返工",
+            "scrap": "报废确认",
             "freeze": "冻结",
             "unfreeze": "解除冻结",
             "release": "放行",

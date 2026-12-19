@@ -73,7 +73,11 @@ function assetCard(ctx,r,a){
     (r.type==='gauge'?row('校准有效期',a.validUntil)+a.calibrations.map(c=>row(c.certificate,c.actor+' · '+c.validUntil)).join(''):'')+
     (machine&&a.active?(applied||intended?row(applied?'当前外观':'安装时使用',modelLabel(applied||intended)+' · '+source):row('三维外观',installed?'沿用工位外观':'未指定'))+
       revisions(ctx,r,a)+captureSetting(d,can,a,station):'')+
-    bar(r.active&&canEditAsset(ctx,a)&&link('asset.save',machine?'编辑实物与安装':'编辑实物',a.id,r.id),
+    (a.moves?.length?'<details class="fx-history"><summary>台账流水 · 最近 '+a.moves.length+' 条</summary>'+a.moves.map(m=>
+      row(({register:'初始入库',move:'位置或状态变更',issue:'领用',return:'退回',count:'盘点'})[m.kind]||m.kind,
+        (m.quantity>0?'+':'')+m.quantity+' · 结余 '+m.balance+' '+r.unit)+hint(m.actor+' · '+when(m.at)+' · '+m.note)).join('')+'</details>':'')+
+    bar(r.active&&canEditAsset(ctx,a)&&link('asset.save',machine?'编辑实物与安装':'编辑与调拨',a.id,r.id),
+      r.active&&a.active&&bulk(r)&&canEditAsset(ctx,a)&&link('stock.count','盘点调整',a.id,r.id),
       configure&&link('appearance-edit','单机外观',r.id,a.id),
       r.type==='gauge'&&(a.areaId?canInArea(ctx,a.areaId,'gauges.calibrate'):can('gauges.calibrate'))&&a.active&&link('gauge.calibrate','登记校准',a.id),
       station&&(!machine||installed)&&link('locate','车间定位',station.id),installed&&link('asset-monitor','设备全景',station.id)));
@@ -162,7 +166,7 @@ export function resources(ctx){
   if(read)categories.push(['facilities','辅助设施与外观']);
   const statuses=[['','全部状态'],['available','有可用'],['inUse','领用中'],['unconfirmed','待校准'],['empty','无可用']];
   if(read)statuses.push(['pending','外观待选择'],['system','系统预置'],['company','企业外观'],['engineering','已有工程模型'],['missing','未上传工程模型']);
-  const body=title('layers','制造资源库',stats,bar(can('resources.edit')&&primary('resource.save','新增规格')))+
+  const body=title('layers','制造资源库',stats,bar(can('resources.edit')&&can('assets.edit')&&d.factory.factoryWide&&btn('directory.import','批量登记','resources','layers'),can('resources.edit')&&primary('resource.save','新增规格')))+
     tools(find(s.q,'搜索规格、实物编号、工位或文件'),locationFilter(d,s),filter('资源类别',categories,s.filter),
       catalogFilter('availability','可用情况',statuses,s.availability))+
     table(['名称 / 编号','分类','实物 / 位置',...(read?['工程模型','三维外观']:[])],rows,s.id,'暂无符合条件的资源',

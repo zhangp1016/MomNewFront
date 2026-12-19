@@ -28,7 +28,11 @@ class Fulfillment:
     async def load_orders(self, *, history: bool):
         self.customers = {c.id: c.name for c in await self.rows(Customer)}
         self.lines = grouped(sorted(await self.rows(Line), key=lambda line: line.position), "order_id")
-        self.batches = grouped(sorted(await self.rows(Batch), key=lambda b: b.number), "line_id")
+        self.batches = grouped(
+            sorted((b for b in await self.rows(Batch) if not b.withdrawn), key=lambda b: b.number), "line_id"
+        )
+        self.cancelled = []
+        self.history = history
         self.tasks = grouped(sorted(await self.rows(Task), key=lambda t: t.sequence), "batch_id")
         self.orders = {}
         self.plans = {}
@@ -45,6 +49,24 @@ class Fulfillment:
         self.traces = defaultdict(list)
         self.package_batches = defaultdict(list)
         for order in sorted(await self.rows(Order), key=lambda o: (o.delivered is not None, o.due, o.number)):
+            if order.cancel_reason:
+                if history and self.can("orders.detail") and self.actor.stations is None:
+                    self.cancelled.append(
+                        {
+                            "id": order.id,
+                            "orderNo": order.number,
+                            "customer": self.customers[order.customer_id],
+                            "items": [
+                                {"product": line.product_name, "quantity": line.quantity}
+                                for line in self.lines[order.id]
+                            ],
+                            "reason": order.cancel_reason,
+                            "adjustments": order.adjustments or [],
+                            "registeredOn": order.registered,
+                            "due": order.due,
+                        }
+                    )
+                continue
             self.order_data(order)
         if history and self.can("tasks.read"):
             await self.load_transfers()
@@ -55,14 +77,14 @@ class Fulfillment:
                         {
                             "id": event.id,
                             "revision": event.revision,
-                            "detail": event.detail,
+                            "detail": None if self.indexed else event.detail,
                             "taskId": event.task_id,
                             "kind": event.action,
                             "quantity": event.quantity,
                             "actor": event.operator_name,
                             "at": iso(event.recorded_at),
                             "note": event.note,
-                            "measurements": event.measurements or [],
+                            "measurements": [] if self.indexed else event.measurements or [],
                         }
                     )
 
@@ -148,7 +170,7 @@ class Fulfillment:
                     if step:
                         links[task.station_id] = {"id": task.station_id, "code": step["stationCode"]}
                         steps.append(step)
-                hold = tasks[-1].done - batch.good if tasks and tasks[-1].state == "pendingInspection" else 0
+                hold = batch.eligible - batch.good if tasks and tasks[-1].state == "pendingInspection" else 0
                 lot = {
                     "id": batch.id,
                     "batchNo": batch.number,
@@ -188,6 +210,10 @@ class Fulfillment:
                 "batches": lots,
                 **totals(lots, line.quantity),
             }
+            if self.history:
+                item["unplanned"] = line.quantity - sum(
+                    b.quantity for b in self.batches[line.id] if not b.purpose
+                )
             if lots and len({b.version_id for b in self.batches[line.id]}) == 1:
                 version_id = self.batches[line.id][0].version_id
                 item.update(versionId=version_id, version=self.versions[version_id].version)
@@ -231,8 +257,14 @@ class Fulfillment:
         elif summary["good"] == quantity:
             stage, state = "complete", "completed"
         elif not states:
-            prepared = all(line["productId"] in self.prepared for line in items)
-            stage, state = ("arrange", "ready") if prepared else ("prepare", "registered")
+            # A saved private draft never enters the board. A registered order
+            # advances to technical preparation on submission for review.
+            waiting = {line["productId"] for line in items} - self.prepared
+            if not waiting:
+                stage, state = "arrange", "ready"
+            else:
+                submitted = any(v.state != "draft" for pid in waiting for v in self.routes.get(pid, ()))
+                stage, state = ("prepare" if submitted else "register"), "registered"
         elif "pendingInspection" in states:
             stage, state = "production", "pendingInspection"
         elif states <= {"waiting", "ready"}:
@@ -288,8 +320,30 @@ class Fulfillment:
         public, items, _ = self.orders[order_id]
         return {**public, "revision": str(self.revision), "items": items}
 
+    def lot_evidence(self, lot, *, restricted=False):
+        b = self.lot_rows[lot["id"]]
+        origin = self.lot_rows.get(b.origin_id)
+        return {
+            "purpose": b.purpose,
+            "originNo": origin.number if origin and not restricted else None,
+            "scrapped": b.scrapped,
+            "diverted": b.diverted,
+            "eligible": b.eligible,
+            "toReplace": 0
+            if restricted
+            else b.scrapped
+            - sum(
+                x.quantity
+                for x in self.batches[b.line_id]
+                if x.origin_id == b.id and x.purpose == "replacement"
+            ),
+            "firstArticle": b.first_article,
+        }
+
     def live_orders(self):
         data = {}
+        if self.cancelled:
+            data["cancelledOrders"] = self.cancelled
         if self.can("quality.decide"):
             # Final-station inspection authority does not convey the full order,
             # customer details, other stations' history, or authority to ship.
@@ -299,6 +353,7 @@ class Fulfillment:
                     "productName": line.product_name,
                     "batch": {
                         **lot,
+                        **self.lot_evidence(lot, restricted=True),
                         "technicalHold": self.lot_rows[lot["id"]].technical_hold,
                         "tasks": lot["tasks"][-1:],
                         "records": [e for e in self.traces[lot["id"]] if e["taskId"] == last_id],
@@ -319,6 +374,10 @@ class Fulfillment:
                         schedule=self.schedule(plan, items, row["quantity"] == row["good"]),
                     )
                     row["note"] = note
+                    row["adjustments"] = plan.adjustments or []
+                    row["outstanding"] = row["quantity"] - row["shipped"]
+                    row["available"] = sum(item["available"] for item in items)
+                    row["scrapped"] = sum(b.scrapped for line in items for b in self.batches[line["id"]])
                     row["deliveries"] = [
                         {
                             "id": doc.id,
@@ -329,6 +388,7 @@ class Fulfillment:
                             "shippedOn": doc.shipped_on,
                             "quantity": sum(x["quantity"] for x in doc.allocations),
                             "allocations": doc.allocations,
+                            "adjustments": doc.adjustments or [],
                             "actor": doc.actor,
                             "at": iso(doc.recorded_at),
                             "note": doc.note,
@@ -342,6 +402,7 @@ class Fulfillment:
                             "batches": [
                                 {
                                     **b,
+                                    **self.lot_evidence(b),
                                     "versionId": self.lot_rows[b["id"]].version_id,
                                     "technicalHold": self.lot_rows[b["id"]].technical_hold,
                                     "records": self.traces[b["id"]],
@@ -370,6 +431,8 @@ class Fulfillment:
                         "version": v.version,
                         "drawing": v.drawing,
                         "step": t.sequence + 1,
+                        "purpose": batch.purpose,
+                        "firstArticle": batch.first_article if t.sequence == 0 else None,
                         "stepCount": len(v.operations),
                         "operationId": t.operation_id,
                         "technicalHold": batch.technical_hold,
@@ -377,7 +440,9 @@ class Fulfillment:
                         "uses": self.usage(tid)["uses"] if self.can("snapshots.read") else [],
                         "files": [
                             self.file_info(self.files[fid])
-                            for fid in task_files(v, t.operation_id, self.program_ids)
+                            for fid in (
+                                [] if self.indexed else task_files(v, t.operation_id, self.program_ids)
+                            )
                             if local.can_view_file(fid)
                             and (
                                 "engineering.read" in local.grants

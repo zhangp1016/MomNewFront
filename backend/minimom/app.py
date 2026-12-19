@@ -15,7 +15,7 @@ from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
 from .errors import Problem
-from .factory import accounts, catalog, commands, devices, files, programs, protocol_api, read
+from .factory import accounts, catalog, commands, devices, files, imports, programs, protocol_api, read
 from .factory.tables import Workspace
 from .http import install_http
 from .identity.api import Principal
@@ -29,7 +29,11 @@ def create_app(settings: Settings | None = None, *, readers: Mapping[str, Reader
     if readers is not None:
         return _compose(settings or Settings(), readers)
     provider = read.FactoryReader()
-    return _compose(settings or Settings(), dict.fromkeys(MODULES, provider), factory=True)
+    from .experience import mount
+
+    service = _compose(settings or Settings(), dict.fromkeys(MODULES, provider), factory=True)
+    mount(service, create_app)
+    return service
 
 
 def create_preview(port: int = 8101, *, web: bool = False) -> FastAPI:
@@ -46,17 +50,27 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     @asynccontextmanager
     async def lifespan(service: FastAPI):
+        from .rotation import daily_loop
+
+        backup = None
         try:
+            if factory and settings.backup_directory is not None:
+                backup = asyncio.create_task(daily_loop(db))
             if preview:
                 await db.migrate()
                 service.state.sample_member = await sample.seed(db)
             yield
         finally:
+            if backup:
+                backup.cancel()
+                await asyncio.gather(backup, return_exceptions=True)
+            if child := getattr(service.state, "experience_app", None):
+                await child.state.database.close()
             await db.close()
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.19",
+        version="0.99.29",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -64,6 +78,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         redirect_slashes=False,
     )
     app.state.database = db
+    app.state.production_indexes = read.ProductionIndexes()
     app.state.settings = settings
     app.state.preview = preview
     app.state.factory = factory
@@ -128,6 +143,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         app.include_router(read.router)
         app.include_router(catalog.router)
         app.include_router(commands.router)
+        app.include_router(imports.router)
         app.include_router(files.router)
         app.include_router(devices.router)
         app.include_router(protocol_api.router)
@@ -165,7 +181,14 @@ def mount_ui(app: FastAPI) -> None:
     @app.get("/", include_in_schema=False)
     async def ui():
         if app.state.factory:
-            return HTMLResponse(
-                index.read_text().replace("</head>", '<meta name="minimom-service" content="factory"></head>')
+            mode = (
+                "active"
+                if getattr(app.state, "training", False)
+                else ("available" if getattr(app.state, "experience_app", None) else "off")
             )
+            markers = (
+                '<meta name="minimom-service" content="factory">'
+                f'<meta name="minimom-experience" content="{mode}">'
+            )
+            return HTMLResponse(index.read_text().replace("</head>", markers + "</head>"))
         return FileResponse(index, media_type="text/html")

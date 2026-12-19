@@ -1,3 +1,4 @@
+import {siteRoot} from './site.js';
 const messages={
   session:'登录会话无效或已过期，请重新登录后重试。',
   forbidden:'当前账号无权访问此数据，请核对角色和车间范围。',
@@ -33,7 +34,7 @@ export function segment(value){
 
 // This transport has no write methods and accepts no user-supplied base URL.
 export function createReader({transport=globalThis.fetch,timeout=8000,samples=false,onIdentity}={}){
-  const prefix=samples&&import.meta.env?.DEV?'/__minimom_samples/v1/':'/api/v1/';
+  const prefix=samples&&import.meta.env?.DEV?'/__minimom_samples/v1/':siteRoot+'/api/v1/';
   return async function read(parts,{query={},signal,scope}={}){
     const resource=parts.map(segment).join('/');
     if(scope!=null&&!/^[a-f0-9]{64}$/.test(scope))throw new ApiError('format');

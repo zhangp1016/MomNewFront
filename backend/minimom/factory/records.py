@@ -45,7 +45,9 @@ async def inspection_sources(job, task, quantity):
         .where(
             Trace.workshop_id == job.shop,
             Trace.task_id == task.id,
-            Trace.action.in_(("pass", "rework", "report")),
+            Trace.action.in_(
+                ("pass", "rework", "report", "scrap", "report.correct", "delivery.return", "first.reject")
+            ),
         )
         .order_by(Trace.revision)
     )
@@ -70,9 +72,22 @@ async def inspection_sources(job, task, quantity):
         if event.action == "report":
             for part in take(redo, event.quantity):
                 pending.append({**part, "reportId": event.id})
+        elif event.action in {"report.correct", "first.reject"}:
+            left = event.quantity
+            while left and pending:
+                last = pending[-1]
+                used = min(left, last["quantity"])
+                if "reworkId" in last:
+                    redo.appendleft({"reworkId": last["reworkId"], "quantity": used})
+                last["quantity"] -= used
+                left -= used
+                if not last["quantity"]:
+                    pending.pop()
+        elif event.action == "delivery.return":
+            pending.append({"deliveryId": event.detail["deliveryId"], "quantity": event.quantity})
         else:
             take(pending, event.quantity)
-            if event.action == "rework":
+            if event.action == "rework" and not (event.detail or {}).get("childId"):
                 redo.append({"reworkId": event.id, "quantity": event.quantity})
     selected = take(pending, quantity)
     return {"sources": selected, "rechecked": sum(row["quantity"] for row in selected if row.get("reworkId"))}

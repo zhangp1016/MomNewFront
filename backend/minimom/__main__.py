@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import re
@@ -49,12 +50,19 @@ def arguments() -> argparse.Namespace:
         serve.add_argument("--web", action="store_true", help="serve the dist-api build on the same origin")
         serve.add_argument("--port", type=int, default=8101 if cmd == "preview" else 8100)
     actions.add_parser("migrate", help="upgrade the configured database to head")
+    actions.add_parser("verify", help="verify business quantities and print read-only release checks")
+    daily = actions.add_parser("backup-daily", help="create or verify today’s local snapshot, then rotate")
+    daily.add_argument("--directory", type=Path, required=True)
+    daily.add_argument("--days", type=int, default=14)
     backup = actions.add_parser("backup", help="verify and copy a local SQLite database to a new file")
     backup.add_argument("--output", type=Path, required=True)
     restore = actions.add_parser("restore", help="restore into a new, unused SQLite database path")
     restore.add_argument("--input", type=Path, required=True)
     for cmd in (backup, restore):
         versions = cmd.add_mutually_exclusive_group()
+        versions.add_argument(
+            "--from-v09919", action="store_true", help="verify a V0.99.10–V0.99.19 database before migration"
+        )
         versions.add_argument(
             "--from-v0999", action="store_true", help="verify a V0.99.4–V0.99.9 database before migration"
         )
@@ -100,10 +108,25 @@ def arguments() -> argparse.Namespace:
 
 
 async def administer(args: argparse.Namespace, db: Database) -> str:
-    if args.command in {"backup", "restore"}:
-        restoring = args.command == "restore"
-        path = args.input if restoring else args.output
+    if args.command == "verify":
+        from .release import inspect_database
+
         try:
+            report = await inspect_database(db)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+        encoded = json.dumps(report, ensure_ascii=False)
+        if not report["ok"]:
+            raise SystemExit(encoded)
+        return encoded
+    if args.command in {"backup", "restore", "backup-daily"}:
+        restoring = args.command == "restore"
+        try:
+            if args.command == "backup-daily":
+                from .rotation import rotate
+
+                return await asyncio.to_thread(rotate, db, args.directory, args.days)
+            path = args.input if restoring else args.output
             return await asyncio.to_thread(
                 snapshot,
                 db,
@@ -115,6 +138,7 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
                 from_v099=getattr(args, "from_v099", False),
                 from_v0991=getattr(args, "from_v0991", False),
                 from_v0999=getattr(args, "from_v0999", False),
+                from_v09919=getattr(args, "from_v09919", False),
             )
         except SnapshotError as error:
             raise SystemExit(str(error)) from None

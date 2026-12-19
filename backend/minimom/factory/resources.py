@@ -5,7 +5,8 @@ from sqlalchemy import select, update
 
 from .context import Action, Job
 from .fields import Code, Count, Day, Id, Name, Note, ensure
-from .tables import Asset, Calibration, Resource, ResourceModel, SceneModel, Task, Usage
+from .inventory import movement
+from .tables import Area, Asset, Calibration, Resource, ResourceModel, SceneModel, Task, Usage
 
 
 class SaveResource(Action):
@@ -128,6 +129,7 @@ class SaveAsset(Action):
             ensure(target in job.actor.areas, "area_denied", 403)
         if target:
             ensure(target in job.actor.areas, "area_denied", 403)
+        before = (asset.area_id, asset.location, asset.station_id, asset.active)
         prior_station = asset.station_id if asset.active else None
         asset.area_id = target
         asset.source = self.source
@@ -135,6 +137,27 @@ class SaveAsset(Action):
         asset.station_id = self.stationId
         asset.active = self.active
         await job.put(asset)
+        if not self.id:
+            movement(job, asset, "register", asset.balance, asset.source + " · " + asset.location)
+        elif before != (target, asset.location, asset.station_id, asset.active):
+
+            async def placement(where):
+                area, location, station, active = where
+                place = (await job.db.get(Area, area)).name if area else "全厂共享"
+                if station:
+                    from .tables import Station
+
+                    place += " · " + (await job.get(Station, station)).code
+                return f"{place} / {location}" + ("" if active else "（停用）")
+
+            destination = await placement((target, asset.location, asset.station_id, asset.active))
+            movement(
+                job,
+                asset,
+                "move",
+                0,
+                f"{await placement(before)} → {destination}",
+            )
         installed = asset.station_id if asset.active else None
         if spec.kind == "machine" and installed != prior_station:
             from .appearances import install

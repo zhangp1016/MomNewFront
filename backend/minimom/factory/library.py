@@ -18,6 +18,7 @@ from .tables import (
     Product,
     Resource,
     ResourceModel,
+    StockMove,
     Usage,
     Version,
 )
@@ -35,6 +36,12 @@ class Library:
     async def workspace_products(self):
         """IDs required outside the product browser (orders, drafts, incoming drawings and setups)."""
         shop = self.shop
+        if getattr(self, "order_ids", None) is not None:
+            return set(
+                await self.db.scalars(
+                    select(Line.product_id).where(Line.workshop_id == shop, Line.order_id.in_(self.order_ids))
+                )
+            )
         needs = [
             select(Line.product_id).where(Line.workshop_id == shop),
             select(Version.product_id)
@@ -105,6 +112,23 @@ class Library:
     async def load_library(self):
         only = await self.workspace_products() if self.compact else None
         await self.load_products(only)
+        if getattr(self, "order_ids", None) is not None:
+            usage = await self.rows(Usage) if self.can("snapshots.read") else []
+            self.uses = grouped(sorted(usage, key=lambda u: u.started_at), "task_id")
+            self.used_specs = (
+                dict(
+                    (
+                        await self.db.execute(
+                            select(Asset.id, Asset.resource_id).where(
+                                Asset.workshop_id == self.shop, Asset.id.in_({u.asset_id for u in usage})
+                            )
+                        )
+                    ).all()
+                )
+                if usage
+                else {}
+            )
+            return
         self.receipts = await self.rows(DrawingReceipt) if self.can("engineering.read") else []
         self.manifests = {m.id: m for m in await self.rows(Manifest) if m.version_id in self.allowed_versions}
         self.resources = {r.id: r for r in sorted(await self.rows(Resource), key=lambda r: r.code)}
@@ -129,6 +153,27 @@ class Library:
             sorted(await self.rows(Calibration), key=lambda c: -c.recorded_at), "asset_id"
         )
         usage = await self.rows(Usage)
+        self.stock_moves = grouped([], "asset_id")
+        if self.can("assets.edit") and self.assets:
+            from sqlalchemy import func
+
+            numbered = (
+                select(
+                    StockMove.id,
+                    func.row_number()
+                    .over(partition_by=StockMove.asset_id, order_by=StockMove.revision.desc())
+                    .label("rn"),
+                )
+                .where(StockMove.workshop_id == self.shop)
+                .subquery()
+            )
+            entries = await self.db.scalars(
+                select(StockMove)
+                .join(numbered, numbered.c.id == StockMove.id)
+                .where(numbered.c.rn <= 10)
+                .order_by(StockMove.revision.desc())
+            )
+            self.stock_moves = grouped((m for m in entries if m.asset_id in self.assets), "asset_id")
         self.busy = {u.asset_id for u in usage if not u.ended_at}
         self.uses = grouped(sorted(usage, key=lambda u: u.started_at), "task_id")
         self.used_specs = {a.id: a.resource_id for a in all_assets}
@@ -326,6 +371,18 @@ class Library:
                     active=a.active,
                     location=a.location,
                     balance=a.balance,
+                    moves=[
+                        {
+                            "kind": m.action,
+                            "quantity": m.delta,
+                            "balance": m.balance,
+                            "actor": m.actor,
+                            "note": m.note,
+                            "at": iso(m.recorded_at),
+                        }
+                        for m in self.stock_moves[a.id]
+                        if self.actor.for_right("assets.edit").can_view_asset(a.area_id, a.station_id)
+                    ],
                     validUntil=a.valid_until,
                     calibrations=[
                         {
@@ -387,7 +444,12 @@ class Library:
                     "assetCode": u.asset_code,
                     "resourceId": self.used_specs[u.asset_id],
                     "source": u.source,
-                    "quantity": u.quantity,
+                    "quantity": u.quantity - u.returned,
+                    **(
+                        {"returned": u.returned, "issued": u.quantity}
+                        if getattr(self, "history", False)
+                        else {}
+                    ),
                     "unit": u.unit,
                     "reason": u.reason,
                     "startedAt": iso(u.started_at),

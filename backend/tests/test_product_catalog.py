@@ -230,7 +230,7 @@ async def test_v0999_snapshot_and_migration(tmp_path):
                 ("old2", "保留旧名称", None, None),
                 ("old3", "未分类", None, "试制件"),
             ]
-        assert "0010_product_catalog" in snapshot(db, tmp_path / "post.db")
+        assert db.head in snapshot(db, tmp_path / "post.db")
         with pytest.raises(SnapshotError):
             snapshot(db, tmp_path / "no.db", from_v0999=True)
 

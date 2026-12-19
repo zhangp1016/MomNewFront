@@ -22,6 +22,7 @@ import './resources.css';
 import {drawerPreview} from './appearance-preview.js';
 import {editAppearance} from './appearance-editor.js';
 import {deviceForm,showChannelKey} from './device-actions.js';
+import {beginPage,loadPage} from './operation-pages.js';
 import {openPlayback} from './playback.js';
 import {sitePath,takeProgram} from './api.js';
 import {openDocument} from './preview.js';
@@ -46,11 +47,13 @@ import {homeArea,restoreArea,rememberArea,canInArea,areaForm,settings,terminalSt
 import {accountMenu,headerMenus} from './navigation.js';
 import {overview as factory} from './overview.js';
 import {transfers,transferForm,queryTransfers} from './transfers.js';
+import {training,siteRoot} from '../services/site.js';
 import {login,logo} from './entry.js';
 import {quickFind,searchBox} from './find.js';
 import {bar,btn,confirm,esc,hint,icon,link,lookup} from './ui.js';
 import {staff,audit,directoryForm,changeDirectory} from './staff.js';
 import {appendRequirement,operation,libraryForm,matchSetup,products,resources} from './library.js';
+import {importRows} from './import-rows.js';
 import {measurement,orders,orderDefaults,orderLine,productionForm,quality,tasks,taskDefault,batchList} from './orders.js';
 import {optionsFor} from './shop-view.js';
 import {workshop,sceneController} from './workshop.js';
@@ -84,7 +87,7 @@ async function fileData(file){
 }
 export async function mountFactory(){
   document.body.classList.add('fx');
-  document.title='MiniMOM · 制造工作台';
+  document.title=training?'MiniMOM · 体验工厂':'MiniMOM · 制造工作台';
   try{displayTheme(localStorage.getItem('minimom-theme')||'light');}catch{displayTheme('light');}
   const app=$('#app');
   app.innerHTML='<div class="fx-loading">正在读取账号与车间权限…</div>';
@@ -222,16 +225,22 @@ export async function mountFactory(){
     el.hidden=!(offline||changed);
     el.innerHTML=esc(offline?'连接中断，显示上次读取的数据。':'车间数据已更新。')+link('refresh','刷新核对');
   }
+  let headerMarkup='';
   function header(){
     const light=document.documentElement.dataset.theme==='light';
     const active=({quality:'orders',transfers:'tasks',monitor:tabs[0]?.[0]})[s.view]||s.view;
-    top.innerHTML=`<div class="fx-brand-block"><button class="fx-home" data-do="view" data-id="${tabs[0]?.[0]}">${logo}</button></div>
+    const markup=`<div class="fx-brand-block"><button class="fx-home" data-do="view" data-id="${tabs[0]?.[0]}">${logo}</button></div>
       <nav aria-label="主导航">${tabs.map(([id,name,symbol])=>`<button data-do="view" data-id="${id}" aria-pressed="${active===id}">${icon(symbol)}${name}</button>`).join('')}</nav>
       <div class="fx-end"><button data-do="quick" title="搜索编号或名称" aria-label="搜索编号或名称" aria-keyshortcuts="Control+k Meta+k">
         ${icon('search')}<span>搜索编号或名称</span><kbd>Ctrl K</kbd></button>${launcher()}
         ${iconButton('theme',light?'moon':'sun','切换深浅主题')}
         ${accountMenu(ctx())}
       </div>`;
+    // Preserve the open account menu and keyboard focus during detail loads.
+    if(markup!==headerMarkup){
+      top.innerHTML=markup;
+      headerMarkup=markup;
+    }
   }
   function toggleOverview(open){
     const toggle=overview.querySelector('[data-do=toggle-overview]');
@@ -260,7 +269,15 @@ export async function mountFactory(){
     document.body.dataset.page=isWorld?'workshop':s.view==='monitor'?'monitor':'factory';
     header();
     catalog.sync();
+    beginPage(d);
     const view=views[s.view](deviceCtx());
+    const source=d;
+    const pending=loadPage(ctx(),view.info?.task?.id||s.taskId,
+      body=>request(sitePath(p)+'/operations/page',{method:'POST',person:p,body}),
+      ()=>{if(d===source&&!studio.active)render();},
+      error=>{if(d===source){changed=true;handle(error);}});
+    if(pending&&view.drawer)view.drawer={...view.drawer,body:hint('正在读取作业详情…'),actions:''};
+    if(pending&&s.view==='orders'&&s.full==='order')view.body=hint('正在读取订单详情…');
     main.id=s.view==='orders'&&!s.full?'orders':'fx-page';
     main.innerHTML=view.body+(isWorld&&s.plan?view.plan:'');
     main.hidden=!main.innerHTML;
@@ -429,7 +446,7 @@ export async function mountFactory(){
   function loseSession(){
     feed.stop();
     document.querySelectorAll('dialog.pc-picker,dialog.fx-key,dialog.fx-playback,dialog.rs-editor,dialog.mc-diagnostics,dialog.mc-board').forEach(el=>el.close());
-    panorama.clear();studio.closeSession();assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace('/');
+    panorama.clear();studio.closeSession();assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace(siteRoot+'/');
   }
   function handle(error){
     if(error.status===401){loseSession();return;}
@@ -493,7 +510,9 @@ export async function mountFactory(){
     finally{polling=false;}
   }
   function showForm(action,id,extra){
-    if(action==='pc-manage'){
+    if(action==='directory.import'){
+      editor=importRows(id,p,d.revision);
+    }else if(action==='pc-manage'){
       editor=manageCategories(ctx());
     }else if(action==='binding'){
       editor=stationInstallation(d,id);
@@ -516,6 +535,7 @@ export async function mountFactory(){
     if(editor.kind==='setup.archive')matchSetup(d,form);
     syncResourceChoices(form);
     if(editor.install)updateInstallation(d,form,editor.install);
+    editor.bind?.(form);
     editor.baseline=formState();
     dialog.showModal();
   }
@@ -577,6 +597,12 @@ export async function mountFactory(){
         if(base&&control.value===control.defaultValue)control.value=control.defaultValue=base[name];
       }
     }
+    const report=dialog.querySelector('[data-report]'),correct=dialog.querySelector('[data-correct]');
+    if(el.name==='quantity'&&report){
+      const after=Number(report.dataset.report)+el.valueAsNumber;
+      report.textContent=el.validity.valid?'提交后累计 '+after+' 件 · 剩余 '+(Number(report.dataset.total)-after)+' 件':'请填写本次实际完成件数，最多 '+el.max+' 件。';
+    }
+    if(el.name==='quantity'&&correct)correct.textContent=el.validity.valid?'更正后累计 '+(Number(correct.dataset.correct)+el.valueAsNumber)+' 件。':'实际数量须小于原报工数量。';
     const caption=dialog.querySelector('[data-shipment]');
     const preparation=dialog.querySelector('[data-readiness]');
     if(preparation&&['versionId','quantity'].includes(el.name)){
@@ -630,6 +656,7 @@ export async function mountFactory(){
       }
       if(s.view==='resources'&&s.resourceTab==='stock'&&(!studio.active||s.id===cmd.resourceId)){
         if(cmd.kind==='model.upload')s.reveal='engineering';
+        if(cmd.kind==='stock.count'){s.reveal='assets';s.revealAsset=cmd.id;}
         if(cmd.kind==='asset.save'){s.reveal='assets';s.revealAsset=saved.id;}
         if(['model.upload','asset.save','resource.save'].includes(cmd.kind)){
           Object.assign(s,{filter:'',q:'',availability:''});
@@ -652,6 +679,8 @@ export async function mountFactory(){
       }
       if(s.view==='tasks'&&s.id)s.filter='all';
       if(s.view==='transfers'&&s.id)s.filter='all';
+      if(cmd.kind==='directory.import')Object.assign(s,{id:'',q:'',filter:'',availability:'',areaFilter:''});
+      if(cmd.kind==='order.adjust'&&cmd.action==='cancel')Object.assign(s,{id:'',full:'',sub:'',bookBack:null});
       if(cmd.kind==='area.status'&&cmd.action==='delete')s.id='';
       await refresh(saved.replay?'此操作已保存，未重复记账。':partial?'已暂存到「订单 → 草稿」':(receipt||'已保存')+' · 修订 '+saved.revision);
     }catch(e){handle(e);}
@@ -681,6 +710,7 @@ export async function mountFactory(){
       if(!action)return cockpit(el.dataset.action,id);
       if(action==='work-area'||action==='account')return menus.toggle(el);
       menus.close();
+      if(action==='ops-page'&&s.paging){s.paging.page=Number(id);s.id='';render(true);return;}
       if(action.startsWith('pc-'))return catalog.click(action,id);
       if(action==='pick-product')return pickProduct(ctx(),el,handle);
       if(s.view==='audit'&&action==='assistant-hide'){delete d.modelUsage;render();return;}
@@ -716,6 +746,10 @@ export async function mountFactory(){
       if(action==='plant-settings'||action==='plant-staff')return go(action==='plant-settings'?'settings':'staff');
       if(action==='back-to-equipment')return await backToEquipment();
       if(action==='business-back')return await backToBusiness();
+      if(action==='report-all'){
+        const field=dialog.querySelector('[name=quantity]');
+        field.value=field.max;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();return;
+      }
       if(action==='open-book')return openBook(id,extra);
       if(action==='product-book')return openBook('product',extra,id);
       if(action==='product-style'){s.cards=!s.cards;render();return;}
@@ -791,6 +825,10 @@ export async function mountFactory(){
       if(action==='open-orders'){s.orders={...orderDefaults(),metric:'open'};return go('orders');}
       if(action==='filter-tasks')return go('tasks','',id);
       if(action==='quick')return openSearch();
+      if(action==='switch-factory'){
+        if(training)await logout();
+        location.assign(training?'/':'/experience/');return;
+      }
       if(action==='exit'){await logout();loseSession();return;}
       if(action==='theme'){
         const theme=document.documentElement.dataset.theme==='light'?'dark':'light';displayTheme(theme);

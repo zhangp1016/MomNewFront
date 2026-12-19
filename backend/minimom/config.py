@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     serve_ui: bool = False
     ui_build: Path = ROOT / "dist-api"
     mdc_directory: Path | None = None
+    experience_directory: Path | None = None
+    backup_directory: Path | None = None
+    backup_days: int = Field(default=14, ge=2, le=365)
 
     @property
     def local_lab(self) -> Path | None:
@@ -71,6 +74,10 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires an HTTPS origin and a PostgreSQL database")
         elif site.hostname not in LOOPBACK:
             raise ValueError("Local mode is loopback only")
+        if self.backup_directory is not None and (
+            database.drivername != "sqlite+aiosqlite" or not self.backup_directory.is_absolute()
+        ):
+            raise ValueError("Daily file rotation requires an absolute directory and SQLite")
         self.validate_ai()
         return self
 
@@ -122,6 +129,10 @@ class Settings(BaseSettings):
         return self.public_origin.startswith("https://")
 
     @property
+    def cookie_path(self) -> str:
+        return "/" if self.secure else API
+
+    @property
     def cookie(self) -> str:
         return "__Host-minimom" if self.secure else f"minimom_local_{urlsplit(self.public_origin).port or 80}"
 
@@ -134,6 +145,8 @@ def preview_settings(port: int, web: bool) -> Settings:
         database_url=SecretStr("sqlite+aiosqlite:///:memory:"),
         serve_ui=web,
         session_minutes=240,
+        backup_directory=None,
+        experience_directory=None,
         ai_mode="off",
         ai_key=SecretStr(""),
         ai_allow_external=False,

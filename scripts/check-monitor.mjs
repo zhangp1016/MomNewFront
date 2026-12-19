@@ -145,9 +145,10 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   assert.ok(left.x+left.width<=center.x&&center.x+center.width<=right.x&&right.y+right.height<=analysis.y+1);
   assert.equal(await q('.monitor-camera button').count(),5);
   assert.deepEqual(await q('.monitor-tabs button').allTextContents().then(labels=>labels.map(v=>v.trim())),['运行分析','加工监护','程序与版本','异常与质量','刀具与维保','设备档案']);
-  assert.equal(await q('#monitor-readings button').count(),4);
+  assert.equal(await q('#monitor-readings').count(),0);
+  assert.match(await q('.fx-unlinked').innerText(),/未联网[\s\S]*LOT-09[\s\S]*现场报工/);
   assert.equal(await q('.monitor-tabs button').count(),6);
-  assert.equal(await q('#monitor-readings strong').allTextContents().then(values=>values.every(v=>v==='—')),true);
+  assert.match(await q('.fx-unlinked-log').innerText(),/最近作业[\s\S]*报工/);
   // Unconnected equipment may replay a fixture, but it must never populate live readings.
   await eq('open-playback');
   await q('.fx-playback output').getByText('1 / 90',{exact:true}).waitFor();
@@ -156,7 +157,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await capture('62a-playback');
   await page.keyboard.press('Escape');
   await q('.fx-playback').waitFor({state:'detached'});
-  assert.deepEqual(await q('#monitor-readings strong').allTextContents(),['—','—','—','—']);
+  assert.equal(await q('#monitor-readings').count(),0);
   assert.ok(await control('trajectory').isDisabled());
   await q('#monitor-pending [data-action=monitor-link]').click();
   await eq('eq-filter','batch');
@@ -168,21 +169,24 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await eq('eq-list','current');await eq('eq-job');
   assert.match(await q('#monitor-batch option:checked').innerText(),/LOT-09/);
   await choose('.eq-page [data-station-task]','LOT-08');
-  await press('link','tools');
+  await tab('tools');
   await q('#monitor-bottom-content').getByText('寿命用量').waitFor();
   assert.equal(await q('#monitor').getAttribute('data-expanded'),'false');
-  await press('link','guard');
+  await tab('guard');
   assert.match(await pageText(),/不能下发控制指令/);
   await q('#monitor-bottom-content .monitor-attachment summary').click();
   await q('#monitor-bottom-content').getByText('无停机回执').waitFor();
-  await press('link','program');
+  await tab('program');
   await q('.monitor-files').getByText('阀体加工说明.txt').waitFor();
   assert.match(await q('#monitor-bottom-content').innerText(),/机床回读/);
   assert.match(await q('#monitor-bottom-content h3').first().innerText(),/B-008-OP10.NC/);
   await capture('70-program');
   await press('joint');
   await q('#monitor-code-slot').getByText(/未采集程序段位置/).waitFor();
-  await press('metric','0');
+  await press('view','analysis');
+  await q('[data-monitor-metric="3"]').uncheck();
+  await q('[data-monitor-metric="0"]').check();
+  await q('[data-monitor-metric="1"]').uncheck();
   await q('#monitor-chart').waitFor();
   assert.deepEqual(await q('[data-monitor-metric]:checked').evaluateAll(ns=>ns.map(n=>n.dataset.monitorMetric)),['0']);
   await q('[data-monitor-metric="3"]').check();
@@ -192,6 +196,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await press('analysis','efficiency');
   await q('#monitor-efficiency').getByText('工序执行统计').waitFor();
   await press('analysis','trend');
+  await press('expand');
   await press('mode','inside');await press('part','tool');
   await q('#monitor-part-info').getByText('刀具未采集').waitFor();
   await press('part-focus');await press('mode','透视');await press('angle');

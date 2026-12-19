@@ -1,6 +1,7 @@
 import {areaPicker,areaTypes,activeAreas} from './areas.js';
 import {btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
 import {transferStatus} from './transfers.js';
+import {firstPending} from './adjustments.js';
 import {stateOf} from './station-data.js';
 
 const count=(rows,state)=>rows.filter(t=>stateOf(t)===state).length;
@@ -20,7 +21,7 @@ export function factoryTotals(d){
     if(area)area[sending?'outgoing':'incoming']++;
   }
   return {areas:[...byArea.values()],wipIds:wip,openOrders:new Set(orders.filter(o=>!o.deliveredOn&&o.stage!=='delivered').map(o=>o.id)).size,
-    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>stateOf(t)==='blocked'),hold:tasks.filter(t=>stateOf(t)==='pendingInspection'),
+    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>stateOf(t)==='blocked'),hold:tasks.filter(t=>stateOf(t)==='pendingInspection'||firstPending(t)&&stateOf(t)==='running'),
     pending,disputes:pending.filter(x=>x.state==='discrepancy')};
 }
 
@@ -49,13 +50,34 @@ function areaCard(a,can){
   </article>`;
 }
 
-export function overview({d,can}){
+function aging(t,asOf){
+  const stamp=t.records?.find(e=>['block','report'].includes(e.kind))?.at;
+  if(!stamp||t.technicalHold)return '';
+  const n=Math.max(0,Math.floor((Date.parse(asOf)-Date.parse(stamp))/60000));
+  return n>=1440?Math.floor(n/1440)+' 天':n>=60?Math.floor(n/60)+' 小时':n+' 分钟';
+}
+function dueToday(d,p){
+  const day=p?.workshop?.businessDate;
+  const due=(d.orders||[]).filter(o=>!o.deliveredOn&&o.due<=day).sort((a,b)=>a.due.localeCompare(b.due));
+  if(!due.length)return '';
+  const late=due.filter(o=>o.due<day).length;
+  return '<section class="fx-due"><header><h2>交付提醒</h2>'+tag('今日 '+(due.length-late))+
+    (late?tag('逾期 '+late,'danger'):'')+'</header><div>'+due.slice(0,3).map(o=>{
+      const remaining=o.quantity-o.shipped;
+      const problem=o.risks.find(r=>['blocked','hold','review'].includes(r.code));
+      return '<button type="button" data-do="open-order" data-id="'+esc(o.id)+'">'+
+        '<span class="fx-due-copy">'+text(o.orderNo+' · '+o.productName,(o.due<day?o.due+' 到期':'今天到期')+' · 欠交 '+remaining+' 件'+(o.available!=null?' · 可交 '+o.available+' 件':''))+'</span>'+
+        tag(problem?.label|| (o.available>=remaining?'待交付':o.available?'可部分交':'待跟进'),problem?'warn':o.available?'ok':'neutral')+
+        icon('arrow')+'</button>';
+    }).join('')+'</div></section>';
+}
+export function overview({d,can,p}){
   const m=factoryTotals(d);
   const active=m.pending.slice().sort((a,b)=>Number(b.state==='discrepancy')-Number(a.state==='discrepancy'));
   const todo=[...m.blocked,...m.hold];
   const issue=(t)=>`<button class="fx-activity" data-do="open-task" data-id="${t.id}">
-    ${tag(t.technicalHold?'技术暂停':t.state==='blocked'?'暂停':'待检验',stateOf(t)==='blocked'?'danger':'warn')}
-    <div>${text(t.product+' · '+t.name,t.batchNo+' · '+lookup(d.areas,t.areaId)?.name)}</div>
+    ${tag(t.technicalHold?'技术暂停':t.state==='blocked'?'暂停':firstPending(t)?'首件待验':'待检验',stateOf(t)==='blocked'?'danger':'warn')}
+    <div>${text(t.product+' · '+t.name,[t.batchNo,t.operator||'待分派',aging(t,d.asOf),t.technicalHold||t.records?.find(e=>e.kind==='block'&&t.state==='blocked')?.note].filter(Boolean).join(' · '))}</div>
     <span>${esc(t.stationCode)}</span>${icon('arrow')}</button>`;
   const transfer=x=>`<button class="fx-activity" data-do="open-transfer" data-id="${x.id}">
     ${transferStatus(x)}<div>${text(x.sourceArea+' → '+x.targetArea,x.batchNo+' · '+x.product+' · '+
@@ -72,6 +94,7 @@ export function overview({d,can}){
       ${metric('view','transfers',m.disputes.length?'待交接 · 差异 '+m.disputes.length:'待交接',m.pending.length,'process',m.disputes.length?'danger':m.pending.length?'warn':'neutral')}
       ${metric('filter-tasks','attention','暂停与待检',m.blocked.length+m.hold.length,'alert',m.blocked.length?'danger':m.hold.length?'warn':'neutral')}
     </div>`:'')+
+    (can('orders.read')?dueToday(d,p):'')+
     `<div class="fx-region-title"><h2>车间动态</h2><small>${tasks?'按工序状态统计 · ':''}更新于 ${when(d.asOf)}</small></div>`+sections+
     (tasks?`<div class="fx-activity-grid"><section><header><h2>车间交接 ${tag(m.pending.length)}</h2>${link('all-transfers','全部交接')}</header>
       ${active.slice(0,5).map(transfer).join('')||hint('当前没有待交接的批次。')}</section>

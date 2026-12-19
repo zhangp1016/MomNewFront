@@ -83,7 +83,7 @@ def session_cookie(settings, token: str, ttl: int) -> Response:
         secure=settings.secure,
         samesite="strict",
         max_age=ttl,
-        path="/" if settings.secure else API,
+        path=settings.cookie_path,
     )
     return result
 
@@ -101,7 +101,7 @@ def clear_cookie(settings) -> Response:
     result = Response(status_code=204)
     result.delete_cookie(
         settings.cookie,
-        path="/" if settings.secure else API,
+        path=settings.cookie_path,
         httponly=True,
         secure=settings.secure,
         samesite="strict",
