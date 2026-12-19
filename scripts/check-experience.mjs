@@ -4,6 +4,21 @@ import {readFile} from 'node:fs/promises';
 export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   const outside=[];
   const has=part=>page.getByText(part,{exact:false}).filter({visible:true}).first().waitFor();
+  // A wheel event over a row has to reach the page even though the table can pan horizontally.
+  const scrollTable=async()=>{
+    const rows=q('.fx-main .table-wrap tbody tr');
+    await rows.first().hover();
+    const height=await q('.fx-main').evaluate(el=>el.scrollHeight);
+    assert.ok(await rows.last().evaluate(el=>el.getBoundingClientRect().bottom>el.closest('main').getBoundingClientRect().bottom));
+    await page.mouse.wheel(0,height);
+    await page.waitForFunction(()=>{
+      const main=document.querySelector('.fx-main');
+      return main.querySelector('.table-wrap tbody tr:last-child').getBoundingClientRect().bottom<=main.getBoundingClientRect().bottom+1;
+    });
+    await rows.last().hover();
+    await page.mouse.wheel(0,-height);
+    await page.waitForFunction(()=>document.querySelector('.fx-main').scrollTop===0);
+  };
   const preview=async()=>{
     const img=q('dialog.fx-preview[open] img');
     await img.waitFor();
@@ -30,9 +45,20 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await view('orders');
   for(const n of [1002,1003,1004,1008,1015,1016,1018,1021])await has('SO-'+n);
   await snap('experience-orders');
+  await q('[data-action=order-view][data-id=table]').click();
+  await scrollTable();
   await click('open-book','','drafts');
   await has('SO-0999');
   assert.doesNotMatch(await q('body').innerText(),/SO-1000/);
+  await view('resources');
+  await scrollTable();
+  const desktop=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await q('.rs-ledger tbody tr').first().evaluate(row=>
+    row.cells[0].offsetWidth>row.clientWidth*.7&&row.cells[2].offsetWidth>row.clientWidth*.3
+  ),'resource cards must not inherit desktop column widths');
+  await scrollTable();
+  await page.setViewportSize(desktop);
   await view('products');
   await page.getByText('四孔连接法兰',{exact:true}).first().click();
   await q('.pc-cover img').waitFor();
@@ -144,6 +170,7 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   assert.doesNotMatch(await q('.pa-library').innerText(),/OP20-B-2/);
   await view('tasks');
   await q('select[aria-label=任务状态]').selectOption('all');
+  await scrollTable();
   await click('ops-page','','2');
   await q('.fx-page-nav').filter({hasText:'37–58 / 58'}).waitFor();
   await click('select');

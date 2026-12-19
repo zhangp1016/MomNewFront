@@ -110,7 +110,8 @@ body .segmented button[aria-pressed=true] {
   color:var(--icon-accent);
   box-shadow:0 1px 4px #0d20361a,inset 0 0 0 1px var(--panel-rule);
 }
-.table-wrap { overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--field-border) transparent; }
+/* Tables can pan across columns. Let vertical gestures scroll the containing page. */
+.table-wrap { overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:var(--field-border) transparent; }
 .data-table { border-collapse:separate; border-spacing:0; font-size:var(--font-body); width:100%; }
 .data-table :is(th,td) { border-bottom:1px solid var(--panel-rule); padding:12px; text-align:left; }
 .data-table th { font-size:var(--font-meta); color:var(--muted); background:var(--panel-inset); font-weight:600; }
