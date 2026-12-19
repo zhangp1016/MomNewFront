@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from test_decisions import verify_factory_review, verify_meeting
 from test_factory import ADMIN, BASE, checked, http, me, setup, workspace
 
 from examples.experience.install import install
@@ -123,5 +124,7 @@ async def test_staged_main_site_preserves_training_content_and_separates_secrets
             state = await workspace(client)
             assert len(state["areas"]) == 2 and len(state["stations"]) == 7
             assert len(state["orders"]) == 20 and len(state["cancelledOrders"]) == 1
+            verify_meeting(state)
+            await verify_factory_review(service, client, state)
             assert len(state["channels"]) == 5
             assert all(c["adapter"]["simulated"] for c in state["channels"])

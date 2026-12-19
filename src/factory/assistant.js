@@ -10,16 +10,16 @@ import {balance,versionImpact,effectiveVersions} from './order-book.js';
 import {firstPending} from './adjustments.js';
 import {claimable} from './transfers.js';
 import {canInArea} from './areas.js';
-import {workStatus} from './station-data.js';
+import {workStatus,stationWork} from './station-data.js';
+import {balanceLine,sampleBoundary,stationQuestion} from './fulfillment-focus.js';
 import {signalLabel} from './measurements.js';
-import {actionsFor,pageAnchor} from './assistant-actions.js';
+import {actionsFor,pageAnchor,isDraft} from './assistant-actions.js';
 
 const denied=()=>status('当前账号没有此项权限','请使用已授权的业务入口。');
 const deliveryRisk=/快到期|即将到期|快逾期|交期风险|交付风险|临近交期|交期临近/;
 const sameCustomer=/(?:同一(?:个|家)?|相同|原来(?:的)?|之前的|原|这家)客户/;
-const isDraft=q=>/订单草稿|再开(?:一|1)单|返单|(?:预填|创建|新增|登记)(?:一[个张份笔])?(?:新)?订单/.test(q);
 const eligible=p=>p.grants.includes('orders.plan')&&p.stationIds===null;
-export const kindOf=q=>isDraft(q)?'draft':/模型|STEP文件/i.test(q)?'models':/换版影响|受.{0,8}换版|换版.{0,8}批次|旧版批次/.test(q)?'impact':
+export const kindOf=q=>isDraft(q)?'draft':stationQuestion(q)?'stations':/模型|STEP文件/i.test(q)?'models':/换版影响|受.{0,8}换版|换版.{0,8}批次|旧版批次/.test(q)?'impact':
   /缺料|缺什么|准备情况|齐套|备料|缺口|缺哪些/.test(q)?'readiness':
   /待判定|待复检|待检|待放行|首件待验|差在(哪|那)|哪些批次没放行/.test(q)?'inspection':
   (deliveryRisk.test(q)||/异常订单|订单异常|按交期|还没交齐|欠交订单|全部可见订单|所有订单/.test(q))?'orders':
@@ -99,7 +99,7 @@ function models(d,p,q){
     note:'仅查询已登记的模型版本。下载权限和停用状态在取件时复核。'};
 }
 const localArea=q=>/这个车间|本车间|当前车间/.test(q);
-const localStation=q=>/这台|当前工位|本机任务/.test(q);
+const localStation=q=>/这台|当前工位|本机/.test(q);
 
 function readiness(d,p,q,{orderId,stationId,areaId}){
   if(!['tasks.read','resources.read'].every(k=>p.grants.includes(k)))return denied();
@@ -245,11 +245,48 @@ export function tasks(d,p,q,{stationId,areaId}){
     note:text([mine?'含指派给我的未完成工序、可领取工序和有权处理的待检任务。':'',rows.length>8?'仅展示前 8 项。':''])};
 }
 
+export function stationImpact(d,p,one,q){
+  if(!p.grants.includes('tasks.read'))return denied();
+  if(!one)return status('请指定一个工位','从设备全景提问，或输入完整工位编号。');
+  const readable=p.grants.includes('orders.detail')&&p.grants.includes('orders.read');
+  const orders=new Map((readable?d.orders||[]:[]).map(o=>[o.id,o]));
+  const date=p.workshop.businessDate;
+  const work=stationWork(d,one.id);
+  const channel=d.channels?.find(c=>c.stationId===one.id);
+  const rows=[],links=[];
+  let unverified=0,held=0,restricted=0,waiting=0;
+  const filter=/今[日天].*(到期|交付)/.test(q);
+  const seen=new Set();
+  for(const t of work){
+    const o=orders.get(t.orderId);
+    if(!o?.items)restricted++;
+    if(filter&&(!o?.items||o.due!==date))continue;
+    seen.add(t.orderId);
+    const b=o?.items?.flatMap(l=>l.batches||[]).find(b=>b.id===t.batchId)||d.inspections?.find(i=>i.batch.id===t.batchId)?.batch;
+    const qc=t.state==='pendingInspection'&&!t.technicalHold;
+    if(qc)Number.isInteger(b?.hold)?held+=b.hold:unverified++;
+    if(t.state==='waiting')waiting++;
+    const state=firstPending(t)?'首件待验':workStatus(t);
+    const term=qc&&Number.isInteger(b?.hold)?'当前待判 '+b.hold+' 件':state;
+    rows.push(fact(text([t.orderNo,t.batchNo]),text([t.name,term]),text([
+      o?.items&&'交期 '+o.due,balanceLine(o),t.state==='blocked'&&t.records?.find(e=>e.kind==='block')?.note
+    ].filter(Boolean))));
+    if(links.length<4)links.push(link('task',t.id,t.batchNo+' · '+t.name));
+  }
+  const source=text([channel?.adapter?.simulated?'模拟采集':'',signalLabel(one),one.capturedAt&&timestamp(one.capturedAt,p.workshop.timeZone)]);
+  const flag=sampleBoundary(one,work.find(t=>t.state==='blocked'||t.technicalHold)||work[0],channel);
+  return {title:one.code+' · '+(filter?'今日到期 ':'')+seen.size+' 单有未完成工序',subtitle:source,rows:rows.slice(0,12),
+    target:{stationId:one.id,objectCode:one.code},metrics:[metric('未完成',rows.length+' 道'),metric('等前序',waiting+' 道'),
+      metric('终检待判',unverified?'待核实':held+' 件')],
+    note:[flag,restricted?'只展示授权任务。按交期筛选时仅统计整单可见的记录。':'','终检待判按当前剩余量核算，不含后续待排和首件。',rows.length>12?'仅展示前 12 道。':''].join(''),
+    links:[...links,link('monitor',one.id,'设备全景 · '+one.code)]};
+}
+
 export function stations(d,p,q,{stationId,areaId}){
   if(!p.grants.includes('stations.read'))return denied();
   const list=(d.stations||[]).filter(s=>s.active);
   const named=list.filter(s=>mentions(q,s.code));
-  const single=stationId&&!/全部|所有|哪些|全厂/.test(q);
+  const single=stationId&&(stationQuestion(q)||!/全部|所有|哪些|全厂/.test(q));
   if(named.length>1)return status('请指定一个工位','请核对工位编号后再查。');
   if(!named.length&&hasIdentifier(q))return status('未找到这个工位','请从授权工位中选择后再查询。');
   const one=named[0]||(single?list.find(s=>s.id===stationId):null);
@@ -258,6 +295,10 @@ export function stations(d,p,q,{stationId,areaId}){
   if(local&&!area)return status('尚未选择车间','请先进入具体车间，或查询全部授权工位。');
   if(local&&one&&one.areaId!==areaId)return status('工位不在指定车间','请先核对工位所在车间。');
   if(single&&!one)return status('工位信息已经变化','请重新选择工位，核对当前记录。');
+  if(stationQuestion(q)){
+    if(named.length&&hasIdentifier(q.toUpperCase().replaceAll(one.code.toUpperCase(),'')))return status('请只指定一个工位','请核对工位编号后再查。');
+    return stationImpact(d,p,one,q);
+  }
   const attention=/异常|需要核对|过期|断线/.test(q);
   const filtered=one?[one]:list.filter(s=>(!local||s.areaId===areaId)&&s.type!=='qc'&&(!attention||s.quality!=='valid'||s.state==='alarm'));
   const rows=filtered.slice(0,8).map(s=>{
@@ -292,7 +333,7 @@ export function changedTarget(d,anchor){
 const queries={draft,models,readiness,inspection,delivery,impact,orders,tasks,stations};
 export async function factoryQuery(person,q,signal,{d,anchor={},orderId,productId,model,feedback,areaId}){
   const kind=kindOf(q);
-  if(model&&!anchor.fromSnapshot&&!localStation(q)&&(!kind||['stations','tasks','delivery'].includes(kind))&&!/异常订单|按交期|待转出|待接收|能接|我的|这个车间|本车间|当前车间/.test(q)){
+  if(model&&!stationQuestion(q)&&!anchor.fromSnapshot&&!localStation(q)&&(!kind||['stations','tasks','delivery'].includes(kind))&&!/异常订单|按交期|待转出|待接收|能接|我的|这个车间|本车间|当前车间/.test(q)){
     const answer=await plannedQuery(person,q,signal,{d,orderId,model,delivery,feedback,kind,drawing:anchor.drawing});
     if(answer)return {...answer,action:kind};
   }

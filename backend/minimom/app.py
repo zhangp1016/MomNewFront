@@ -14,6 +14,7 @@ from . import conversations, model_planner, model_service
 from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
+from .decisions import api as decisions
 from .errors import Problem
 from .factory import accounts, catalog, commands, devices, files, imports, programs, protocol_api, read
 from .factory.tables import Workspace
@@ -50,9 +51,11 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     @asynccontextmanager
     async def lifespan(service: FastAPI):
+        from .decisions.history import background
         from .rotation import daily_loop
 
         cleanup = asyncio.create_task(conversations.cleanup_loop(db)) if factory else None
+        decisions_task = asyncio.create_task(background(db)) if factory else None
         backup = None
         try:
             if factory and settings.backup_directory is not None:
@@ -62,7 +65,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
                 service.state.sample_member = await sample.seed(db)
             yield
         finally:
-            for task in (cleanup, backup):
+            for task in (cleanup, backup, decisions_task):
                 if task:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
@@ -72,7 +75,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.39",
+        version="0.99.54",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -153,6 +156,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         app.include_router(model_planner.router)
         app.include_router(conversations.router)
         app.include_router(model_service.router)
+        app.include_router(decisions.router)
     original = app.openapi
 
     def spec():

@@ -1,3 +1,4 @@
+import {balanceLine,focusLine,orderImpact,sampleBoundary} from './fulfillment-focus.js';
 import {pageOf} from './operation-pages.js';
 import {adjustmentForm,cancellations,firstPending,firstTag,lotLabel,orderChanges} from './adjustments.js';
 import {balance,batchStarted,batchFiles,effectiveVersions,orderBook,draftBook,orderEntry,nextStep} from './order-book.js';
@@ -144,7 +145,8 @@ function drawer(ctx,o){
     body:section('product',o.productName,orderStates[o.state],row('客户',o.customer.name)+row('要求交期',o.due)+
       (d.factory?.multi?row('涉及车间',names.join('、')||'尚未派工'):'')+
       row('合格 / 总数',o.good+' / '+o.quantity+' 件')+progress(o)+row('已交付',o.shipped+' 件')+row('欠交',o.quantity-o.shipped+' 件')+
-      (o.items?row('当前可交',o.available+' 件'):'')+(o.items?row('下一步',nextStep(d,o)[0]):'')+
+      (o.items?row('当前可交',o.available+' 件'):'')+(o.attention?row('优先核对',focusLine(o.attention))+row('协调岗位',o.attention.role):'')+
+      (o.items?row('下一步',nextStep(d,o)[0]):'')+
       bar(...o.risks.map(r=>tag(r.label,'warn')))+(o.note?hint(o.note):''))+
       (o.items||[]).map(l=>{
         const rest=balance(l);
@@ -169,6 +171,10 @@ export function orders(ctx){
   const areas=activeAreas(d),stationAreas=new Map((d.stations||[]).map(st=>[st.id,st.areaId]));
   const rows=d.orders.map(o=>{
     const entry=orderRow(o,p);
+    if(can('orders.detail')){
+      entry.order.balanceLine=balanceLine(o);
+      entry.order.attention=focusLine(o.attention);
+    }
     entry.areas=[...new Set(o.stations.map(st=>stationAreas.get(st.id)).filter(Boolean))];
     entry.dates.shipments=[...new Set((o.deliveries||[]).map(doc=>dateIndex(doc.shippedOn)))];
     return entry;
@@ -273,6 +279,8 @@ export function tasks(ctx){
   const received=d.transfers?.find(x=>x.targetTaskId===t.id&&x.state==='received');
   const countReady=running&&reportLimit(d,t);
   const station=lookup(d.stations,t.stationId);
+  const impact=orderImpact(orderVisible,t);
+  const sampling=can('stations.read')&&sampleBoundary(station,t,d.channels?.find(c=>c.stationId===t.stationId));
   const programLink=canAt(ctx,t.stationId,'programs.receive')&&station?.active&&station.type!=='qc'&&
     t.files.some(f=>f.kind==='program')&&bar(link('task-program','查看程序交接',t.id));
   const actions=[];
@@ -300,6 +308,7 @@ export function tasks(ctx){
       (!t.technicalHold&&waitingFor(d,t)?hint(waitingFor(d,t)):'')+
       (running?row('当前可报',countReady+' 件')+(countReady?'':hint('请先核对领用数量和量具有效期。')):'')+
       row('已报工',t.done+' / '+t.quantity+' 件')+
+      (impact?row('交付衔接',impact):'')+(sampling&&stateOf(t)==='blocked'?hint(sampling):'')+
       (t.purpose?row('批次用途',lotLabel(t)):'')+bar(canFix&&link('task.correct','更正最近报工',t.id,lastReport.id),link('locate','车间定位',t.stationId,t.id),orderVisible&&link('open-order',t.orderNo,t.orderId))+
       (!orderVisible&&t.state==='pendingInspection'?hint('当前没有整单权限。请按终检工位授权处理本批次。'):'')+transferLink(d,t.batchId,handoff?.id))+
     section('layers','资源与领用',t.uses.length+' 条',

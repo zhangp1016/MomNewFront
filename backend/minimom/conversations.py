@@ -120,6 +120,11 @@ async def cleanup_loop(database):
 
 
 Pin = Literal[
+    "brief",
+    "today",
+    "risk",
+    "compare",
+    "review",
     "orders",
     "delivery",
     "inspection",
@@ -141,6 +146,9 @@ class Preferences(Input):
 
 
 class Anchor(Input):
+    reportKind: (
+        Literal["today", "tomorrow", "through", "overdue", "unplanned", "risk", "order", "brief"] | None
+    ) = None
     orderId: Id | None = None
     productId: Id | None = None
     stationId: Id | None = None

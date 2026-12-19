@@ -63,6 +63,8 @@ function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilte
               <span class="cockpit-card-meta"><span>${orderLabel(order)}</span><b>${order.quantity?Math.round(order.good/order.quantity*100):0}%</b></span>
               ${progress(order)}
               ${shippedCount(order)?`<small>已交付 ${shippedCount(order)} / ${order.quantity} 件</small>`:''}
+              ${order.balanceLine?`<small>${esc(order.balanceLine)}</small>`:''}
+              ${order.attention?`<small>${esc(order.attention)}</small>`:''}
               ${risks.length?`<span class="cockpit-risks">${riskLabels(risks)}</span>`:''}
             </button>
             ${linked(order).length?`<div class="cockpit-card-foot"><small>${esc(linked(order).join(' · '))}</small>${remote?locate?.(order)||'':button(icon('locate')+'车间定位','locate',esc(order.id))}</div>`:''}
@@ -77,8 +79,8 @@ function orderTable(rows,{selected,progress,orderLabel,badge,button,linked,remot
       <td>${button(`<strong>${esc(order.number??order.id)}</strong>`,'order',esc(order.id))}<small>${esc(order.name)}</small></td>
       <td>${esc(order.customer)}</td><td>${esc(order.due||'待确认')}</td><td>${badge(order.state)}<small>${stageLabel(stage)}</small></td>
       <td>${remote?esc(order.processVersion||'—'):order.items?order.items.filter(item=>item.processVersionId).length+' / '+order.items.length+' 项就绪':order.processVersion?esc(order.processVersion):order.lifecycle&&order.lifecycle!=='已发布'?'待关联':'已准备'}</td>
-      <td class="table-progress">${orderLabel(order)}${progress(order)}${shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}</td>
-      <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div></td>
+      <td class="table-progress">${orderLabel(order)}${progress(order)}${shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}${order.balanceLine?`<small>${esc(order.balanceLine)}</small>`:''}</td>
+      <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div>${order.attention?`<small>${esc(order.attention)}</small>`:''}</td>
       <td>${esc(linked(order).join(' · ')||'待分配')}</td>
       <td class="row-actions">${button('查看详情','order',esc(order.id))}${remote?locate?.(order)||'':linked(order).length?button('车间定位','locate',esc(order.id)):''}</td>
     </tr>`).join('')}</tbody></table></div>`;

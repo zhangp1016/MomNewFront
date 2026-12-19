@@ -63,7 +63,9 @@ test('可用动作按授权去重，个人偏好不能变成权限',()=>{
   const actions=actionsFor({p:limited,d});
   const list=suggested(actions,{view:'orders',pins:['draft','tasks','tasks','stations'],anchor});
   assert.deepEqual(list.map(a=>a.id),['tasks','stations','transfers']);
-  assert.equal(actionsFor({p,d}).length,10);
+  const available=actionsFor({p,d}).map(a=>a.id);
+  assert.equal(new Set(available).size,13);
+  assert.ok(['today','risk','brief'].every(k=>available.includes(k)&&!list.some(a=>a.id===k)));
   assert.equal(tasks(d,p,'我的待办',{}).links[0].id,'test');
   assert.equal(inspection(d,limited,'待检',anchor).links.length,0);
   assert.equal(threadTitle(actionsFor({p,d}),{action:'delivery'},anchor),'MO-100 · 核对可交量');

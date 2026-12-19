@@ -14,6 +14,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import API
+from ..decisions.evidence import attach_attention
 from ..identity.api import Principal
 from ..identity.service import Actor
 from ..identity.tables import Membership, Person
@@ -164,9 +165,24 @@ class Book(Fulfillment, Library):
             elif table is Usage:
                 sql = sql.where(Usage.task_id.in_(select(Task.id).where(Task.batch_id.in_(lots))))
         if self.indexed and table is Trace:
-            # The index only needs the dates, the last blocking reason and outstanding final reports.
+            # Include every quantity-changing event used by the compact order attention summary.
             sql = sql.where(
-                Trace.action.in_(("report", "claim", "block", "transfer.receive", "report.correct"))
+                Trace.action.in_(
+                    (
+                        "report",
+                        "claim",
+                        "block",
+                        "transfer.receive",
+                        "report.correct",
+                        "first.reject",
+                        "pass",
+                        "scrap",
+                        "rework",
+                        "ship",
+                        "delivery.correct",
+                        "delivery.return",
+                    )
+                )
             )
         return list(await self.db.scalars(sql.order_by(table.id)))
 
@@ -367,6 +383,8 @@ class Book(Fulfillment, Library):
 
     def production(self):
         ops = self.live_orders()
+        if self.can("orders.detail") and self.can("tasks.read"):
+            attach_attention(ops.get("orders", ()), ops.get("transfers", ()), self.actor)
         if self.indexed:
             ops["productionIndex"] = {"pageSize": 36}
             # The complete task rows are shared by the shop, quick search and the attention counters.
@@ -520,7 +538,7 @@ async def production_page(request: Request, actor: Principal, workshop_id: str, 
         book.order_ids = page.orderIds
         book.compact = True
         await book.load()
-        return production_response(request, {"revision": revision, **book.live_orders()})
+        return production_response(request, {"revision": revision, **book.production()})
 
 
 @router.get("/revision")

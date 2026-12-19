@@ -1,4 +1,7 @@
 import {icon,esc} from './ui.js';
+import {queryPlan} from './decision-plan.js';
+import {decisionControls} from './decision-controls.js';
+import {queryReport} from './decision-reports.js';
 import {request,revision} from './api.js';
 import {training} from '../services/site.js';
 import {assistantCall,invalidSession} from './assistant-client.js';
@@ -103,6 +106,9 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
   }
   function clear(){hide();fresh();}
   function abandon(run){
+    if(live?.plan?.dirty&&!temporary)return confirm('放弃未应用的试算设置？','放弃修改',()=>{
+      live.plan.dirty=false;live.plan.edit=null;run();
+    },{danger:true});
     if(!temporary||(!turns.length&&!pending&&!input.value.trim()))return run();
     confirm('结束后将清除本次临时会话。','结束并清除',()=>{fresh();run();},{danger:true});
   }
@@ -126,7 +132,7 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
     el('footer').hidden=!!history;
     el('.ask-model').hidden=!c.model||training;
     el('.ask-model span').textContent=c.model?'本轮使用'+(c.model==='deepseek'?' DeepSeek 公网':'内网模型')+'识别意图':'';
-    el('.ask-footnote').textContent=c.model?'仅发送预定义意图词。快捷动作始终使用本地规则。':'本地规则 · 无外发 · 业务变更需在原页面确认';
+    el('.ask-footnote').textContent=c.model?'勾选仅发送意图词。内网摘要分析需另行确认。':'本地规则 · 无外发 · 业务变更需在原页面确认';
     if(history){
       content.innerHTML=historyFrame();
       el('[data-search]').value=history.term;el('[data-day]').value=history.day||'';
@@ -215,9 +221,12 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
     const {turns:past,...meta}=thread;
     session=meta;turns=past;anchor=thread.anchor;temporary=false;live=null;unsaved='';
   }
-  async function send(value,{local=false,target=anchor,confirmed=false,replay=false}={}){
+  async function send(value,{local=false,target=anchor,confirmed=false,replay=false,intranet=false,proposed=null}={}){
     const q=value.trim().slice(0,360);
     if(!q||job||history||!panel.open)return;
+    if(live?.plan?.dirty&&!proposed&&!confirmed)return confirm('继续提问将放弃未应用的试算设置。','放弃并继续',()=>{
+      live.plan.dirty=false;live.plan.edit=null;send(q,{local,target,replay,intranet});
+    },{danger:true});
     if(opening){
       const boot=opening;
       await boot.ready;
@@ -241,7 +250,7 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
     opt.checked=false;all=false;pending=q;input.value='';message();render();
     const timeout=setTimeout(()=>task.abort(),20000);
     try{
-      const reply=await answer(q,{...target,fromSnapshot},task.signal,consent);
+      const reply=await queryPlan(c,q,{target,signal:task.signal,proposed,intranet})||await queryReport(c,q,{target,signal:task.signal,live,intranet,replay:fromSnapshot})||await answer(q,{...target,fromSnapshot},task.signal,consent);
       if(task!==job)return;
       if(reply.reset){clear();resetSession();return;}
       if(task.signal.aborted)throw new Error();
@@ -251,6 +260,8 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
           drawing:reply.drawing??(target.orderId===reply.anchor?target.drawing:'')};
       }else if(reply.target)target=reply.target;
       else if(['orders','stations','models','transfers'].includes(reply.action))target=target.areaId?{areaId:target.areaId}:{};
+      if(reply.report)target={...target,reportKind:reply.report.kind};
+      else if(target.reportKind){target={...target};delete target.reportKind;}
       const turn={question:q,anchor:target,answer:snapshot(reply),recordedAt:Math.floor(Date.now()/1000)};
       if(!temporary){
         const body={title:session?.title||threadTitle(c.actions,reply,target),question:q,anchor:target,
@@ -269,11 +280,12 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
           unsaved='本轮未确认保存，已转为临时会话。'+error.message;
         }
       }
+      if(reply.plan||reply.review){restoreModal();setWide(true);}
       anchor=target;live=reply;liveRevision=c.workspace.revision;
       turns.push(turn);message(unsaved);
     }catch(error){
       if(task!==job||sessionError(error))return;
-      input.value=q;message('无法核实本次结果，请检查连接或刷新工作区后重试。');
+      input.value=q;message(error.code?error.message:'无法核实本次结果，请检查连接或刷新工作区后重试。');
     }finally{
       clearTimeout(timeout);
       if(task===job){
@@ -393,6 +405,7 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
     if(job){input.value=pending;cancel();message('已停止查询。');render();return;}
     send(input.value);
   });
+  const planControl=decisionControls(panel,{active:()=>history||pending?null:live,send,context,confirm,message,render,sessionError});
   panel.addEventListener('click',async e=>{
     const button=e.target.closest('button');
     if(!button||button.type==='submit')return;
@@ -419,6 +432,15 @@ export function mountAssistant({context,resetSession,answer,act,capabilities}){
       if(turns.length)el('.ai-hints').innerHTML=follow(context(),prefs,anchor,live?.action,all);
       else render();
       return;
+    }
+    if('plan'in a)return planControl(button);
+    if('intranet'in a&&live?.intranet&&!job){
+      if(live.plan&&!live.plan.modified&&!live.plan.edit)return confirm(
+        '本轮仅发送最多 18 项匿名试算摘要，包括方案类型、件数、相对时间差和交期判断。不会发送原问题、工时明细、订单号或客户信息。','本轮允许',
+        ()=>send(turns.at(-1).question,{intranet:true,local:true,proposed:live.plan,confirmed:true}));
+      if(!live.report)return;
+      return confirm('本轮将向已配置的内网模型发送最多 18 项卡点的类别、数量、岗位、相对交期和匿名工位。不会发送原问题、编号或客户信息。','本轮允许',
+        ()=>send(turns.at(-1).question,{intranet:true,local:true}));
     }
     if('prompt'in a){
       const q=a.kind==='draft'&&anchor.orderId?'按这单同款再开一单':a.prompt;

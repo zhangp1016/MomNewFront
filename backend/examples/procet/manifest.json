@@ -1,0 +1,42 @@
+[
+  {
+    "code": "PCT-B5-AC",
+    "name": "龙门五轴加工中心",
+    "model": "PCT B5-AC",
+    "type": "mill",
+    "width": 7.66,
+    "depth": 10.06,
+    "shop": "d35b2f289ac9c1e72ec6a409a91c2976a5d82def68ece4c822aa5642b5e8149f",
+    "detail": "4f5304246d650dfbe338ac52b186f10a8e3e8ca963d157275aaf1dd62ad0996a"
+  },
+  {
+    "code": "PCT-VMC850",
+    "name": "三轴立式加工中心",
+    "model": "PCT VMC850",
+    "type": "mill",
+    "width": 2.1,
+    "depth": 1.63,
+    "shop": "ed37f67e271fb293f9bc625f8ec1b2dae0fce8ed06da7f0576e10f6bfc4c6049",
+    "detail": "6ad20ac465ab0e1f150a576cddc095878a39880bc196ec153c420321fa9b0093"
+  },
+  {
+    "code": "PCT-M1-XZ-200-406",
+    "name": "数控车床 200/406",
+    "model": "PCT M1-XZ 200/406",
+    "type": "lathe",
+    "width": 1.68,
+    "depth": 0.86,
+    "shop": "e69e2a495e40be8287144d3e5948920f1109b726270ae48b79bbe2fc7b54742e",
+    "detail": "622fd1035b7356fd69ffe2e776f7430df4d5ae7663d2520f97b0274514c029c9"
+  },
+  {
+    "code": "PCT-M1-XZ-213-572",
+    "name": "数控车床 213/572",
+    "model": "PCT M1-XZ 213/572",
+    "type": "lathe",
+    "width": 1.84,
+    "depth": 0.86,
+    "shop": "2cc677cc2154d4d6b142d698eeb4f792f570d0c5fa814c26dec80be8e96c60fe",
+    "detail": "7cb5b64d41d73fd1c505033beea84908da4bd0ba8c1a7e5eca9ff1515ba78389"
+  }
+]

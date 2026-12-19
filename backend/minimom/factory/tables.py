@@ -631,3 +631,31 @@ class AssistantCredential(Base):
         ForeignKey("assistant_services.id", ondelete="CASCADE"), primary_key=True
     )
     encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class DecisionProfile(Base):
+    """Optional planning assumptions. Never merged into approved process files or order dates."""
+
+    __tablename__ = "decision_profiles"
+    workshop_id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    changed_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    version: Mapped[int] = mapped_column(default=1)
+    settings: Mapped[dict] = mapped_column(JSON)
+
+
+class DecisionRecord(Owned, Base):
+    """Time-stamped inputs and outcomes are compared at read time. No personal chat content."""
+
+    __tablename__ = "decision_records"
+    __table_args__ = (
+        UniqueConstraint("workshop_id", "token", name="uq_decision_token"),
+        Index("ix_decision_time", "workshop_id", "recorded_at"),
+    )
+    actor_id: Mapped[str | None] = mapped_column(ForeignKey("people.id"))
+    token: Mapped[str] = mapped_column(String(96))
+    kind: Mapped[str] = mapped_column(String(16))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    profile_version: Mapped[int]
+    evidence: Mapped[dict] = mapped_column(JSON)

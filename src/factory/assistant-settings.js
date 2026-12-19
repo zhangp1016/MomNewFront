@@ -58,7 +58,8 @@ function provider(cfg,mode){
     <label>每人每分钟上限<input name="perMinute" type="number" min="1" max="60" required value="${cfg.perMinute}"></label></div>
     ${publicModel?cfg.canExternal?`<label class="ai-temp"><input name="external" type="checkbox" required>允许全厂按次使用 DeepSeek 公网服务</label>`:
       '<p class="ai-warn">当前部署禁止公网外发。需先由部署人员开启 MINIMOM_AI_ALLOW_EXTERNAL。</p>':''}
-    <small>测试仅使用合成问题，会计入额度，可能产生费用。员工每次使用都需勾选，仅发送意图词与只读工具说明。</small></div>`;
+    ${!publicModel?'<label class="ai-choice"><input type="checkbox" name="analysis"'+checked(cfg.mode===mode&&cfg.analysis)+'><span><b>允许内网模型分析生产和试算摘要</b><small>员工需另行逐次确认。仅发送匿名序号、件数、相对交期、岗位、卡点类别，或方案类型、时间差和判断结果。不含提问、文件和客户。</small></span></label>':''}
+    <small>连接测试只使用合成问题，计入额度。意图识别只发送预定义意图词和工具说明。</small></div>`;
 }
 
 function keyOptions(cfg,mode,url){
@@ -194,7 +195,7 @@ export function assistantSettings({context,capabilities,resetSession,toast}){
       }
       const key=el('[name=apiKey]'),keyAction=el('[name=keyAction]').value;
       const data={revision:cfg.revision,mode:mode(),url:el('[name=url]')?.value||'',model:el('[name=model]').value.trim(),
-        keyAction,external:!!el('[name=external]')?.checked,perMinute:el('[name=perMinute]').valueAsNumber,daily:el('[name=daily]').valueAsNumber};
+        keyAction,analysis:!!el('[name=analysis]')?.checked,external:!!el('[name=external]')?.checked,perMinute:el('[name=perMinute]').valueAsNumber,daily:el('[name=daily]').valueAsNumber};
       if(keyAction==='replace')data.apiKey=key.value;
       key.value='';
       message('正在测试连通性和只读工具…');

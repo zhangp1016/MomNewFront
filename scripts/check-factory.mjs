@@ -50,6 +50,11 @@ async function verify(){
     pilot=await startPilot(base,env);
   }
   execFileSync(python,[...run,'migrate'],{cwd,env});
+  if(process.argv.includes('--decisions')){
+    assert.ok(!pg,'Decision replay needs an isolated local SQLite file.');
+    const {prepare}=await import('./check-decisions.mjs');
+    prepare({python,cwd,temp,env,secret});
+  }
   if(process.argv.includes('--experience')){
     assert.ok(!pg,'The trial factory is a separate local SQLite copy.');
     env.MINIMOM_EXPERIENCE_DIRECTORY=resolve(temp,'training');
@@ -104,6 +109,13 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--decisions')){
+    const {checkDecisions}=await import('./check-decisions.mjs');
+    await checkDecisions({page,q,view,click,fill,base,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: delivery evidence, follow-ups, local trials, decision review and responsive controls.');
+    return;
+  }
   if(process.argv.includes('--experience')){
     const {checkExperience}=await import('./check-experience.mjs');
     await checkExperience({page,q,view,click,fill,edit,base,snap});

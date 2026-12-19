@@ -144,3 +144,83 @@
   .ai-panel .ask-footnote { display:none; }
   .ai-panel .ai-hints { max-height:48px; }
 }
+
+/* Delivery meetings use the same compact, keyboard-navigable surface as other answers. */
+.da-report { font-size:14px;line-height:1.6;overflow-wrap:anywhere;container-type:inline-size; }
+.da-report section { padding:15px 0 4px;border-top:1px solid var(--card-line);margin-top:14px; }
+.da-report b { font-weight:600; }
+.da-report p { margin:3px 0; }
+.da-report small { display:block;color:var(--card-sub);font-size:13px;line-height:1.55; }
+.da-report button,.da-more>summary { color:var(--card-blue);cursor:pointer;display:inline-flex;align-items:center;gap:4px;background:transparent;border:0;padding:4px 0;font-size:13px; }
+.da-report button:hover,.da-more>summary:hover { text-decoration:underline; }
+.da-report .ui-icon { width:16px;height:16px;flex:none; }
+.da-links,.da-head,.da-row summary,.da-priority { display:flex;align-items:center;gap:8px; }
+.da-links { gap:7px 16px;flex-wrap:wrap; }
+.da-head { justify-content:space-between;flex-wrap:wrap; }
+.da-priority { align-items:flex-start;margin:12px 0 6px; }
+.da-priority>i { background:var(--accent-soft);color:var(--card-blue);font-size:13px;font-style:normal;font-weight:600;border-radius:6px;width:23px;line-height:23px;text-align:center;flex:none; }
+.da-row { margin-block:8px;padding:10px 12px;border:1px solid var(--card-line);border-radius:10px; }
+.da-row summary { flex-wrap:wrap;gap:4px 8px;cursor:pointer;list-style:none; }
+.da-row summary::-webkit-details-marker { display:none; }
+.da-row summary span { color:var(--card-sub);font-size:13px; }
+.da-row summary .ui-icon { margin-left:auto; }
+.da-row summary small { width:100%; }
+.da-row[open] summary { margin-bottom:10px; }
+.da-row[open] summary small { display:none; }
+.da-row[open] summary .ui-icon { transform:rotate(180deg); }
+.da-item { padding:10px 0;border-block-start:1px solid var(--card-line);margin-top:8px; }
+.da-pills { gap:6px;padding-top:10px; }
+.da-pills button { background:var(--accent-soft);padding:5px 9px;border-radius:8px; }
+.da-grid { display:grid;gap:5px 8px;margin:10px 0; }
+.da-count { grid-template-columns:1fr 1fr 1fr;text-align:right;font-variant-numeric:tabular-nums; }
+.da-count>:nth-child(3n+1) { text-align:left; }
+.da-count>:nth-child(3n+2) { color:var(--card-blue); }
+
+.da-options,.da-letter { margin:14px 0;padding:12px;background:var(--panel-surface);border-radius:10px;border:1px solid var(--card-line); }
+.da-form { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0;align-items:end; }
+.da-report label { display:grid;gap:5px;min-width:0;font-size:13px;color:var(--card-sub); }
+.da-report :is(input:not([type=checkbox]),select) { box-sizing:border-box;min-width:0;width:100%;color:var(--text);background:var(--card-surface,var(--panel-surface));border:1px solid var(--panel-border);padding:7px 9px;border-radius:7px;font-size:14px;min-height:36px; }
+.da-report input:focus,.da-report select:focus { outline:2px solid var(--card-blue);outline-offset:1px; }
+.da-controls,.da-week,.da-checks,.da-times,.da-report label.da-tick { display:flex;align-items:center;gap:10px;flex-wrap:wrap; }
+.da-report .da-controls { margin:12px 0 3px;gap:8px 14px; }
+.da-report button.da-primary { border-radius:8px;background:var(--btn-primary-bg);color:var(--btn-primary-text,#fff);padding:8px 15px;min-height:36px;font-weight:600; }
+.da-report button.da-primary:hover { text-decoration:none;filter:brightness(1.07); }
+.da-report .da-tick { gap:5px;min-height:34px;cursor:pointer; }
+.da-fold { border-block-start:1px solid var(--card-line);padding:10px 0;margin:7px 0; }
+.da-fold summary { display:flex;justify-content:space-between;align-items:center;cursor:pointer;font-weight:600; }
+.da-fold[open] summary .ui-icon { transform:rotate(180deg); }
+.da-fold fieldset { border:0;padding:8px 0 0;margin:0;min-width:0; }
+.da-checks { margin-top:6px;gap:0 14px;grid-column:1/-1; }
+.da-times { margin:4px 0;align-items:end; }
+.da-times label { flex:1;min-width:100px; }
+.da-entry { padding:6px 8px;margin-top:6px;background:var(--panel-surface);border-radius:8px; }
+.da-report button[data-plan=remove] { padding:3px 5px;color:var(--card-sub); }
+.da-report button[data-plan=remove]:hover { color:var(--card-red); }
+.da-pair { grid-template-columns:1fr auto;font-variant-numeric:tabular-nums; }
+.da-pair span { color:var(--card-sub); }
+.da-pair b { text-align:right; }
+.da-step { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;border-top:1px solid var(--card-line);padding:8px 0; }
+.da-step>span { text-align:right;margin-left:auto;font-size:13px; }
+.da-effects { grid-template-columns:1fr 1fr 1fr; }
+.da-effects .da-delta { grid-column:1/-1;padding-bottom:6px;border-bottom:1px solid var(--card-line); }
+.da-report .da-state,.da-count .da-state { display:inline-block;border-radius:5px;padding:0 5px;font-size:12px;background:var(--accent-soft);color:var(--card-blue); }
+.da-report .da-state[data-state=late],.da-report .da-delta[data-later=true] { color:var(--card-red); }
+.da-report .da-state[data-state=unknown] { color:var(--card-sub);background:var(--panel-surface); }
+.da-editor>.da-controls { position:sticky;bottom:0;padding:10px;background:var(--panel-surface);border-top:1px solid var(--card-line); }
+@container (max-width:390px) {
+  .da-form { grid-template-columns:minmax(0,1fr); }
+  .da-report .da-grid { font-size:13px;gap:4px; }
+  .da-effects { grid-template-columns:.9fr 1fr 1fr; }
+  .da-options { padding:9px; }
+}
+
+/* Keep the input and shortcuts out of the way while editing a long calendar on a phone. */
+.ai-panel:has(.da-editor) footer :is(.ai-hints,.ask-compose,.ask-model,.ask-footnote) { display:none; }
+.ai-panel:has(.da-editor) footer:not(:has(.ask-live:not(:empty))) { display:none; }
+.ai-panel:has(.da-editor) .ask-scroll { padding-block:0; }
+.ai-panel:has(.da-editor) .ask-scroll>.ask-content { margin-block:var(--ask-gap); }
+.da-editor>.da-head { position:sticky;top:0;z-index:1;background:var(--panel-surface);padding:8px 0;border-bottom:1px solid var(--card-line); }
+.da-editor :is(input,select,button) { scroll-margin-block:64px 90px; }
+
+.ai-panel .ask-card.da-changing>:not(.da-report) { display:none; }
+.da-item>details>summary { display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;color:var(--card-blue); }

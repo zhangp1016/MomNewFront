@@ -1,6 +1,6 @@
 [project]
 name = "minimom-service"
-version = "0.99.39"
+version = "0.99.54"
 description = "MiniMOM manufacturing operations and workshop service"
 requires-python = ">=3.12,<3.15"
 dependencies = [

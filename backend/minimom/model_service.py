@@ -33,6 +33,7 @@ class Candidate(Input):
     keyAction: Literal["keep", "replace", "clear"]
     apiKey: SecretStr | None = None
     external: bool = False
+    analysis: bool = False
     perMinute: Annotated[int, Field(ge=1, le=60)]
     daily: Annotated[int, Field(ge=1, le=10000)]
 
@@ -94,6 +95,7 @@ def destinations(cfg):
 
 def configured(cfg, opts, secret):
     mode = opts["mode"]
+    ensure(not opts.get("analysis") or mode == "intranet", "model_consent", 422)
     if mode == "deepseek":
         ensure(cfg.ai_allow_external and opts["external"], "external_disabled", 403)
         ensure(not opts["url"] and secret.get_secret_value(), "model_key_required", 422)
@@ -146,6 +148,7 @@ def off(cfg):
         "model": "",
         "hasKey": False,
         "external": False,
+        "analysis": False,
         "perMinute": cfg.ai_per_minute,
         "daily": cfg.ai_daily,
     }
@@ -153,7 +156,7 @@ def off(cfg):
 
 async def options(db, cfg, factory, row):
     if row:
-        return {field: row.options[field] for field in off(cfg)}
+        return {field: row.options.get(field, default) for field, default in off(cfg).items()}
     if await environment(db, cfg, factory):
         return {
             **off(cfg),
@@ -207,6 +210,9 @@ async def capability(request, actor, db=None):
     data = expose(cfg, actor)
     if data.get("optIn") and version != "environment":
         data["revision"] = version
+        active = await slot(db, actor.workshop_id)
+        if cfg.ai_mode == "intranet" and active and active.id == version and active.options.get("analysis"):
+            data["analysis"] = True
     return data
 
 

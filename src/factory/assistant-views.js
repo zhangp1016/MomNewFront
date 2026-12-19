@@ -1,5 +1,7 @@
 import {esc,icon} from './ui.js';
 import {resultCard} from '../assistant/surface.js';
+import {planBody,reviewBody} from './decision-plan.js';
+import {reportBody} from './decision-reports.js';
 import {suggested} from './assistant-actions.js';
 
 export const control=(name,symbol,label,full=false)=>`<button type="button" data-${name} title="${label}" aria-label="${label}">${icon(symbol)}${full?'<span>'+label+'</span>':''}</button>`;
@@ -22,6 +24,7 @@ export const time=(seconds,zone,short=false)=>new Intl.DateTimeFormat('zh-CN',{t
 function contextual(actions,anchor){
   const byStation=anchor.stationId&&{
     stations:['核对本机采集','这台设备采集正常吗？','查看当前工位的信号质量与最近采样'],
+    risk:['本机影响订单','这台设备影响哪些订单？','区分当前工序、后续等待和交付影响'],
     tasks:['本机现场任务','这台设备有哪些现场任务？','查看当前工位的未完成工序'],
     readiness:['本机备料','这台设备有哪些备料缺口？','核对当前工位的工序需求与库存']
   };
@@ -71,7 +74,14 @@ export function conversation(turns,live,zone,busyQuestion){
     ${previous.map((t,i)=>inert(t,i,zone)).join('')}</details>`:'';
   if(busyQuestion)return past+bubble(busyQuestion)+'<div class="ask-loading">'+icon('clock')+'正在核对记录…</div>';
   const last=turns.at(-1);
-  return past+(live?bubble(last.question)+resultCard(live):inert(last,turns.length-1,zone));
+  if(!live)return past+inert(last,turns.length-1,zone);
+  let card;
+  if(live.plan?.edit||live.plan?.modified)card='<article class="ask-card"><div class="da-report">'+planBody(live)+'</div></article>';
+  else if(live.report||live.plan||live.review){
+    const body=live.report?reportBody(live):'<div class="da-report">'+(live.plan?planBody(live):reviewBody(live))+'</div>';
+    card=resultCard({...live,rows:[],links:[]}).replace('</article>',()=>body+'</article>');
+  }else card=resultCard(live);
+  return past+bubble(last.question)+card;
 }
 
 export function draftFields(link){

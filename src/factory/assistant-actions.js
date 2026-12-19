@@ -1,7 +1,14 @@
 import {mentions} from '../assistant/answers.js';
 
+export const isDraft=q=>/订单草稿|再开(?:一|1)单|返单|(?:预填|创建|新增|登记|新建|(?<!打)开)(?:一?[个张份笔])?(?:新)?订单/.test(q);
+
 // Action names are stable preference keys. A pin changes ordering, never authorization.
 const catalog=[
+  ['today','truck','今日交付','今天到期的订单，能交多少，还卡在哪？','分清可交、待检与交接，另列已逾期'],
+  ['brief','chart','生产简报','查看生产简报','对照两天净报工与交付，按岗位核对卡点'],
+  ['compare','process','比较安排','查看交付试算与方案比较','核对工时、插单、备选工位与分批交付'],
+  ['review','history','决策复盘','查看决策复盘','对照历史试算、当时选择与实际交付'],
+  ['risk','alert','交付风险','为什么有交付风险？','核对交期、人工预计与还需落实的条件'],
   ['delivery','truck','核对可交量','当前订单按图版可交多少件？','按明细与图版核算已放行、已交和可交数量'],
   ['inspection','shield','查看待检批次','哪些批次待判定或待放行？','区分待检、待放行与冻结'],
   ['draft','plus','预填新订单','预填订单草稿','带入客户和产品，交由本人核对保存'],
@@ -16,7 +23,12 @@ const catalog=[
 
 export function actionsFor({p,d}){
   const can=right=>p.grants.includes(right);
+  const reports=['orders.detail','orders.read','tasks.read'].every(can);
+  const planning=reports&&d.factory?.factoryWide&&!d.factory?.areaId&&p.stationIds===null&&
+    ['orders.plan','audit.read','versions.review'].some(can);
   const visible={
+    compare:planning,review:planning,
+    today:reports,brief:reports,risk:reports,
     delivery:can('orders.detail'),orders:can('orders.read'),
     inspection:can('quality.decide')||can('orders.detail'),
     draft:can('orders.plan')&&p.stationIds===null&&!!(d.productCatalog?.active??d.products?.length),
@@ -38,12 +50,12 @@ export function pageAnchor({d,s,orderId}){
 }
 
 export function suggested(actions,{view,pins=[],anchor={},last='',limit=4}){
-  const preferred=anchor.orderId?['delivery','inspection','draft','orders']:
-    anchor.productId?['impact','draft','readiness']:anchor.stationId?['stations','tasks','readiness']:
-    ({orders:['orders','draft','inspection'],resources:['readiness','models'],products:['impact','draft','models'],
+  const preferred=anchor.orderId?['delivery','inspection','draft','compare']:
+    anchor.productId?['impact','draft','readiness']:anchor.stationId?['stations','risk','tasks','readiness']:
+    ({orders:['today','risk','draft','compare','orders'],resources:['readiness','models'],products:['impact','draft','models'],
       tasks:['tasks','transfers','inspection','readiness'],quality:['inspection','tasks'],transfers:['transfers','tasks'],
-      workshop:['stations','transfers','tasks','orders'],factory:['orders','transfers','stations'],monitor:['stations','tasks']})[view]||[];
-  const next=({delivery:['inspection','draft'],inspection:['delivery','draft'],readiness:['tasks','models'],
+      workshop:['today','brief','stations','tasks'],factory:['today','brief','risk','stations'],monitor:['stations','tasks']})[view]||[];
+  const next=({today:['compare','brief'],brief:['today','risk'],risk:['compare','today'],compare:['review','risk'],review:['compare','today'],delivery:['inspection','draft'],inspection:['delivery','draft'],readiness:['tasks','models'],
     tasks:['readiness','inspection'],impact:['draft','models'],orders:['inspection','tasks'],stations:['tasks','readiness']})[last]||[];
   const order=[...new Set([...next,...pins,...preferred,'orders','tasks','stations','readiness','models',...actions.map(a=>a.id)])];
   return order.map(id=>actions.find(a=>a.id===id)).filter(a=>a&&a.id!==last&&
@@ -56,7 +68,7 @@ export function explicitTarget(d,q){
   const stations=(d.stations||[]).filter(s=>mentions(q,s.code));
   if(/换版|产品|再开一单/.test(q)&&products.length===1&&!rows.length)
     return {productId:products[0].id,objectCode:products[0].code,drawing:products[0].currentDrawing||''};
-  if(/工位|设备|机床|能接|采集/.test(q)&&stations.length===1)
+  if(/工位|设备|机床|能接|采集|影响.*订单|待检.*多少/.test(q)&&stations.length===1&&!rows.length)
     return {stationId:stations[0].id,objectCode:stations[0].code};
   if(rows.length===1)return {orderId:rows[0].id,objectCode:rows[0].orderNo};
   return null;

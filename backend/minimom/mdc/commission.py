@@ -15,7 +15,7 @@ from sqlalchemy import select, text
 from ..config import BACKEND
 from ..db import Database
 from ..factory.access import resolve
-from ..factory.commands import Envelope
+from ..factory.commands import Envelope, ModelUpload
 from ..factory.context import Job
 from ..factory.fields import ensure
 from ..factory.tables import Account, Area, Change, Line, MachineChannel, SceneModel, Task, Workspace
@@ -67,35 +67,41 @@ async def local_admin(db, factory, login):
 
 
 class Commission:
-    """Apply audited domain commands, keeping each newly issued key out of the audit trail."""
+    """Apply local setup commands, keeping binary data and keys out of the audit trail."""
 
-    def __init__(self, db, actor, space):
+    def __init__(self, db, actor, space, *, label="模拟联调"):
         self.db, self.actor, self.space = db, actor, space
+        self.label = label
         self.keys = {}
 
     async def __call__(self, kind, **fields):
         db, actor, space = self.db, self.actor, self.space
         factory = actor.workshop_id
         nonce = uuid4().hex
-        msg = Envelope.model_validate(
+        envelope = ModelUpload if kind == "appearance.upload" else Envelope
+        msg = envelope.model_validate(
             dict(revision=space.revision, nonce=nonce, command={"kind": kind, **fields})
         )
         action = msg.command
         actor.require(action.right, factory)
         space.revision += 1
         entity, description = await action.execute(Job(db, actor, space.revision))
+        digest = hashlib.sha256(action.model_dump_json().encode())
+        if isinstance(msg, ModelUpload):
+            digest.update(action.content)
         db.add(
             Change(
                 workshop_id=factory,
                 revision=space.revision,
                 nonce=nonce,
-                fingerprint=hashlib.sha256(action.model_dump_json().encode()).hexdigest(),
+                fingerprint=digest.hexdigest(),
                 actor_id=actor.person_id,
                 actor_name=actor.name,
                 action=kind,
                 entity_id=entity,
-                description=("模拟联调 · " + description)[:400],
-                request_id="lab-" + nonce,
+                description=(self.label + " · " + description)[:400],
+                request_id=("setup-" if isinstance(msg, ModelUpload) or self.label != "模拟联调" else "lab-")
+                + nonce,
             )
         )
         if kind == "device.open":

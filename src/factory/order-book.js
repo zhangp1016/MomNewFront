@@ -1,3 +1,4 @@
+import {checkpoint,focusLine} from './fulfillment-focus.js';
 import {orderChoice} from './product-picker.js';
 import {orderStates} from '../services/order-query.js';
 import {history,orderChanges} from './adjustments.js';
@@ -36,6 +37,12 @@ export function nextStep(d,o){
   const lines=o.items||[];
   const lots=lines.flatMap(l=>l.batches);
   if(o.deliveredOn)return ['订单已交付','shipping'];
+  if(o.attention){
+    const a=o.attention;
+    const page=({technical:'plan',unplanned:'plan',replace:'plan',conflict:'plan',ship:'shipping',correction:'shipping',
+      inspect:'quality',return:'quality',frozen:'quality',release:'quality'})[a.code]||'run';
+    if(a.code!=='unplanned'||!lines.some(l=>balance(l)&&!effectiveVersions(d,l.productId).length))return [a.next,page];
+  }
   if(lots.some(b=>b.technicalHold))return ['核对技术暂停原因','plan'];
   if(lots.some(b=>b.tasks.some(t=>t.state==='blocked')))return ['跟进暂停的工序','run'];
   if(lots.some(b=>b.frozen||b.hold||b.good>b.frozen+b.released))return ['处理检验、冻结或放行','quality'];
@@ -58,8 +65,9 @@ export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
   const reference=l=>!balance(l)&&l.batches.length===1?batchFiles(ctx,l,l.batches[0])||linked(l):
     l.batches.length?link('book-tab','分批查图','prepare'):linked(l);
   const arrange=l=>plan&&balance(l)>0&&effectiveVersions(d,l.productId).some(v=>canForSteps(ctx,v.operations,'orders.plan'))&&primary('batch.dispatch','下达批次',l.id);
-  const summary=()=>panel('clipboard','履约进度',strip(['要求交期',o.due],['预计交付',scheduled.forecast,scheduled.forecast>o.due?'danger':''],
+  const summary=()=>panel('clipboard','履约进度',strip(['要求交期',o.due],['人工预计交付',scheduled.forecast,scheduled.forecast>o.due?'danger':''],
     ['订单数量',o.quantity+' 件'],['欠交',o.quantity-o.shipped+' 件',o.quantity>o.shipped?'warn':''],['合格',o.good+' 件','info'],['已交付',o.shipped+' 件'],['可交付',all.reduce((n,{b})=>n+b.available,0)+' 件'])+
+    (o.attention?row('优先核对',focusLine(o.attention))+row('岗位 / 复核节点',o.attention.role+' · '+checkpoint(o.attention)):'')+
     bar(tag(orderStates[o.state],'info'),...o.risks.map(r=>tag(r.label,['blocked','overdue','hold'].includes(r.code)?'danger':'warn'))),link('book-tab','下一步 · '+next,page))+
     grid(panel('history','计划与实绩',row('客户单号',o.reference)+row('登记日期',o.registeredOn)+row('计划开工',scheduled.planStart)+row('计划完工',scheduled.planEnd)+
       row('实际开工',scheduled.actualStart)+row('实际完工',scheduled.actualEnd)+row('交付完成',o.deliveredOn)+row('计划维护人',o.planner)+(o.note?hint(o.note):'')+orderChanges(o,ctx,plan,batchStarted),edit||''),

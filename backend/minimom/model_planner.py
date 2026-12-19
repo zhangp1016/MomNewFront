@@ -105,6 +105,24 @@ class ChatPlanner:
             "stream": False,
             "max_tokens": 128,
         }
+        choices = await self.complete(payload)
+        # Ignore generated prose. A proposal cannot select an order or supply any parameters.
+        if (
+            not isinstance(choices, list)
+            or len(choices) != 1
+            or choices[0].get("finish_reason") != "tool_calls"
+        ):
+            raise ValueError("No unique choice")
+        calls = choices[0]["message"]["tool_calls"]
+        if not isinstance(calls, list) or len(calls) != 1 or calls[0]["type"] != "function":
+            raise ValueError("No unique function")
+        call = calls[0]["function"]
+        if call["name"] not in allowed or json.loads(call["arguments"]) != {}:
+            raise ValueError("Invalid proposal")
+        step = Proposal(operation=call["name"], order_id=order_id if call["name"] == "orderDetail" else None)
+        return step.model_dump(exclude_none=True)
+
+    async def complete(self, payload):
         key = self.settings.ai_key.get_secret_value()
         headers = {"Accept-Encoding": "identity"}
         if key:
@@ -129,22 +147,7 @@ class ChatPlanner:
                     if len(body) + len(chunk) > 32768:
                         raise ValueError("Model response too large")
                     body.extend(chunk)
-        # Ignore all generated prose. A proposal cannot select an order or supply ANY parameters.
-        choices = json.loads(body)["choices"]
-        if (
-            not isinstance(choices, list)
-            or len(choices) != 1
-            or choices[0].get("finish_reason") != "tool_calls"
-        ):
-            raise ValueError("No unique choice")
-        calls = choices[0]["message"]["tool_calls"]
-        if not isinstance(calls, list) or len(calls) != 1 or calls[0]["type"] != "function":
-            raise ValueError("No unique function")
-        call = calls[0]["function"]
-        if call["name"] not in allowed or json.loads(call["arguments"]) != {}:
-            raise ValueError("Invalid proposal")
-        step = Proposal(operation=call["name"], order_id=order_id if call["name"] == "orderDetail" else None)
-        return step.model_dump(exclude_none=True)
+        return json.loads(body)["choices"]
 
 
 def create(settings):

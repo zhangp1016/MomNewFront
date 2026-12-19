@@ -13,8 +13,9 @@ export async function mockService(env){
     for await(const part of req)body+=part;
     calls.push({body,authorized:req.headers.authorization==='Bearer '+key});
     res.writeHead(calls.at(-1).authorized?200:401,{'Content-Type':'application/json'});
+    const analysis=JSON.parse(body).tools?.[0]?.function?.name==='briefing';
     res.end(JSON.stringify({choices:[{finish_reason:'tool_calls',message:{tool_calls:[{type:'function',
-      function:{name:'listStations',arguments:'{}'}}]}}]}));
+      function:analysis?{name:'briefing',arguments:JSON.stringify({priorities:[{id:0,reason:'核实'}]})}:{name:'listStations',arguments:'{}'}}]}}]}));
   });
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -93,7 +94,8 @@ async function verify({page,q,view,click,snap},calls,key){
   await panel.locator('[data-temp]').check();
   const length=requests.filter(x=>x==='history/turn').length;
   await ask('异常订单按交期排',/异常订单/);
-  await ask('哪些订单有交付风险？',/交期关注/);
+  await ask('哪些订单有交付风险？',/交付风险/);
+  await panel.locator('.da-report').waitFor();
   await close();await panel.locator('[data-cancel]').click();
   await close();await panel.locator('[data-confirm]').click();
   await panel.waitFor({state:'hidden'});
@@ -111,6 +113,8 @@ async function verify({page,q,view,click,snap},calls,key){
   assert.ok(await settings.locator('[type=submit]').isDisabled());
   await settings.locator('[name=mode][value=intranet]').check();
   await settings.locator('[name=model]').fill('local-test');
+  assert.ok(!await settings.locator('[name=analysis]').isChecked());
+  await settings.locator('[name=analysis]').check();
   await settings.locator('[name=keyAction]').selectOption('replace');
   await settings.locator('[name=apiKey]').fill(key);
   await settings.locator('[type=submit]').click();
@@ -139,6 +143,21 @@ async function verify({page,q,view,click,snap},calls,key){
   await open();await ask('SO-017 A 图能再交 12 件吗？',/还差 12 件/);
   await fits(panel,'assistant mobile fit');
   await snap('117-assistant-mobile');
+  await ask('SO-017 交付试算',/比较条件/);
+  await panel.locator('[data-intranet]').click();
+  await panel.locator('[data-cancel]').click();
+  assert.equal(calls.length,2);
+  await panel.locator('[data-intranet]').click();
+  await panel.locator('[data-confirm]').click();
+  await panel.getByText('内网建议 · 已按本次试算核对').waitFor();
+  assert.equal(calls.length,3);
+  assert.doesNotMatch(calls[2].body,/启航|CNC|B-008|SO-017|LOT-08|交付试算/);
+  await ask('SO-017 交付风险',/订单依据/);
+  await panel.locator('[data-intranet]').click();
+  await panel.locator('[data-confirm]').click();
+  await panel.getByText('内网建议 · 引用已核对').waitFor();
+  assert.equal(calls.length,4);
+  assert.doesNotMatch(calls[3].body,/启航|CNC|B-008|SO-017|LOT-08|交付风险/);
   await close();await panel.locator('[data-confirm]').click();
   await settingsOpen();await settings.locator('[data-tab=service]').click();
   await settings.locator('[data-disable]').waitFor();
@@ -152,5 +171,7 @@ async function verify({page,q,view,click,snap},calls,key){
   await open();
   await panel.locator('[data-temp]:checked').waitFor();
   assert.ok(!await panel.locator('.ask-model input').isVisible());
-  assert.equal(calls.length,2);
+  await ask('SO-017 交付试算',/比较条件/);
+  assert.equal(await panel.locator('[data-intranet]').count(),0);
+  assert.equal(calls.length,4);
 }

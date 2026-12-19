@@ -1,3 +1,4 @@
+import {orderImpact,sampleBoundary} from './fulfillment-focus.js';
 import {heading,modelPanel,taskPanel,telemetryPanel} from '../monitor/overview.js';
 import {modelLabel,usesWholeModel} from './appearance-data.js';
 import {analysisDock,monitorTabs,stationTabs} from '../monitor/dock.js';
@@ -21,6 +22,8 @@ function jobOptions(ctx,info,options){
   const {task,order,manual,transfer,work,station}=info;
   const noTasks=!ctx.can('tasks.read');
   const operation=operationOf(info);
+  const impact=orderImpact(order,task);
+  const sampling=sampleBoundary(station,task,info.channel);
   const route=task?ctx.d.tasks.filter(t=>t.batchId===task.batchId).sort((a,b)=>a.step-b.step)
     .map(t=>t.id===task.id?operation:{name:t.name,state:workStatus(t),done:t.done}):[];
   const batchPicker=work.length+(task?.state==='completed'?1:0)<2?'':`<dt><label for="monitor-batch">生产批次</label></dt>
@@ -34,7 +37,7 @@ function jobOptions(ctx,info,options){
       [info.channel.adapter.protocol,info.asset?.code].filter(Boolean).join(' · '):stationSource(ctx,info),
     jobLabel:manual?'检验任务':'生产任务',routeLabel:order?'工序路线':'可见工序',
     orderLink:orderAction(info,true)||(task?`<small>${esc(task.orderNo)}</small>`:''),
-    taskLinks:task?occupation(info)+(info.channel?hint('采样属于当前设备，不作为本批加工凭据。'):'')+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
+    taskLinks:task?occupation(info)+(impact?hint(impact):'')+(sampling?hint(sampling):'')+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
     idle:idleLabel(ctx),idleHint:noTasks?'仅显示授权范围内的工位资料。':'任务下达后显示工序与订单进度',
     selected:options.tab==='trend'&&options.analysis!=='efficiency'?options.metrics:[],
     reports:manual?recordsOf(info).filter(r=>r.kind==='report'):[],
