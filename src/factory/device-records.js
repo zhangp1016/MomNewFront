@@ -1,3 +1,4 @@
+import {issued} from './program-history.js';
 import {cell,head,facts,link as gotoTab} from '../monitor/sections.js';
 import {bar,btn,esc,icon,link,lookup,tag,when} from './ui.js';
 import {coverage,monitorKinds,signalLabel,sampleText,timeLabel} from './measurements.js';
@@ -79,7 +80,6 @@ export function guardPanel(ctx,info){
       ${archived.map(r=>incident(ctx,info,r)).join('')}</details>`:'');
 }
 
-const issued={prepared:'待取件',retrieved:'已提供取件',received:'已人工签收',matched:'回传一致',different:'回传有差异',reviewed:'差异已复核',revoked:'已撤销'};
 const active=['prepared','retrieved','received'];
 export function programEvidence(ctx,info){
   if(!ctx.can('programs.receive'))return [['直接传输',null,'无传输记录'],['机床回读',null,'无回读证据']];

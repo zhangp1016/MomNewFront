@@ -63,17 +63,23 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await view('products');await click('product.save');
   await edit({code:'B-008',name:'精密阀体',categoryId:'箱体类零件 / 液压阀块',material:'铝合金',customer:'启航精密',drawingNo:'DWG-08'});
   await click('file.upload');
+  await q('form [name=type]').selectOption('process');
   await q('[name=file]').setInputFiles({name:'阀体加工说明.txt',mimeType:'text/plain',buffer:Buffer.from('A.1')});
   await edit({version:'A.1'});
   await click('file.upload');
   await q('form [name=type]').selectOption('program');
   await q('[name=file]').setInputFiles({name:'B-008-OP10.NC',mimeType:'text/plain',buffer:Buffer.from('(work instruction sample)')});
   await edit({version:'V1.0'});
-  await click('version.new');
-  for(const file of await q('[name=files]').all())await file.check();
-  await q('[data-op] label').filter({hasText:'B-008-OP10.NC'}).locator('[name=stepFiles]').check();
+  await click('arc-mode','','steps');await click('version.new');
+  for(const [target,file] of [['.rt-common','阀体加工说明.txt'],['[data-op]','B-008-OP10.NC']]){
+    const section=q(target);
+    await section.locator('[data-rt=choose]').click();
+    await section.locator('[data-rt=use]').filter({hasText:file}).click();
+    await section.locator('[data-rt=close]').click();
+  }
+  await q('[data-op] .rt-conditions summary').click();
   await q('[data-op] [name=requires][value=program]').check();
-  await click('add-op','.fx-modal');
+  await q('[data-rt=add]').click();
   for(const [i,name,code] of [[0,'精铣','CNC-02'],[1,'终检','QC-01']]){
     const op=q('[data-op]').nth(i);
     await op.locator('[name=step]').fill(name);

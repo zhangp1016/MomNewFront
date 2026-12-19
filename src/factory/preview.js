@@ -1,5 +1,68 @@
 import {previewPage} from './api.js';
-import {bar,btn,esc,hint,lookup} from './ui.js';
+import {bar,btn,esc,hint,lookup,previewable} from './ui.js';
+
+export function canPreview({can},file){
+  if(!can('documents.read')||!can('engineering.read'))return false;
+  return previewable(file)||(file.kind==='program'&&can('documents.download')&&
+    /\.(nc|cnc|mpf|spf|tap|gcode|txt)$/i.test(file.name));
+}
+
+function content(paper,result,alt){
+  const node=document.createElement(result.image?'img':'pre');
+  if(result.image){
+    node.src='data:image/jpeg;base64,'+result.image;
+    node.alt=alt;
+  }else node.textContent=result.text;
+  paper.replaceChildren(node);
+  paper.scrollTo(0,0);
+}
+
+// The preview endpoint checks the original, scope and file hash for every page.
+// Keep both sides of a comparison independent and stop work when leaving a record.
+export function mountPreviews({d,p},root,handle){
+  const scope=new AbortController();
+  for(const panel of root.querySelectorAll('[data-arc-preview]')){
+    const id=panel.dataset.arcPreview;
+    const file=d.products?.flatMap(item=>item.files).find(f=>f.id===id);
+    if(!file)continue;
+    const holder=panel.closest('details');
+    const load=()=>{
+      if(holder&&!holder.open)return;
+      holder?.removeEventListener('toggle',load);
+      panel.innerHTML=`<div class="pa-content"></div><div class="pa-pager" hidden>
+        <button type="button" class="ui-secondary">上一页</button><span></span><button type="button" class="ui-secondary">下一页</button></div>`;
+      const [paper,pager]=panel.children;
+      const [prev,label,next]=pager.children;
+      let page=1,total=1;
+      async function show(n){
+        prev.disabled=next.disabled=true;
+        paper.innerHTML=hint('正在读取原件…');
+        try{
+          const result=await previewPage(p,id,'',n,scope.signal);
+          if(scope.signal.aborted||!panel.isConnected)return;
+          page=n;
+          total=result.pages;
+          content(paper,result,file.name+' · 第 '+page+' 页');
+          pager.hidden=total<2;
+          label.textContent=page+' / '+total;
+        }catch(error){
+          if(scope.signal.aborted)return;
+          if(error.status===401||error.code==='scope_changed')return handle(error);
+          paper.innerHTML=hint(error.message);
+        }finally{
+          prev.disabled=page<=1;
+          next.disabled=page>=total;
+        }
+      }
+      prev.onclick=()=>show(page-1);
+      next.onclick=()=>show(page+1);
+      show(1);
+    };
+    if(holder)holder.addEventListener('toggle',load,{signal:scope.signal});
+    load();
+  }
+  return ()=>scope.abort();
+}
 
 export function openDocument({d,p},id,taskId,handle){
   const task=lookup(d.tasks,taskId);
@@ -32,17 +95,7 @@ export function openDocument({d,p},id,taskId,handle){
       const result=await previewPage(p,id,taskId,n,controller.signal);
       if(controller.signal.aborted||!dialog.open)return;
       page=n;pages=result.pages;
-      if(result.image){
-        const img=document.createElement('img');
-        img.src='data:image/jpeg;base64,'+result.image;
-        img.alt=file.name+' · 第 '+page+' 页';
-        paper.replaceChildren(img);
-      }else{
-        const pre=document.createElement('pre');
-        pre.textContent=result.text;
-        paper.replaceChildren(pre);
-      }
-      paper.scrollTo(0,0);
+      content(paper,result,file.name+' · 第 '+page+' 页');
     }catch(e){
       if(controller.signal.aborted)return;
       if(e.status===401||e.code==='scope_changed'){dialog.close();handle(e);return;}

@@ -12,6 +12,7 @@ from .categories import Tags, resolve_category, save_tags
 from .context import Action, Job, iso
 from .documents import check_documents, task_files
 from .fields import Code, Count, Id, Input, Name, Note, ensure
+from .files import MAX_FILE, Original, ProductFileKind, UploadFile
 from .tables import Asset, FileRevision, Manifest, Product, Resource, ResourceModel, Version
 
 
@@ -63,14 +64,13 @@ class Requirement(Input):
 
 
 class Operation(Input):
+    code: Code | None = None
+    reuseNote: Note = ""
     name: Name
     stationId: Id
     requirements: Annotated[list[Requirement], Field(max_length=30)] = []
     fileIds: Annotated[list[Id], Field(max_length=80)] = []
-    requiredTypes: Annotated[
-        list[Literal["drawing", "program", "route", "fixture", "inspection", "process", "part", "image"]],
-        Field(max_length=8),
-    ] = []
+    requiredTypes: Annotated[list[ProductFileKind], Field(max_length=8)] = []
 
 
 async def validate_route(job: Job, operations: list[dict]):
@@ -99,10 +99,14 @@ class SaveVersion(Action):
     version: Code
     drawing: Name
     requiresSign: bool = False
+    note: Note = ""
     operations: Annotated[list[Operation], Field(min_length=1, max_length=50)]
     fileIds: Annotated[list[Id], Field(max_length=80)] = []
 
     async def execute(self, job: Job):
+        return await self.save_draft(job)
+
+    async def save_draft(self, job: Job, uploaded: frozenset[str] = frozenset()):
         product = await job.get(Product, self.productId)
         ensure(product.active, "product_disabled")
         if self.id:
@@ -129,10 +133,18 @@ class SaveVersion(Action):
         ensure(len(selected) <= 80, "too_many_files", 422)
         for fid in selected:
             doc = await job.get(FileRevision, fid)
-            ensure(doc.product_id == product.id and job.actor.can_view_file(fid), "file_denied", 403)
+            ensure(
+                doc.product_id == product.id and (fid in uploaded or job.actor.can_view_file(fid)),
+                "file_denied",
+                403,
+            )
             ensure(doc.kind != "program" or fid not in self.fileIds, "program_scope")
         route = []
-        for step in self.operations:
+        codes = set()
+        for position, step in enumerate(self.operations, 1):
+            code = step.code or f"OP{position * 10}"
+            ensure(code.casefold() not in codes, "duplicate_operation", 422)
+            codes.add(code.casefold())
             await job.station(step.stationId)
             requirements = []
             seen = set()
@@ -157,6 +169,8 @@ class SaveVersion(Action):
             route.append(
                 {
                     "id": key(),
+                    "code": code,
+                    "reuseNote": step.reuseNote,
                     "name": step.name,
                     "stationId": step.stationId,
                     "requirements": requirements,
@@ -171,9 +185,47 @@ class SaveVersion(Action):
         version.operations = route
         version.state = "draft"
         version.author_id = job.actor.person_id
-        version.decisions = [*version.decisions, decision(job, "draft", "")]
+        version.decisions = [*version.decisions, decision(job, "draft", self.note)]
         await job.put(version)
         return version.id, f"{product.code} · {version.version} · 保存工艺草稿"
+
+
+class DraftOriginal(Original):
+    """Null targets common files. An operation is a zero-based slot in this request only."""
+
+    type: ProductFileKind
+    operation: Annotated[int, Field(ge=0, lt=50)] | None = None
+
+
+class UploadVersion(SaveVersion):
+    kind: Literal["version.upload"]
+    uploads: Annotated[list[DraftOriginal], Field(min_length=1, max_length=80)]
+
+    async def execute(self, job: Job):
+        # One nonce, one revision and one transaction. Never grant access to an
+        # arbitrary supplied file just because the draft includes a new upload.
+        job.require("drawings.receive")
+        job.require("documents.read")
+        ensure(
+            all(u.operation is None or u.operation < len(self.operations) for u in self.uploads),
+            "invalid_operation",
+            422,
+        )
+        draft = self.model_copy(deep=True)
+        fresh = set()
+        total = 0
+        for item in self.uploads:
+            cmd = UploadFile(
+                kind="file.upload", productId=self.productId, **item.model_dump(exclude={"operation"})
+            )
+            fid, _ = await cmd.execute(job)
+            fresh.add(fid)
+            total += (await job.get(FileRevision, fid)).size
+            ensure(total <= MAX_FILE, "draft_size", 413)
+            target = draft.fileIds if item.operation is None else draft.operations[item.operation].fileIds
+            target.append(fid)
+        entity, label = await draft.save_draft(job, frozenset(fresh))
+        return entity, f"{label} · 新增 {len(fresh)} 份原件"
 
 
 TRANSITIONS = {

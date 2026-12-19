@@ -190,7 +190,10 @@ async def test_docs_by_operation_and_granted_preview(workbench):
         tid = state["tasks"][0]["id"]
         await write(user, "task.act", action="claim", id=tid)
         await me(user)
-        assert {f["id"] for f in (await workspace(user))["tasks"][0]["files"]} == set(files[:2])
+        task = (await workspace(user))["tasks"][0]
+        assert task["operationCode"] == "OP10"
+        assert {f["id"]: f["scope"] for f in task["files"]} == {files[0]: "common", files[1]: "operation"}
+        await checked(user.get(SHOP + "/files/" + files[1] + "/preview/1"), 403)
 
         def preview(fid):
             return user.get(SHOP + "/files/" + fid + "/preview/1?taskId=" + tid)
@@ -484,3 +487,119 @@ async def test_delivery_split_by_drawing_and_future_batches(workbench):
     }
     assert await write(a, "delivery.create", **delivery, quantity=10, expected=409) == "duplicate_record"
     assert (await workspace(a))["orders"][0]["shipped"] == 20
+
+
+async def test_route_draft_with_originals_is_atomic_scoped_and_replayable(workbench):
+    app, a = workbench
+    station = await write(a, "station.save", **STATION)
+    product = await write(a, "product.save", **PRODUCT)
+    step = dict(code="OP20", name="精车", stationId=station, requiredTypes=["program", "drawing", "process"])
+    doc = dict(type="drawing", name="轴套.pdf", version="A", content=encode(b"training"))
+    card = dict(
+        type="process", name="工艺卡.docx", version="C", operation=0, content=encode(b"external card")
+    )
+    nc = dict(type="program", name="OP20.nc", version="P4", operation=0, content=encode(b"sample <text>"))
+    draft = dict(productId=product, version="A.1", drawing="A", operations=[step], note="用户提供文件")
+    original = await workspace(a)
+    for uploads, expected, status in [
+        ([doc, {**card, "operation": 1}], "invalid_operation", 422),
+        ([doc, {**nc, "operation": None}], "program_scope", 409),
+        ([doc, {**card, "name": "/bad"}], "invalid_name", 422),
+        ([doc, {**card, "content": "***!"}], "invalid_file", 422),
+    ]:
+        assert await write(a, "version.upload", **draft, uploads=uploads, expected=status) == expected
+        after = await workspace(a)
+        assert after["revision"] == original["revision"] and not after["versions"]
+        assert not by_id(after["products"], product)["files"]
+
+    bad = {**draft, "operations": [step, {**step, "code": "op20"}]}
+    assert await write(a, "version.upload", **bad, uploads=[doc], expected=422) == "duplicate_operation"
+    nonce = uuid4().hex
+    command = dict(**draft, uploads=[doc, card, nc], nonce=nonce, revision=(await workspace(a))["revision"])
+    vid = await write(a, "version.upload", **command)
+    await me(a)
+    assert await write(a, "version.upload", **command) == vid
+    state = await workspace(a)
+    assert state["revision"] == command["revision"] + 1
+    files = {f["kind"]: f for f in by_id(state["products"], product)["files"]}
+    assert len(files) == 3
+    version = by_id(state["versions"], vid)
+    assert version["commonFileIds"] == [files["drawing"]["id"]]
+    assert version["operations"][0]["code"] == "OP20"
+    assert version["operations"][0]["fileIds"] == [files["process"]["id"], files["program"]["id"]]
+    assert version["decisions"][-1]["note"] == draft["note"]
+    endpoint = SHOP + "/files/" + files["program"]["id"] + "/preview/1"
+    assert (await checked(a.get(endpoint)))["text"] == "sample <text>"
+    await checked(a.get(endpoint + "?taskId=unrelated"), 404)
+    async with http(app) as reader:
+        # Planners can see file metadata but may not read NC text or configure routes.
+        await person(app, a, reader, ["planner"])
+        assert await write(reader, "version.upload", **draft, uploads=[doc], expected=403) == "access_denied"
+        assert files["program"]["id"] in {
+            f["id"] for f in by_id((await workspace(reader))["products"], product)["files"]
+        }
+        await checked(reader.get(endpoint), 403)
+    assert (await a.get(SHOP + "/files/" + files["process"]["id"])).content == b"external card"
+    for action in ("submit", "approve", "publish"):
+        await write(a, "version.decide", id=vid, action=action)
+    assert (
+        await write(a, "version.upload", id=vid, **draft, uploads=[dict(card, version="D")], expected=409)
+        == "version_locked"
+    )
+    assert len(by_id((await workspace(a))["products"], product)["files"]) == 3
+
+
+async def test_drawing_change_requires_rechecking_nc_and_inspection_and_preserves_batch(workbench):
+    _, a = workbench
+    sid = await write(a, "station.save", **STATION)
+    pid = await write(a, "product.save", **PRODUCT)
+    files = []
+    for kind, name, rev in [
+        ("drawing", "part.txt", "A"),
+        ("drawing", "part.txt", "B"),
+        ("program", "original.nc", "3"),
+        ("inspection", "check.pdf", "4"),
+    ]:
+        files.append(
+            await write(
+                a,
+                "file.upload",
+                productId=pid,
+                type=kind,
+                name=name,
+                version=rev,
+                content=encode((name + rev).encode()),
+            )
+        )
+        await me(a)
+    first, changed, program, check = files
+    op = dict(code="OP10", name="车削", stationId=sid, fileIds=[program], requiredTypes=["program"])
+    qc = dict(code="OP30", name="检验", stationId=sid, fileIds=[check], requiredTypes=["inspection"])
+    before = await publish(a, pid, "A", [op, qc], [first])
+    line = await order_line(a, pid, 6)
+    await write(a, "batch.dispatch", lineId=line, versionId=before, quantity=2, number="LOT-A")
+    draft = dict(productId=pid, version="B.1", drawing="B", operations=[op, qc])
+    after = await write(a, "version.save", **draft, fileIds=[first])
+    assert await write(a, "version.decide", id=after, action="submit", expected=409) == "drawing_mismatch"
+    draft.update(fileIds=[changed], id=after)
+    for target in (op, qc):
+        await write(a, "version.save", **draft)
+        assert (
+            await write(a, "version.decide", id=after, action="submit", expected=409) == "reuse_confirmation"
+        )
+        target["reuseNote"] = "已核对，适用本次图版"
+    await write(a, "version.save", **draft)
+    for action in ("submit", "approve", "publish"):
+        await write(a, "version.decide", id=after, action=action)
+    await write(a, "drawing.effect", id=changed, note="客户确认新版")
+    await write(a, "batch.dispatch", lineId=line, versionId=after, quantity=4, number="LOT-B")
+    state = await workspace(a)
+    lots = state["orders"][0]["items"][0]["batches"]
+    assert {(b["versionId"], b["drawing"], b["quantity"]) for b in lots} == {
+        (before, "A", 2),
+        (after, "B", 4),
+    }
+    assert {b["packageId"] for b in lots} == {v["packageId"] for v in state["versions"]}
+    assert by_id(state["versions"], before)["commonFileIds"] == [first]
+    assert by_id(state["versions"], after)["commonFileIds"] == [changed]
+    assert all(step["reuseNote"] for step in by_id(state["versions"], after)["operations"])

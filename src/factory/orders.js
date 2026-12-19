@@ -1,6 +1,6 @@
 import {pageOf} from './operation-pages.js';
 import {adjustmentForm,cancellations,firstPending,firstTag,lotLabel,orderChanges} from './adjustments.js';
-import {balance,batchStarted,effectiveVersions,orderBook,draftBook,orderEntry,nextStep} from './order-book.js';
+import {balance,batchStarted,batchFiles,effectiveVersions,orderBook,draftBook,orderEntry,nextStep} from './order-book.js';
 export {orderLine} from './order-book.js';
 import {renderCockpit} from '../order-cockpit.js';
 import {batchReadiness,bulk,fieldCards,localAsset,prepRows,preparation,reportLimit} from './preparation.js';
@@ -78,6 +78,13 @@ export function measurement(d,batchId){
     ${select('gaugeId','量具（选填）',[['','未关联量具'],...gauges],'',true,false)}
     ${removeRow()}</div>`;
 }
+function taskDocuments(ctx,t,programLink){
+  const local=t.files.filter(f=>f.scope!=='common');
+  const common=t.files.filter(f=>f.scope==='common');
+  return (local.length?hint((t.operationCode||'本工序')+' · '+t.name)+filesHtml(ctx,local,t.id):'')+
+    (programLink||'')+(common.length?hint('共用资料')+filesHtml(ctx,common,t.id):'')+
+    (!t.files.length?hint('本任务暂无可见原件。领取任务后按工序权限查看。'):'');
+}
 function batchPanel(ctx,b,l){
   const {d,can}=ctx;
   const actions=[];
@@ -105,7 +112,7 @@ function batchPanel(ctx,b,l){
       const st=lookup(d.stations,t.stationId),label=[d.factory?.multi&&st&&areaName(d,st.areaId),t.name,t.stationCode].filter(Boolean).join(' · ');
       return `<div class="fx-pair">${can('tasks.read')&&!(b.inspectionOnly&&t===b.tasks.at(-1))?link('open-task',label,t.id):esc(label)}${taskTag(t)}</div>`;
     }).join('')+transferLink(d,b.id)+
-    bar(...actions)+`<details class="fx-history"><summary>批次追溯 · ${b.records.length} 条</summary>${ledger(b.records)}</details>`);
+    bar(batchFiles(ctx,l,b),...actions)+`<details class="fx-history"><summary>批次追溯 · ${b.records.length} 条</summary>${ledger(b.records)}</details>`);
 }
 // Point to the accountable end of an open handoff, then to the current operation.
 // Historical station links remain in the batch even when a station is retired.
@@ -143,7 +150,7 @@ function drawer(ctx,o){
         const rest=balance(l);
         const ready=effectiveVersions(d,l.productId).some(v=>canForSteps(ctx,v.operations,'orders.plan'));
         return section('process',l.productName,l.quantity+' 件',
-          row('未下达',rest+' 件')+bar(can('products.read')&&link('open-product','产品与工艺',l.productId),
+          (rest>0?row('未下达 · 尚未锁版',rest+' 件'):'')+bar(rest>0&&can('products.read')&&link('open-product','产品档案',l.productId),
           rest>0&&plan&&ready&&primary('batch.dispatch','下达批次',l.id))+
           (rest>0&&!ready&&plan?hint('当前没有可见的有效发布版本。'):'')+
           l.batches.map(b=>batchPanel(ctx,b,l)).join(''));
@@ -304,9 +311,9 @@ export function tasks(ctx){
         (mayReturn&&!u.endedAt&&!material(u)?bar(link('task.return',t.technicalHold?'提前归还':'归还或换用',t.id,u.id)):'')+
         (!material(u)&&u.endedAt?row('归还时间',when(u.endedAt)):'') )).join('')+
       (!t.requirements.length&&!t.uses.length?hint('未指定资源需求。'):'')+bar(running&&btn('task.use','领用资源',t.id,'plus')))+
-    section('drawing','随工资料',t.files.length+' 份',(t.legacyPrograms?hint('历史程序适用工序待核对，请联系工艺员。'):'')+
+    section('drawing','随工资料',t.files.length+' 份',row('本批锁定','图纸 '+t.drawing+' / 工艺 '+t.version)+(t.legacyPrograms?hint('历史程序适用工序待核对，请联系工艺员。'):'')+
       (t.requiredTypes?.length?row('必备资料',t.requiredTypes.map(k=>fileTypes[k]).join('、')):'')+
-      (programLink||'')+filesHtml({...ctx,can:right=>canAt(ctx,t.stationId,right)},t.files,t.id),running)+section('history','作业记录',t.records.length+' 条',ledger(t.records),false),
+      taskDocuments({...ctx,can:right=>canAt(ctx,t.stationId,right)},t,programLink),running)+section('history','作业记录',t.records.length+' 条',ledger(t.records),false),
     actions:bar(...actions)}};
 }
 
@@ -328,12 +335,14 @@ export function productionForm(ctx,kind,id,extra){
     const versions=effectiveVersions(d,line.productId).filter(v=>v.packageId!==b?.packageId&&canForSteps(ctx,v.operations,change?'changes.manage':'orders.plan'));
     if(!versions.length)throw Error('暂无可用的已发布工艺。');
     const rest=balance(line);
-    const version=select('versionId','工艺与图版',items(versions,v=>'工艺 '+v.version+' · 图版 '+v.drawing),'',true);
+    const choices=items(versions,v=>'工艺 '+v.version+' · 图纸 '+v.drawing+' · '+v.operations.map(op=>lookup(d.stations,op.stationId)?.code||op.stationCode).join(' → '));
+    if(choices.length>1)choices.unshift(['','有多套适用工艺，请根据工位选择']);
+    const version=select('versionId','工艺与图版',choices,'',true);
     return change?fields('切换工艺版本',kind,version+input('reason','换版原因','','text','required maxlength="120"',true)+hint('仅允许未分配且无作业记录的批次切换版本。'),id,'确认换版'):
       fields('下达生产批次',kind,input('number','批次编号','','text','required maxlength="40"')+count('quantity','下达数量 · 最多 '+rest+' 件',rest,rest)+version+
         check('firstArticle','首道工序须首件检验','yes')+
         hint('按整批流转。如需分批移交，请分次下达。工艺与图版在下达后锁定。')+
-        `<section class="fx-block fx-wide"><b>资源准备检查</b><div data-readiness>${batchReadiness(d,versions[0].id,rest)}</div></section>`,
+        `<section class="fx-block fx-wide"><b>资源准备检查</b><div data-readiness>${batchReadiness(d,choices[0][0],rest)}</div></section>`,
         '','下达批次',form=>({...data(form),firstArticle:form.elements.firstArticle.checked,lineId:id}));
   }
   if(kind==='batch.decide'){

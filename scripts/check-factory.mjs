@@ -103,7 +103,7 @@ async function verify(){
   await q('.fx-login').waitFor();
   if(process.argv.includes('--experience')){
     const {checkExperience}=await import('./check-experience.mjs');
-    await checkExperience({page,q,view,click,edit,base,snap});
+    await checkExperience({page,q,view,click,fill,edit,base,snap});
     assert.deepEqual(errors,[]);
     console.log('PASS: isolated experience, six roles, orders, private drafts, drawings, paging and mobile reports.');
     return;
@@ -202,15 +202,19 @@ async function verify(){
   await view('products');await click('product.save');
   await edit({code:'PL-10',name:'安装连接板',categoryId:'板类零件 / 连接板',material:'铝合金',customer:'启航精密',drawingNo:'DWG-10'});
   await click('file.upload');
-  await q('[name=file]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 A.1')});
-  await edit({version:'A.1'});
-  await click('version.new');
-  await q('[name=files]').check();
+  await q('[name=file]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 A')});
+  await edit({version:'A'});
+  await click('arc-mode','','steps');await click('version.new');
+  await q('.rt-common [data-rt=choose]').click();
+  await q('.rt-common [data-rt=use]').filter({hasText:'图纸.txt'}).click();
+  await q('.rt-common [data-rt=close]').click();
   await edit({version:'A.1',drawing:'A',step:'精铣'});
   for(const action of ['submit','approve','publish']){
     await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
   }
-  await q('.fx-drawer').getByText('已发布').first().waitFor();
+  await q('.pa-version').getByText('已发布').first().waitFor();
+  await click('book-tab','.fx-book-tabs','production');
+  await q('.pa-content pre').getByText('图纸 A').waitFor();
   await snap('04-product');
   await view('resources');await click('resource.save');
   await q('[name=type]').selectOption('material');
@@ -232,9 +236,14 @@ async function verify(){
   assert.equal(await q('.fx-drawer [data-do="station.save"]').count(),0);
   await delay(480);await snap('51-equipment');
   await click('open-order','.fx-drawer');
-  await click('open-product');
+  await click('open-batch-files');
+  await q('.pa-content pre').getByText('图纸 A').waitFor();
+  assert.match(await q('.pa-notice').innerText(),/L-01/);
+  await q('[data-arc-basis]').selectOption('');
   await click('version.copy');
-  await edit({version:'A.2',drawing:'B'});
+  await q('.rt-common [data-rt=replace]').click();
+  await q('.rt-common [name=original]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 B')});
+  await edit({version:'A.2',drawing:'B',uploadVersion:'B',note:'更换至客户确认的 B 图'});
   for(const action of ['submit','approve','publish']){
     await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
   }

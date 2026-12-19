@@ -111,14 +111,14 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await click('pc-view','','favorite');await ready();
   assert.equal(await q('.pc-rows tbody tr').count(),1);
   await row('P-0316').click();await q('.fx-drawer').getByText('HC-077').waitFor();
-  await q('.fx-drawer .pc-route-tags').getByText('图 B · V3').waitFor();
-  await q('.fx-drawer .pc-route-tags').getByText('V4 待审核').waitFor();
+  await q('.fx-drawer').getByText('图纸 B · 工艺 V3').waitFor();
+  await q('.fx-drawer .pa-pending').filter({hasText:'V4'}).getByText('待审核').waitFor();
   await fit('detail',1440,900);
-  await click('open-book','','product');await click('product.copy');
+  await click('open-book','','product');await q('.pa-meta summary').click();await click('product.copy');
   assert.match(await q('[name=categoryId] option:checked').innerText(),/液压阀块/);
   assert.equal(await q('.fx-modal [name=customer]').inputValue(),'');
   await edit({code:'P-3100',name:'液压阀块改型',customer:'新锐机械',drawingNo:'FK-3100',tags:'试制件、首单'});
-  await click('book-tab','.fx-book-tabs','family');
+  await q('.pa-meta[open]').waitFor();
   await q('.pc-relative').filter({hasText:'P-0316'}).waitFor();
   assert.equal(await q('.pc-relative').count(),2);
   await fit('family',1440,900);

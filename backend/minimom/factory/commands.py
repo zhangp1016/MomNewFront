@@ -23,7 +23,7 @@ from .context import Job
 from .devices import CloseChannel, OpenChannel
 from .directory import AssignStation, PersonStatus, RenameWorkshop, SavePerson, SaveStation, StationTemplate
 from .drawings import EffectiveDrawing, FileDrawing, ReceiveDrawing
-from .engineering import ArchiveSetup, SaveProduct, SaveVersion, VersionDecision
+from .engineering import ArchiveSetup, SaveProduct, SaveVersion, UploadVersion, VersionDecision
 from .exceptions import AdjustDelivery, AdjustOrder, CorrectReport, FirstArticle, Replenish
 from .fields import Input, ensure
 from .files import BinaryModel, UploadFile, UploadModel
@@ -132,7 +132,9 @@ class Download(RequestFields):
 
 
 class Upload(RequestFields):
-    command: Annotated[UploadFile | UploadModel | ReceiveDrawing | ReturnProgram, Field(discriminator="kind")]
+    command: Annotated[
+        UploadFile | UploadVersion | UploadModel | ReceiveDrawing | ReturnProgram, Field(discriminator="kind")
+    ]
 
 
 def receipt(event: Change, replay: bool = False):
@@ -205,6 +207,14 @@ async def commit(
         payload.pop("firstArticle")
     if isinstance(cmd, Disposition) and not cmd.reworkTaskId:
         payload.pop("reworkTaskId")
+    if isinstance(cmd, SaveVersion):
+        if not cmd.note:
+            payload.pop("note")
+        for op in payload["operations"]:
+            if op["code"] is None:
+                op.pop("code")
+            if not op["reuseNote"]:
+                op.pop("reuseNote")
     if isinstance(cmd, SaveProduct):
         # The previous clients omit categoryId/tags. An explicit null categoryId
         # clears a selection, whereas an absent field retains the legacy value.

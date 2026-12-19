@@ -128,11 +128,14 @@ class Original(Action):
         )
 
 
+ProductFileKind = Literal["drawing", "route", "program", "inspection", "fixture", "part", "process", "image"]
+
+
 class UploadFile(Original):
     right = "drawings.receive"
     kind: Literal["file.upload"]
     productId: Id
-    type: Literal["drawing", "route", "program", "inspection", "fixture", "part", "process", "image"]
+    type: ProductFileKind
 
     async def execute(self, job: Job):
         if self.type != "drawing":
@@ -237,7 +240,11 @@ async def preview(
             .where(FileRevision.workshop_id == workshop_id, FileRevision.id == file_id)
         )
         ensure(
-            doc and doc.kind in {"drawing", "inspection", "route", "fixture", "process", "image"},
+            doc
+            and (
+                doc.kind in {"drawing", "inspection", "route", "fixture", "process", "image"}
+                or (doc.kind == "program" and not taskId)
+            ),
             "not_found",
             404,
         )
@@ -263,6 +270,12 @@ async def preview(
             ensure(actor.for_right("engineering.read").can_view_file(file_id), "not_found", 404)
         ensure(hashlib.sha256(doc.content).hexdigest() == doc.sha256, "file_damaged", 500)
         content, ext = doc.content, doc.name.rsplit(".", 1)[-1].lower()
+        if doc.kind == "program":
+            # Reading NC text exposes the original. Task and view-only rights never suffice.
+            reader = actor.for_right("engineering.read").for_right("documents.download")
+            ensure(reader.can_view_file(file_id), "not_found", 404)
+            ensure(ext in {"nc", "cnc", "mpf", "spf", "tap", "gcode", "txt"}, "preview_unavailable", 422)
+            ext = "txt"
     async with _previews:
         try:
             return await asyncio.to_thread(render_page, content, page, ext)

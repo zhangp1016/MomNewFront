@@ -422,6 +422,8 @@ class Fulfillment:
                 t, batch, line = self.details[tid]
                 v = self.versions[batch.version_id]
                 local = self.actor.at_station(t.station_id)
+                operation = next((step for step in v.operations if step["id"] == t.operation_id), {})
+                shared = set(common_ids(v))
                 data["tasks"].append(
                     {
                         **row,
@@ -435,11 +437,15 @@ class Fulfillment:
                         "firstArticle": batch.first_article if t.sequence == 0 else None,
                         "stepCount": len(v.operations),
                         "operationId": t.operation_id,
+                        "operationCode": operation.get("code") or f"OP{(t.sequence + 1) * 10}",
                         "technicalHold": batch.technical_hold,
                         "requirements": t.requirements,
                         "uses": self.usage(tid)["uses"] if self.can("snapshots.read") else [],
                         "files": [
-                            self.file_info(self.files[fid])
+                            {
+                                **self.file_info(self.files[fid]),
+                                "scope": "common" if fid in shared else "operation",
+                            }
                             for fid in (
                                 [] if self.indexed else task_files(v, t.operation_id, self.program_ids)
                             )
@@ -449,11 +455,8 @@ class Fulfillment:
                                 or (t.operator_id == self.actor.person_id and t.state != "completed")
                             )
                         ],
-                        "legacyPrograms": bool(self.program_ids.intersection(common_ids(v))),
-                        "requiredTypes": next(
-                            (s.get("requiredTypes", []) for s in v.operations if s["id"] == t.operation_id),
-                            [],
-                        ),
+                        "legacyPrograms": bool(self.program_ids.intersection(shared)),
+                        "requiredTypes": operation.get("requiredTypes", []),
                         "records": [event for event in self.traces[batch.id] if event["taskId"] == tid],
                     }
                 )

@@ -87,7 +87,9 @@ test('applicable routes stay distinct from submissions, inactive files and restr
 test('order lines require an explicit product and do not substitute disabled or missing products',()=>{
   const {d}=context();
   assert.match(orderLine(d),/name="product" value=""/);
-  assert.match(orderLine(d,{productId:product.id}),/甲厂 · Z-33 · KH-21/);
+  assert.match(orderLine(d,{productId:product.id}),/甲厂 · Z-33 · 料号 KH-21/);
+  const sameNumber={products:[{...product,partNo:product.drawingNo}]};
+  assert.match(orderLine(sameNumber,{productId:product.id}),/<small>甲厂 · Z-33<\/small>/);
   for(const products of [[],[{...product,active:false}]]){
     const html=orderLine({products},{productId:product.id});
     assert.match(html,/原产品不可用/);

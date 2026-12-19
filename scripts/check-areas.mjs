@@ -192,7 +192,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await view('products');await click('product.save');
   await edit({code:'P01',name:'精密联轴器',categoryId:'齿轮与传动件',material:'45 钢',customer:'启航客户',drawingNo:'DWG-01'});
   await click('version.new');
-  for(let i=0;i<2;i++)await click('add-op','.fx-modal');
+  for(let i=0;i<2;i++)await q('.fx-modal [data-rt=add]').click();
   for(const [index,op,station] of [[0,'粗车','CNC-01'],[1,'精铣','CNC-02'],[2,'终检','QC-01']]){
     const step=q('[data-op]').nth(index);
     await step.locator('[name=step]').fill(op);

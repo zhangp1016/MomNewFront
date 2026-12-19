@@ -20,9 +20,9 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
     assert.deepEqual(overflow,[],name+' overflow '+JSON.stringify(overflow));
   };
   const tabs=async(product=false)=>{
-    const ids=await q('.fx-book-tabs [data-do]').evaluateAll(tabs=>tabs.map(e=>e.dataset.id));
-    assert.equal(ids.length,product?8:7);
-    if(product)assert.ok(ids.includes('family'));
+    const ids=await q('.fx-book-tabs [data-do=book-tab]').evaluateAll(tabs=>tabs.map(e=>e.dataset.id));
+    assert.equal(ids.length,product?3:7);
+    if(product)assert.deepEqual(ids,['production','change','orders']);
     for(const id of ids){
       await click('book-tab','.fx-book-tabs',id);
       await q('.fx-book-page[data-section="'+id+'"]').waitFor();
@@ -103,8 +103,12 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   await q('.fx-modal [name=type]').selectOption('part');
   await attachment('PL-10-B.step','sample part');
   await edit({version:'B'});
-  await click('version.new');
-  for(const file of await q('[name=files]').all())await file.check();
+  await click('arc-mode','','steps');await click('version.new');
+  await q('.rt-common [data-rt=choose]').click();
+  await q('.rt-common [data-rt=use]').filter({hasText:'PL-10.txt'}).click();
+  await q('.rt-common [data-rt=use]').filter({hasText:'PL-10-B.step'}).click();
+  await q('.rt-common [data-rt=close]').click();
+  assert.equal(await q('.rt-common [data-ref]').count(),2);
   const target=q('.fx-modal [name=station]');
   await target.selectOption(await target.locator('option').filter({hasText:'CNC-01'}).getAttribute('value'));
   await q('[name=requiresSign]').check();
@@ -113,15 +117,18 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
     if(a==='sign')assert.equal(await q('[data-do="version.decide"][data-extra=approve]').count(),0);
     await action('version.decide',a);await edit(a==='sign'?{note:'确认尺寸与检验方法'}:{});
   }
-  await click('setup.archive');
+  await click('book-tab','.fx-book-tabs','production');
+  await q('[data-op-id] summary').first().click();await click('setup.archive');
   await q('.fx-modal [name=tool]').check();
   await q('.fx-modal [name=fixture]').check();
   await edit({datum:'底面为基准，左端定位'});
   const assembly=page.waitForEvent('download');
-  await click('model-bundle','.fx-drawer');
+  await q('[data-op-id]').first().waitFor();
+  if(!await q('[data-op-id][open]').count())await q('[data-op-id] summary').first().click();
+  await click('model-bundle','.fx-book');
   const pack=await readFile(await (await assembly).path());
   for(const [,code] of samples)assert.ok(pack.includes('sample '+code));
-  await click('open-book','','product');
+  await q('.pa-view .pa-content pre').getByText('图纸 PL-10 B').waitFor();
   await fit('93-product',1440);
   await tabs(true);
   await click('book-tab','.fx-book-tabs','orders');
@@ -190,7 +197,8 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   await q('.ask-card [data-link]').first().click();
   await q('.fx-book-page[data-section=change]').waitFor();
   assert.equal(await q('[data-do="batch.change"]').count(),0);
-  await click('book-tab','.fx-book-tabs','route');
+  await click('book-tab','.fx-book-tabs','production');
+  await q('[data-op-id] summary').first().click();
   await q('.fx-book [data-do=model-card]').last().click();
   await q('.fx-drawer').getByText('装夹引用').click();
   await q('.fx-drawer').getByText('底面为基准，左端定位').waitFor();

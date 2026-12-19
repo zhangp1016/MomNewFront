@@ -3,8 +3,9 @@ import {categoryPaths} from './product-directory.js';
 import {categoryFilter,choose,pageBar,partIcon,searchBox,versionSummary} from './product-catalog.js';
 import {browseProducts,checkRevision} from './product-source.js';
 
+const partLabel=p=>p.partNo&&p.partNo!==p.drawingNo?'料号 '+p.partNo:'';
 export function orderChoice(product,missing=false){
-  const label=product?text(product.code+' · '+product.name,[product.customer,product.drawingNo,product.partNo].filter(Boolean).join(' · ')):
+  const label=product?text(product.code+' · '+product.name,[product.customer,product.drawingNo,partLabel(product)].filter(Boolean).join(' · ')):
     (missing?'原产品不可用，请重新选择':'搜索并选择产品');
   return `<input type="hidden" name="product" value="${esc(product?.id||'')}" data-customer="${esc(product?.customer||'')}">
     <button type="button" data-do="pick-product" class="pc-open-picker">${icon('search')}<span>${label}</span>${icon('arrow')}</button>`;
@@ -45,7 +46,7 @@ export function pickProduct({p,d,can},trigger,handle){
     const category=lookup(paths,product.categoryId);
     return `<button type="button" class="pc-pick-row" data-pick="${esc(product.id)}" aria-pressed="${current===product.id}">
       ${partIcon(category?.label)}<span>${text(product.name,product.code)}</span>
-      <span>${text(product.customer,product.drawingNo)}${product.partNo?'<small>料号 '+esc(product.partNo)+'</small>':''}</span>
+      <span>${text(product.customer,product.drawingNo)}${partLabel(product)?'<small>'+esc(partLabel(product))+'</small>':''}</span>
       <span>${text(product.material,category?.name||'未分类')}</span>
       ${versionSummary(product,can('versions.read'))}${icon(current===product.id?'check':'arrow')}</button>`;
   }

@@ -1,6 +1,6 @@
 {
   "name": "minimom-workshop-demo",
-  "version": "0.99.29",
+  "version": "0.99.34",
   "description": "MiniMOM 精密机加工车间管理与三维可视化",
   "scripts": {
     "dev": "vite",

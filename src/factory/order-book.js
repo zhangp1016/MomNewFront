@@ -27,6 +27,11 @@ export function versionImpact(d,p){
   }));
   return {unassigned,lots};
 }
+export function batchFiles(ctx,line,b){
+  return !b.inspectionOnly&&b.versionId&&b.packageId&&ctx.can('products.read')&&ctx.can('orders.detail')&&
+    canForSteps(ctx,b.tasks,'versions.read')&&canForSteps(ctx,b.tasks,'packages.read')&&
+    link('open-batch-files','本批资料',line.productId,b.id);
+}
 export function nextStep(d,o){
   const lines=o.items||[];
   const lots=lines.flatMap(l=>l.batches);
@@ -49,20 +54,25 @@ export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
   const scheduled=o.schedule||{};
   const [next,page]=nextStep(d,o);
   const edit=plan&&btn('order.update','调整计划',o.id,'edit');
-  const linked=l=>can('products.read')&&link('open-product','查看产品档案',l.productId);
+  const linked=l=>can('products.read')&&link('open-product','产品档案',l.productId);
+  const reference=l=>!balance(l)&&l.batches.length===1?batchFiles(ctx,l,l.batches[0])||linked(l):
+    l.batches.length?link('book-tab','分批查图','prepare'):linked(l);
   const arrange=l=>plan&&balance(l)>0&&effectiveVersions(d,l.productId).some(v=>canForSteps(ctx,v.operations,'orders.plan'))&&primary('batch.dispatch','下达批次',l.id);
   const summary=()=>panel('clipboard','履约进度',strip(['要求交期',o.due],['预计交付',scheduled.forecast,scheduled.forecast>o.due?'danger':''],
     ['订单数量',o.quantity+' 件'],['欠交',o.quantity-o.shipped+' 件',o.quantity>o.shipped?'warn':''],['合格',o.good+' 件','info'],['已交付',o.shipped+' 件'],['可交付',all.reduce((n,{b})=>n+b.available,0)+' 件'])+
     bar(tag(orderStates[o.state],'info'),...o.risks.map(r=>tag(r.label,['blocked','overdue','hold'].includes(r.code)?'danger':'warn'))),link('book-tab','下一步 · '+next,page))+
     grid(panel('history','计划与实绩',row('客户单号',o.reference)+row('登记日期',o.registeredOn)+row('计划开工',scheduled.planStart)+row('计划完工',scheduled.planEnd)+
       row('实际开工',scheduled.actualStart)+row('实际完工',scheduled.actualEnd)+row('交付完成',o.deliveredOn)+row('计划维护人',o.planner)+(o.note?hint(o.note):'')+orderChanges(o,ctx,plan,batchStarted),edit||''),
-    panel('product','产品明细',o.items.map(l=>group(l.productName,l.batches.length+' 个批次',tag(l.quantity+' 件'),row('合格 / 已交付',l.good+' / '+l.shipped+' 件')+bar(linked(l),arrange(l)))).join('')));
+    panel('product','产品明细',o.items.map(l=>group(l.productName,l.batches.length+' 个批次',tag(l.quantity+' 件'),row('合格 / 已交付',l.good+' / '+l.shipped+' 件')+bar(reference(l),arrange(l)))).join('')));
   const preparation=()=>grid(...o.items.map(l=>{
     const versions=effectiveVersions(d,l.productId);
-    return panel('drawing',l.productName,
-      (versions.length?versions.map(v=>group('工艺 '+v.version,'图版 '+v.drawing,tag('已发布','ok'),
-        v.operations.map((op,i)=>row((i+1)+'. '+op.name,lookup(d.stations,op.stationId)?.code)).join(''))).join(''):hint('当前没有可见的有效发布版本。'))+
-      l.batches.map(b=>row('锁定批次 '+b.batchNo,(b.drawing||'—')+' / '+(b.packageCode||'—'))).join('')+bar(linked(l),arrange(l)),tag('需 '+l.quantity+' 件'));
+    const rest=balance(l);
+    const locked=l.batches.map(b=>group(b.batchNo+' · '+b.quantity+' 件','图纸 '+(b.drawing||'—')+' / 工艺 '+(b.packageCode||'—'),
+      tag(b.technicalHold?'技术暂停':'本批锁定',b.technicalHold?'danger':'info'),(b.technicalHold?hint(b.technicalHold):'')+bar(batchFiles(ctx,l,b)))).join('');
+    const options=rest>0?row('待下达 · 尚未锁版',rest+' 件')+(versions.length?versions.map(v=>
+      group('工艺 '+v.version,'图纸 '+v.drawing,tag('新批可用','ok'),v.operations.map((op,i)=>
+        row((op.code||'OP'+(i+1)*10)+' · '+op.name,lookup(d.stations,op.stationId)?.code)).join(''))).join(''):hint('当前没有可见的适用工艺。')):'';
+    return panel('drawing',l.productName,locked+options+bar(rest>0&&linked(l),arrange(l)),tag('需 '+l.quantity+' 件'));
   }));
   const schedule=()=>panel('process','生产安排',strip(['计划开工',scheduled.planStart],['计划完工',scheduled.planEnd],['未下达',o.items.reduce((n,l)=>n+balance(l),0)+' 件'],['批次数量',all.length]),edit||'')+
     grid(...o.items.map(l=>panel('product',l.productName,row('未下达 / 订单数量',balance(l)+' / '+l.quantity+' 件')+

@@ -12,9 +12,10 @@ from ..config import API
 from ..identity.api import Principal
 from ..identity.service import current
 from .categories import Directory, read_tags
+from .context import iso
 from .fields import Id, Input, ensure, record
 from .read import Book, begin
-from .tables import FileRevision, Product, ProductMark, ProductTag, Station, Version
+from .tables import FileRevision, Product, ProductMark, ProductTag, ProgramIssue, Station, Version
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}/product-catalog", tags=["products"])
 PENDING = ("submitted", "approved", "returned")
@@ -412,6 +413,46 @@ async def relatives(db, shop, product):
     ]
 
 
+async def product_issues(book, product_id):
+    """Read-only evidence for authorized technical assignments, never NC return contents."""
+    actor = book.actor
+    if not {"orders.detail", "programs.issue", "tasks.read", "versions.read"} <= actor.grants:
+        return []
+    records = await book.db.scalars(
+        select(ProgramIssue)
+        .join(Version, Version.id == ProgramIssue.version_id)
+        .where(
+            ProgramIssue.workshop_id == book.shop,
+            Version.workshop_id == book.shop,
+            Version.product_id == product_id,
+        )
+        .order_by(ProgramIssue.created_at.desc(), ProgramIssue.id)
+    )
+    rows = []
+    for issue in records:
+        if issue.version_id not in book.allowed_versions or not actor.can_view_station(issue.station_id):
+            continue
+        scope = actor.at_station(issue.station_id)
+        if not {"programs.issue", "orders.detail", "tasks.read", "engineering.read"} <= scope.grants:
+            continue
+        if not scope.can_view_file(issue.file_id) or not book.can_read_original(issue.file_id):
+            continue
+        rows.append(
+            {
+                "taskId": issue.task_id,
+                "fileId": issue.file_id,
+                "operationId": issue.operation_id,
+                "versionId": issue.version_id,
+                "stationId": issue.station_id,
+                "machine": issue.target["machine"],
+                "state": issue.state,
+                "createdAt": iso(issue.created_at),
+                "expiresAt": iso(issue.expires_at),
+            }
+        )
+    return rows
+
+
 @router.get("/{product_id}")
 async def detail(request: Request, actor: Principal, workshop_id: str, product_id: Id):
     actor.require("products.read", workshop_id)
@@ -429,6 +470,10 @@ async def detail(request: Request, actor: Principal, workshop_id: str, product_i
         data = book.product_data()
         images = await covers(db, actor, [item.id])
         for row in data["products"]:
+            if row["id"] == item.id:
+                row["programIssues"] = await product_issues(book, item.id)
+            for doc in row["files"]:
+                doc["registered"] = iso(book.files[doc["id"]].created_at)
             if row["id"] in images:
                 row["cover"] = images[row["id"]]
         return dict(

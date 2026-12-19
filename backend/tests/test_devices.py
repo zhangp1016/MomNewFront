@@ -288,6 +288,13 @@ async def test_issue_rechecks_hold_scope_return_hash_and_no_overwrite(pilot):
     assert (await a.get(SHOP + "/files/" + fields["fileId"])).content == PROGRAM
     await write(a, "program.act", id=issue, action="review", note="已隔离差异文件")
     assert (await panel(a, sid))["issues"][0]["state"] == "reviewed"
+    archive = await checked(a.get(SHOP + "/product-catalog/" + pid))
+    evidence = archive["products"][0]["programIssues"]
+    assert len(evidence) == 1
+    assert evidence[0]["state"] == "reviewed"
+    assert evidence[0]["fileId"] == fields["fileId"]
+    assert evidence[0]["taskId"] == fields["taskId"]
+    assert "returnId" not in evidence[0] and "target" not in evidence[0]
     assert (await workspace(a))["tasks"][0]["state"] == "running"
 
 
