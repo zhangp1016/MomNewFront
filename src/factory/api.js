@@ -34,7 +34,7 @@ const errors={
   station_denied:'没有该工位的权限。',station_in_use:'请先处理在制任务，停用工位前还需卸下设备。',station_busy:'工位已有运行或暂停中的任务。',
   simulation_busy:'该机床正在联调，请等待完成或结束当前场景。',simulation_only:'仅已登记的本机模拟设备支持联调。',
   simulator_offline:'模拟采集尚未就绪，请检查采集诊断。',
-  lathe_only:'80 秒样例仅用于模拟车床 SIM-03。',
+  lathe_only:'80 秒样例仅用于模拟数控车床。',
   inactive_station:'此工位已停用。',order_scope:'当前工位权限不足以操作整张订单。',order_closed:'已交付的订单不可修改。',
   duplicate_record:'编号、登录名或版本已存在，请核对后再提交。',duplicate_station:'请勿重复选择工位。',position_occupied:'工位间距过小，请调整坐标。',
   invalid_state:'当前状态不允许此操作，请刷新后核对。',validation_failed:'请核对必填项、长度、日期和数量。',reason_required:'请填写处理原因。',

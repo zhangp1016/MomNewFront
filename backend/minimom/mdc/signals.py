@@ -5,13 +5,9 @@ import math
 from functools import lru_cache
 
 from ..config import BACKEND
+from .lab import MACHINES
 
-# cycle seconds, phase shift, nominal rpm, feed, load, tool sequence, program
-CYCLES = {
-    "SIM-01": (58, 0, 3600, 620, 43, ("T06", "T09"), "O4201"),
-    "SIM-02": (87, 26, 5100, 890, 49, ("T12", "T14"), "O4202"),
-    "SIM-03": (43, 13, 1850, 265, 37, ("T0101", "T0303"), "O4203"),
-}
+CYCLES = {name: spec.cycle for name, spec in MACHINES.items()}
 
 
 def production(machine, second):
@@ -30,7 +26,7 @@ def production(machine, second):
         mode="auto",
         rpm=speed,
         loadPct=resistance,
-        powerKw=round(resistance * (0.12 if machine != "SIM-03" else 0.079), 2),
+        powerKw=round(resistance * (0.079 if MACHINES[machine].kind == "lathe" else 0.12), 2),
         feedMmMin=advance,
         program=program,
         block=f"N{(step + 1) * 10:04d}",

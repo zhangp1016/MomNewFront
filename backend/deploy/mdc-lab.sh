@@ -36,9 +36,9 @@ esac
 [[ -f "$run/sources.json" && -f "$run/credentials.json" ]] || {
   echo "请在 backend 目录先执行 .venv/bin/python -m minimom.mdc init" >&2; exit 1;
 }
-mkdir -p "$agent_dir"
 if ! active minimom-lab-agent; then
-  cp examples/mtconnect/{agent.cfg,Devices.xml} "$agent_dir/"
+  # Preserve the installed device name (standalone SIM-02 or the training VMC-02).
+  "$python" -m minimom.mdc agent-config --directory "$run"
 fi
 start_unit() {
   local unit=$1 directory=$2

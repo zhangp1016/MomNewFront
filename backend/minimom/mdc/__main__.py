@@ -14,6 +14,12 @@ from .runtime import Runtime, prepare
 
 async def execute(args):
     directory = args.directory.resolve()
+    if args.action == "agent-config":
+        from .commission import ensure_agent
+
+        created = await asyncio.to_thread(ensure_agent, directory)
+        print("已生成模拟 Agent 配置" if created else "已核对并保留现有模拟 Agent 配置")
+        return
     if args.action == "init":
         from .commission import commission
 
@@ -73,7 +79,7 @@ async def execute(args):
 def main():
     os.umask(0o077)
     cli = argparse.ArgumentParser(description="MiniMOM 独立协议模拟及只读采集")
-    cli.add_argument("action", choices=["init", "simulate", "collect", "status", "check"])
+    cli.add_argument("action", choices=["init", "agent-config", "simulate", "collect", "status", "check"])
     cli.add_argument("--name", help="check 只核对指定机床，不写入工作台")
     cli.add_argument("--directory", type=Path, default=BACKEND / ".local" / "mdc")
     cli.add_argument("--factory", default="main")

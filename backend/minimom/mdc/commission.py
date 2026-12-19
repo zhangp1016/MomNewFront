@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
 
+from ..config import BACKEND
 from ..db import Database
 from ..factory.access import resolve
 from ..factory.commands import Envelope
@@ -20,7 +21,8 @@ from ..factory.fields import ensure
 from ..factory.tables import Account, Area, Change, Line, MachineChannel, SceneModel, Task, Workspace
 from ..identity.service import Actor
 from ..identity.tables import Membership, Person, Workshop
-from .profiles import PROTOCOLS, registry, sim_source
+from .lab import STANDALONE, TRAINING
+from .profiles import PROTOCOLS, registry, virtual_source
 from .runtime import prepare
 
 
@@ -64,18 +66,16 @@ async def local_admin(db, factory, login):
     ), today
 
 
-async def seed(db, factory, login):
-    if db.get_bind().dialect.name == "sqlite":
-        await db.execute(text("BEGIN IMMEDIATE"))
-    space = await db.scalar(select(Workspace).where(Workspace.workshop_id == factory).with_for_update())
-    ensure(space, "factory_required")
-    actor, today = await local_admin(db, factory, login)
-    existing = await db.scalar(select(Area.id).where(Area.factory_id == factory, Area.code == "SIM-MDC"))
-    ensure(not existing, "simulation_area_exists")
-    sources = []
-    secrets = {}
+class Commission:
+    """Apply audited domain commands, keeping each newly issued key out of the audit trail."""
 
-    async def apply(kind, **fields):
+    def __init__(self, db, actor, space):
+        self.db, self.actor, self.space = db, actor, space
+        self.keys = {}
+
+    async def __call__(self, kind, **fields):
+        db, actor, space = self.db, self.actor, self.space
+        factory = actor.workshop_id
         nonce = uuid4().hex
         msg = Envelope.model_validate(
             dict(revision=space.revision, nonce=nonce, command={"kind": kind, **fields})
@@ -99,12 +99,39 @@ async def seed(db, factory, login):
             )
         )
         if kind == "device.open":
-            secrets[entity] = action._key
+            self.keys[entity] = action._key
         await db.flush()
         return entity
 
+    async def connect(self, name, station, asset):
+        source = virtual_source(
+            name, channel="initial", asset=asset, station=station, factory=self.actor.workshop_id
+        )
+        channel = await self(
+            "device.open",
+            assetId=asset,
+            stationId=station,
+            source="模拟采集 · " + PROTOCOLS[source.protocol],
+            serial=name,
+            controller=source.profile,
+            staleSeconds=5,
+        )
+        return source.model_copy(update={"channel": channel})
+
+
+async def seed(db, factory, login):
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(text("BEGIN IMMEDIATE"))
+    space = await db.scalar(select(Workspace).where(Workspace.workshop_id == factory).with_for_update())
+    ensure(space, "factory_required")
+    actor, today = await local_admin(db, factory, login)
+    existing = await db.scalar(select(Area.id).where(Area.factory_id == factory, Area.code == "SIM-MDC"))
+    ensure(not existing, "simulation_area_exists")
+    sources = []
+    apply = Commission(db, actor, space)
+
     area = await apply("area.save", code="SIM-MDC", name="模拟车间", type="machining")
-    actor = replace(actor, areas=(*actor.areas, area))
+    apply.actor = replace(actor, areas=(*actor.areas, area))
     routes = []
     for index, (x, z, angle, model, machine, part, op) in enumerate(
         (
@@ -146,17 +173,7 @@ async def seed(db, factory, login):
             location="模拟车间",
             stationId=station,
         )
-        source = sim_source(index, channel="initial", asset=asset, station=station, factory=factory)
-        channel = await apply(
-            "device.open",
-            assetId=asset,
-            stationId=station,
-            source="模拟采集 · " + PROTOCOLS[source.protocol],
-            serial=tag,
-            controller=source.profile,
-            staleSeconds=5,
-        )
-        sources.append(source.model_copy(update={"channel": channel}))
+        sources.append(await apply.connect(tag, station, asset))
         product = await apply(
             "product.save",
             name=part + "（模拟）",
@@ -192,7 +209,7 @@ async def seed(db, factory, login):
         )
         task = await db.scalar(select(Task).where(Task.batch_id == batch))
         await apply("task.act", id=task.id, action="claim", note="模拟生产")
-    return sources, secrets
+    return sources, apply.keys
 
 
 def write_once(path, values):
@@ -201,6 +218,39 @@ def write_once(path, values):
         json.dump(values, f, ensure_ascii=False, indent=2)
         f.flush()
         os.fsync(f.fileno())
+
+
+def ensure_agent(directory: Path):
+    """Provision missing local agent templates only. A restart must retain a commissioned device."""
+    names = [
+        s.name
+        for s in registry(directory, partial=True).values()
+        if s.protocol == "mtconnect" and s.simulated and s.device == s.name
+    ]
+    ensure(len(names) == 1, "simulation_config_conflict")
+    name = names[0]
+    agent = directory / "mtconnect"
+    agent.mkdir(mode=0o700, exist_ok=True)
+    files = ["Devices.xml", "agent.cfg"]
+    if any((agent / f).exists() for f in files):
+        ensure(
+            all((agent / f).is_file() and name in (agent / f).read_text() for f in files),
+            "simulation_config_conflict",
+        )
+        return False
+
+    for filename in files:
+        template = (BACKEND / "examples" / "mtconnect" / filename).read_text()
+        if name != "SIM-02":
+            template = (
+                template.replace("SIM-02", name)
+                .replace("SIM-EQ-02", "EQ-" + name)
+                .replace("sim02", name.lower().replace("-", ""))
+            )
+        dest = agent / filename
+        dest.touch(mode=0o600, exist_ok=False)
+        dest.write_text(template)
+    return True
 
 
 async def commission(settings, directory: Path, factory, login):
@@ -214,7 +264,11 @@ async def commission(settings, directory: Path, factory, login):
             if (directory / "sources.json").exists():
                 rows = registry(directory)
                 keys = json.loads((directory / "credentials.json").read_text())
-                ensure(len(rows) == 3, "simulation_config_conflict")
+                ensure(
+                    {site.name for site in rows.values()} in (STANDALONE.keys(), TRAINING.keys())
+                    and set(keys) == rows.keys(),
+                    "simulation_config_conflict",
+                )
                 for site in rows.values():
                     channel = await db.get(MachineChannel, site.channel)
                     ensure(

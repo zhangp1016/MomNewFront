@@ -195,6 +195,6 @@ async def exercise(request: Request, actor: Principal, workshop_id: str, data: E
         )
         source = bound_source(state, channel)
         ensure(source and source.simulated, "simulation_only", 403)
-        ensure(data.scenario != "reference" or source.name == "SIM-03", "lathe_only", 422)
+        ensure(data.scenario != "reference" or source.simulated_lathe, "lathe_only", 422)
         token = await asyncio.to_thread(enqueue, state.mdc_directory, channel.id, data, actor.person_id)
     return {"id": token, "scenario": data.scenario}

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..factory.fields import Id
+from .lab import MACHINES
 
 LOG = logging.getLogger(__name__)
 NS = "urn:minimom:mdc:lab"
@@ -77,8 +78,8 @@ class Source(BaseModel):
         if self.simulated and (
             site.hostname != "127.0.0.1"
             or "tick" not in self.points
-            or self.name not in ("SIM-01", "SIM-02", "SIM-03")
-            or (self.name == "SIM-02") != (self.protocol == "mtconnect")
+            or self.name not in MACHINES
+            or MACHINES[self.name].protocol != self.protocol
         ):
             raise ValueError("Simulation requires loopback and an observation clock")
         if (
@@ -94,6 +95,10 @@ class Source(BaseModel):
         if self.device and not self.device.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Expected device name")
         return self
+
+    @property
+    def simulated_lathe(self):
+        return self.simulated and MACHINES[self.name].kind == "lathe"
 
     def matches(self, channel):
         return (self.channel, self.asset, self.station, self.factory) == (
@@ -177,17 +182,22 @@ def starter(channel, protocol, points):
 def sim_source(index, **binding):
     if index not in (1, 2, 3):
         raise ValueError("Unknown simulator")
-    mt = index == 2
+    return virtual_source(f"SIM-{index:02d}", **binding)
+
+
+def virtual_source(name, **binding):
+    spec = MACHINES[name]
+    mt = spec.protocol == "mtconnect"
     return Source(
         **binding,
-        name=f"SIM-{index:02d}",
-        protocol="mtconnect" if mt else "opcua",
-        profile=("通用立式加工中心", "通用龙门加工中心", "通用数控车床")[index - 1],
-        endpoint="http://127.0.0.1:5062" if mt else f"opc.tcp://127.0.0.1:{4850 + index}/minimom/",
+        name=name,
+        protocol=spec.protocol,
+        profile=spec.profile,
+        endpoint="http://127.0.0.1:5062" if mt else f"opc.tcp://127.0.0.1:{spec.ua_port}/minimom/",
         namespace=NS if not mt else "",
         points={k: k if mt else "Machine." + k for k in FIELDS + AUX},
         scale={"powerKw": 0.001, "feedMmMin": 60} if mt else {},
-        device="SIM-02" if mt else "",
+        device=name if mt else "",
         simulated=True,
     )
 

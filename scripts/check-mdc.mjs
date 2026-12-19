@@ -42,7 +42,7 @@ export async function prepareLab({base,cwd,python,temp,env,secret}){
     async check({page,q,click,fill,snap,secret,service}){
       await fill({login:'admin',password:secret});
       await q('.fx-login [type=submit]').click();
-      await q('.fx-heading-title small').filter({hasText:'含模拟车间数据'}).waitFor();
+      await q('.fx-heading-title small').filter({hasText:'含模拟采集数据'}).waitFor();
       await click('work-area');
       await q('#area-list [data-do=scope]').filter({hasText:'模拟车间'}).click();
       await q('.fx-scope').filter({hasText:'模拟车间'}).waitFor();
