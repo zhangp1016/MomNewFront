@@ -480,14 +480,14 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
                     book.indexes = request.app.state.production_indexes
                     break
         await book.load()
-        from ..model_planner import capability
+        from ..model_service import capability
 
         data = await book.workbench()
         for channel in data.get("channels", []):
             source = request.app.state.mdc.get(channel["id"])
             if source and source.matches(book.channels[channel["stationId"]]):
                 channel["adapter"] = source.public()
-        data["assistant"] = capability(request.app.state.settings, actor)
+        data["assistant"] = await capability(request, actor, db)
         return production_response(request, data, book.index_rows)
 
 

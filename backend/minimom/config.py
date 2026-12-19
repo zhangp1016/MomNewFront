@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     ai_model: str = Field(default="", max_length=120, pattern=r"^[a-zA-Z0-9._:/-]*$")
     ai_key: SecretStr = SecretStr("")
     ai_allow_external: bool = False
+    ai_master_key: SecretStr = SecretStr("")
+    ai_factory_id: str = ""
+    ai_intranet_urls: tuple[str, ...] = ("http://127.0.0.1:11434/v1/chat/completions",)
     ai_timeout: float = Field(default=3.5, ge=0.1, le=4.5)
     ai_per_minute: int = Field(default=6, ge=1, le=60)
     ai_daily: int = Field(default=200, ge=1, le=10000)
@@ -79,6 +82,10 @@ class Settings(BaseSettings):
         ):
             raise ValueError("Daily file rotation requires an absolute directory and SQLite")
         self.validate_ai()
+        for url in self.ai_intranet_urls:
+            self.model_copy(
+                update={"ai_mode": "intranet", "ai_url": url, "ai_model": "validate"}
+            ).validate_ai()
         return self
 
     def validate_ai(self):

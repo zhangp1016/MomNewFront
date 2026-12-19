@@ -10,13 +10,15 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import APIRouter, Request
 from pydantic import Field, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
+from . import model_service
 from .assistant import TOOLS, Proposal, ReadRun, Tool
 from .config import API, Settings
+from .conversations import CREDENTIAL, locked
 from .errors import Problem
 from .factory.fields import Id, Input, ensure
-from .factory.tables import AssistantRun, Workspace
+from .factory.tables import AssistantRun
 from .identity.api import Principal
 from .identity.service import current
 from .identity.tables import now
@@ -47,6 +49,7 @@ class Question(Input):
     question: Annotated[str, Field(min_length=1, max_length=360)]
     orderId: Id | None = None
     consent: Literal["intranet", "deepseek"]
+    revision: Id | None = None
 
 
 def capability(settings, actor):
@@ -56,9 +59,17 @@ def capability(settings, actor):
 
 
 def intent(question):
-    if UNSUPPORTED.search(question):
+    if UNSUPPORTED.search(question) or CREDENTIAL.search(question):
         return ""
     return " ".join(dict.fromkeys(TERMS.findall(question)))[:160]
+
+
+class ProviderStatus(ValueError):
+    """Provider body and request metadata are deliberately excluded."""
+
+    def __init__(self, status):
+        super().__init__("Unexpected provider status")
+        self.status = status
 
 
 class ChatPlanner:
@@ -109,10 +120,9 @@ class ChatPlanner:
             timeout=self.settings.ai_timeout,
         ) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as response:
-                if (
-                    response.status_code != 200
-                    or response.headers.get("content-encoding", "identity") != "identity"
-                ):
+                if response.status_code != 200:
+                    raise ProviderStatus(response.status_code)
+                if response.headers.get("content-encoding", "identity") != "identity":
                     raise ValueError("Unsupported model response")
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
@@ -151,9 +161,14 @@ async def usage(request: Request, actor: Principal, workshop_id: str):
     actor.require("audit.read", workshop_id)
     ensure(actor.stations is None and not actor.area_id, "access_denied", 403)
     ensure(not request.query_params, "invalid_query", 422)
-    cfg = request.app.state.settings
     instant = now()
     async with request.app.state.database.sessions() as db:
+        cfg, _ = await model_service.resolve(request, actor, db)
+        latency = await db.scalar(
+            select(func.avg(AssistantRun.elapsed_ms)).where(
+                AssistantRun.workshop_id == workshop_id, AssistantRun.started_at >= budget_start(instant)
+            )
+        )
         rows = await db.execute(
             select(AssistantRun.mode, AssistantRun.status, func.count())
             .where(AssistantRun.workshop_id == workshop_id, AssistantRun.started_at >= budget_start(instant))
@@ -166,19 +181,17 @@ async def usage(request: Request, actor: Principal, workshop_id: str):
         "daily": cfg.ai_daily,
         "perMinute": cfg.ai_per_minute,
         "attempts": attempts,
+        "averageMs": round(latency) if latency is not None else None,
     }
 
 
-async def reserve(request, actor):
+async def reserve(request, actor, cfg, version):
     """Shared budgets across processes. Release the DB transaction before model I/O."""
-    cfg = request.app.state.settings
-    async with request.app.state.database.transaction() as db:
-        if db.get_bind().dialect.name == "sqlite":
-            await db.execute(text("BEGIN IMMEDIATE"))
-        workspace = await db.scalar(
-            select(Workspace).where(Workspace.workshop_id == actor.workshop_id).with_for_update()
+    async with locked(request, actor) as db:
+        ensure(
+            model_service.revision(await model_service.slot(db, actor.workshop_id)) == version,
+            "model_changed",
         )
-        ensure(workspace, "module_not_connected", 503)
         instant = now()
         midnight = budget_start(instant)
         query = (
@@ -209,14 +222,23 @@ async def reserve(request, actor):
 @router.post("/ask")
 async def ask(request: Request, actor: Principal, workshop_id: str, data: Question):
     svc = request.app.state
-    cfg = svc.settings
     ensure(actor.workshop_id == workshop_id and actor.grants, "access_denied", 403)
     ensure(not request.query_params, "invalid_query", 422)
     ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
     fallback = {"mode": "rules", "reason": "local"}
-    if cfg.ai_mode == "off" or not svc.planner or not intent(data.question):
+    if not intent(data.question):
+        return fallback
+    async with svc.database.sessions() as db:
+        cfg, version = await model_service.resolve(request, actor, db, with_secret=True)
+    if cfg.ai_mode == "off":
         return fallback
     ensure(data.consent == cfg.ai_mode, "model_consent", 409)
+    ensure((data.revision or "environment") == version, "model_changed")
+    planner = (
+        svc.planner if version == "environment" else ChatPlanner(cfg, getattr(svc, "model_transport", None))
+    )
+    if not planner:
+        return fallback
 
     async def resolve():
         async with svc.database.sessions() as db:
@@ -226,7 +248,7 @@ async def ask(request: Request, actor: Principal, workshop_id: str, data: Questi
     allowed = tuple(t for t in run.allowed if t != "orderDetail" or data.orderId)
     ensure(allowed and (not data.orderId or "orderDetail" in allowed), "access_denied", 403)
     started = monotonic()
-    rid = await reserve(request, actor)
+    rid = await reserve(request, actor, cfg, version)
     if not rid:
         return {**fallback, "reason": "budget"}
     operation = None
@@ -235,7 +257,7 @@ async def ask(request: Request, actor: Principal, workshop_id: str, data: Questi
         ensure(await resolve() == actor, "scope_changed", 403)
         try:
             async with asyncio.timeout(cfg.ai_timeout):
-                proposed = await svc.planner.propose(data.question, allowed=allowed, order_id=data.orderId)
+                proposed = await planner.propose(data.question, allowed=allowed, order_id=data.orderId)
             step = Proposal.model_validate(proposed)
             if step.operation not in allowed or (step.order_id and step.order_id != data.orderId):
                 raise ValueError("Invalid intent")

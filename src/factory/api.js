@@ -3,6 +3,14 @@ import {prepareIndex} from './operation-pages.js';
 import {identity} from '../services/contracts.js';
 
 const errors={
+  conversation_missing:'会话已删除、到期或不在当前授权范围内。',conversation_changed:'这条会话已在别处更新，请从历史重新打开。',
+  conversation_full:'这条会话已达到 50 轮，请新建会话。',invalid_pins:'常用动作不能重复，最多选 4 项。',assistant_sensitive:'请移除问题中的密钥、密码或令牌。',
+  assistant_vault:'密钥存储不可用，请检查服务端主密钥后重试。',external_disabled:'部署策略未允许公网模型，或尚未确认外发。',
+  model_destination:'请选择服务端已批准的内网地址。',model_rekey:'服务或地址有变化，请重新输入密钥。',model_key_required:'DeepSeek 需要有效密钥。',
+  invalid_model_key:'请检查密钥，不能包含空白或非英文符号。',model_budget:'测试额度已用完，请稍后重试。',model_changed:'服务配置已经变化，请重新打开设置。',
+  model_test_required:'测试已过期或配置有变化，请重新测试。',model_unreachable:'连接失败或超时，请核对模型服务。原配置仍然有效。',
+  model_authorization:'模型服务拒绝认证，请核对密钥和接口权限。原配置仍然有效。',model_not_found:'模型或接口不存在，请核对 API 地址和模型名称。',
+  model_throttled:'模型服务限流或额度不足，请稍后再试。',model_incompatible:'服务未通过只读工具测试，请核对密钥、模型名和工具调用支持。原配置仍然有效。',
   program_retry:'此取件请求已处理，请核实后重新取件。',program_pending:'此程序存在未完成的交接或差异，请先处理。',
   program_expired:'交接单已过期，请撤销原单并重新核对目标设备及批准版。',
   program_unavailable:'目标工序、批准版本或已安装设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
@@ -130,7 +138,7 @@ export function saveTerminal(value){
 }
 export const logout=()=>request('/session',{method:'DELETE'});
 export const account=async()=>identity(await request('/me'));
-export const revision=p=>request(sitePath(p)+'/revision',{person:p});
+export const revision=(p,signal)=>request(sitePath(p)+'/revision',{person:p,signal});
 export const previewPage=(p,id,task,page,signal)=>request(sitePath(p)+'/files/'+encodeURIComponent(id)+'/preview/'+page+
   (task?'?taskId='+encodeURIComponent(task):''),{person:p,signal});
 export async function readWorkspace(p,signal,compact=false){

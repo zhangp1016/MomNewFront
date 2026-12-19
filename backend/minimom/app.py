@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import model_planner
+from . import conversations, model_planner, model_service
 from .config import API, Settings, preview_settings
 from .contracts import contracts
 from .db import Database
@@ -52,6 +52,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
     async def lifespan(service: FastAPI):
         from .rotation import daily_loop
 
+        cleanup = asyncio.create_task(conversations.cleanup_loop(db)) if factory else None
         backup = None
         try:
             if factory and settings.backup_directory is not None:
@@ -61,16 +62,17 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
                 service.state.sample_member = await sample.seed(db)
             yield
         finally:
-            if backup:
-                backup.cancel()
-                await asyncio.gather(backup, return_exceptions=True)
+            for task in (cleanup, backup):
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             if child := getattr(service.state, "experience_app", None):
                 await child.state.database.close()
             await db.close()
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.34",
+        version="0.99.39",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -131,7 +133,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
             "businessWrites": factory
             and connected
             and any(not right.endswith(".read") and right != "orders.detail" for right in actor.grants),
-            "assistant": model_planner.capability(settings, actor)
+            "assistant": await model_service.capability(request, actor)
             if factory and connected
             else {"mode": "client-rules", "modelConnected": False},
         }
@@ -149,6 +151,8 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
         app.include_router(protocol_api.router)
         app.include_router(programs.router)
         app.include_router(model_planner.router)
+        app.include_router(conversations.router)
+        app.include_router(model_service.router)
     original = app.openapi
 
     def spec():

@@ -41,8 +41,11 @@ async function verify(){
   for(const name of ['EXPERIENCE_DIRECTORY','MDC_DIRECTORY','BACKUP_DIRECTORY'])delete env['MINIMOM_'+name];
   // Browser checks must never inherit a configured external model or credential.
   Object.assign(env,{MINIMOM_AI_KEY:'',MINIMOM_AI_MODE:'off',MINIMOM_AI_ALLOW_EXTERNAL:'false',
-    MINIMOM_AI_URL:'',MINIMOM_AI_MODEL:''});
-  if(process.argv.includes('--devices')){
+    MINIMOM_AI_URL:'',MINIMOM_AI_MODEL:'',MINIMOM_AI_MASTER_KEY:'',MINIMOM_AI_FACTORY_ID:'',MINIMOM_AI_INTRANET_URLS:'[]'});
+  if(process.argv.includes('--assistant')){
+    const {mockService}=await import('./check-assistant.mjs');
+    pilot=await mockService(env);
+  }else if(process.argv.includes('--devices')){
     const {startPilot}=await import('./check-devices.mjs');
     pilot=await startPilot(base,env);
   }
@@ -139,7 +142,7 @@ async function verify(){
     const {checkMonitor}=await import('./check-monitor.mjs');
     await checkMonitor({page,q,view,click,fill,edit,snap,secret,afterSeed:pilot?.check});
     assert.deepEqual(errors,[]);
-    console.log(pilot?'PASS: read-only channel, playback, incidents, controlled NC exchange and in-house assistant.':'PASS: equipment drawer, task and order scope, inspection and analysis, machine and QC views, archive, mobile and fallback.');
+    console.log(process.argv.includes('--assistant')?'PASS: assistant preferences, history, drafts, per-turn consent and service management.':pilot?'PASS: read-only channel, playback, incidents, controlled NC exchange and in-house assistant.':'PASS: equipment drawer, task and order scope, inspection and analysis, machine and QC views, archive, mobile and fallback.');
     return;
   }
   if(process.argv.includes('--layouts')){

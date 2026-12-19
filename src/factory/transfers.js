@@ -12,7 +12,7 @@ export async function queryTransfers(person,q,signal){
   const items=(exact?named:transfers).filter(x=>state?x.state===state:exact||/全部|历史/.test(q)||x.state!=='received');
   const rows=items.slice(0,6).map(x=>fact(x.batchNo+' · '+labels[x.state],x.sourceArea+' → '+x.targetArea,
     '应交 '+x.quantity+' 件'+(x.received==null?'':' · 实收 '+x.received+' 件')));
-  return {asOf,title:items.length+' 条'+(state?labels[state]+'记录':'交接记录'),subtitle:person.workshop.name+' · 授权范围内',
+  return {asOf,action:'transfers',title:items.length+' 条'+(state?labels[state]+'记录':'交接记录'),subtitle:person.workshop.name+' · 授权范围内',
     rows,note:items.length>6?'仅列最近 6 条，请打开交接列表核对。':items.length?'请以现场清点和交接记录为准。':'本次查询没有匹配记录。',
     links:items.length===1?[answerLink('transfer',items[0].id,'查看交接单')]:[answerLink('module','transfers','查看车间交接')]};
 }

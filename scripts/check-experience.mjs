@@ -45,6 +45,28 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await view('orders');
   for(const n of [1002,1003,1004,1008,1015,1016,1018,1021])await has('SO-'+n);
   await snap('experience-orders');
+  // Training accounts are shared. Verify read-only assistance on the same production
+  // records as the task page, without storing anyone's conversation on that account.
+  const assistant=q('#mom-assistant');
+  await q('.ask-launch').click();
+  await assistant.getByText('体验身份仅使用临时会话。').waitFor();
+  assert.ok(!await assistant.locator('[data-history]').isVisible());
+  await assistant.locator('textarea').fill('SO-1009 哪些批次待检？');
+  await assistant.locator('textarea').press('Enter');
+  await assistant.locator('.ask-card').filter({hasText:'首件待验'}).waitFor();
+  await assistant.getByText(/定位检验任务/).first().click();
+  await q('.fx-drawer').filter({hasText:'SO-1009'}).waitFor();
+  await assistant.locator('.ask-card').filter({hasText:'首件待验'}).waitFor();
+  await snap('119-assistant-inspection');
+  await click('task.first','.fx-drawer');
+  await q('.fx-modal select[name=decision]').waitFor();
+  await click('cancel','.fx-modal');
+  await q('.fx-modal').waitFor({state:'hidden'});
+  await q('.fx-drawer [data-do="task.first"]').waitFor();
+  await assistant.locator('.ask-card').filter({hasText:'首件待验'}).waitFor();
+  await assistant.locator('[data-close]').click();
+  await assistant.locator('[data-confirm]').click();
+  await view('orders');
   await q('[data-action=order-view][data-id=table]').click();
   await scrollTable();
   await click('open-book','','drafts');
@@ -192,6 +214,13 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
       await has('MO-1011');
     }
     if(role==='qa'){
+      await q('.ask-launch').click();
+      await assistant.locator('textarea').fill('SO-1009 哪些批次待检？');
+      await assistant.locator('textarea').press('Enter');
+      await assistant.locator('.ask-card').filter({hasText:'首件待验'}).waitFor();
+      assert.doesNotMatch(await assistant.innerText(),/待判定 0 件/);
+      await assistant.locator('[data-close]').click();
+      await assistant.locator('[data-confirm]').click();
       await q('[data-do=select]').filter({hasText:'SO-1009'}).filter({hasText:'首件待验'}).first().click();
       await click('task.first');
       await q('.fx-modal select[name=decision]').selectOption('accept');
@@ -205,6 +234,15 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await login('turn');
   await view('tasks');
   await has('SO-1008');
+  await q('.ask-launch').click();
+  await assistant.locator('[data-kind=tasks]').first().waitFor();
+  assert.equal(await assistant.locator('[data-kind=draft],[data-kind=delivery]').count(),0);
+  await assistant.locator('[data-kind=tasks]').first().click();
+  await assistant.locator('.ask-card').filter({hasText:'我的待办'}).waitFor();
+  assert.match(await assistant.innerText(),/SO-1008/);
+  assert.doesNotMatch(await assistant.innerText(),/SO-1011|首件待验/);
+  await assistant.locator('[data-close]').click();
+  await assistant.locator('[data-confirm]').click();
   assert.doesNotMatch(await q('body').innerText(),/首件待验/);
   await q('[data-do=select]').filter({hasText:'SO-1008'}).first().click();
   await has('HX-T-201-A-OP10-O02011.nc');

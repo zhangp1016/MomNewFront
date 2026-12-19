@@ -6,6 +6,7 @@ import '../styles/controls.css';
 import '../styles/workshop.css';
 import '../order-cockpit.css';
 import '../assistant/surface.css';
+import './assistant.css';
 import './factory.css';
 import './areas.css';
 import './studio.css';
@@ -60,7 +61,9 @@ import {importRows} from './import-rows.js';
 import {measurement,orders,orderDefaults,orderLine,productionForm,quality,tasks,taskDefault,batchList} from './orders.js';
 import {optionsFor} from './shop-view.js';
 import {workshop,sceneController} from './workshop.js';
-import {launcher,mountAssistant} from '../assistant/surface.js';
+import {launcher} from '../assistant/surface.js';
+import {mountAssistant} from './assistant-panel.js';
+import {assistantSettings} from './assistant-settings.js';
 import {promptsFor,factoryQuery} from './assistant.js';
 import {apiContext,askApi} from '../assistant/readonly.js';
 import {createApiRepository} from '../services/api-repository.js';
@@ -108,6 +111,7 @@ export async function mountFactory(){
     app.onclick=async e=>{if(e.target.closest('[data-do=exit]'))await logout();location.reload();};
     return;
   }
+  const lifetime=new AbortController();
   const can=right=>p.grants.includes(right);
   const preferred=terminal();
   let sceneArea=restoreArea(d,p,preferred);
@@ -137,16 +141,20 @@ export async function mountFactory(){
       active:order?{kind:'order',item:{id:order.id,order:{id:order.id,number:order.orderNo,name:order.productName}}}:null,
       page:{snapshotId:d.revision,items:s.view==='workshop'?[lookup(d.stations,s.id)||d.stations.find(st=>st.areaId===sceneArea)].filter(Boolean):[],total:0}}),ctx());
   };
-  const assistant=mountAssistant({context:assistantContext,resetSession:()=>location.reload(),
+  const capabilities=value=>{d.assistant=value;};
+  const assistant=mountAssistant({context:assistantContext,resetSession:loseSession,capabilities,
     answer:async(q,anchor,signal,model)=>{
       let fallback='';
-      const reply=await askApi({person:p,api,view:s.view,options:s.orders,orderId:assistantContext().orderId,queryTransfers,
-        business:(fresh,q,signal,orderId)=>factoryQuery(fresh,q,signal,{d,orderId,model,
-          feedback:why=>{fallback=why;},productId:s.view==='products'?s.id:null})},q,anchor,signal);
+      const reply=await askApi({person:p,api,view:s.view,options:s.orders,orderId:anchor.orderId,queryTransfers,
+        business:(fresh,q,signal,orderId)=>factoryQuery(fresh,q,signal,{d,orderId,model,anchor,areaId:sceneArea,
+          feedback:why=>{fallback=why;},productId:anchor.productId})},q,anchor.orderId,signal);
       if(fallback&&!reply.reset)reply.sources=[fallback+' · 本地规则查证',...reply.sources||[]];
       return reply;
     },
-    act:({kind,id,values,revision})=>{
+    act:({kind,id,values,revision,metric})=>{
+      if(kind==='monitor')return go('monitor',id,'',{monitor:monitorDefaults(),origin:origin()});
+      if(kind==='resource')return go('resources',id);
+      if(kind==='new-order'&&can('orders.plan')&&p.stationIds===null)return showForm('order.create','','');
       if(kind==='prefill'){
         if(!can('orders.plan')||p.stationIds!==null||revision!==d.revision)return toast('权限或订单已变化，请重新核对。',true);
         const id=values.items[0]?.productId;
@@ -165,7 +173,7 @@ export async function mountFactory(){
       if(kind==='impact')return go('products',id,'',{full:'product',sub:'change'});
       if(kind==='order')return go('orders',id);
       if(kind==='transfer')return go('transfers',id);
-      if(kind==='exceptions')s.orders={...orderDefaults(),metric:'exception'};
+      if(kind==='exceptions')s.orders={...orderDefaults(),orderSort:'due',metric:metric||'exception'};
       go(({operator:'tasks',process:'products'})[id]||id);
     }});
   app.innerHTML=`<header class="top fx-top"></header>
@@ -220,11 +228,13 @@ export async function mountFactory(){
     render:()=>studio.active?studio.paintSignals():render(),paint:()=>panorama.paint(deviceCtx()),handle,changed:()=>poll()});
   const openSearch=quickFind($('.fx-quick'),ctx,go);
   function toast(message,error=false){
+    if(lifetime.signal.aborted)return;
     clearTimeout(toastTimer);
     const el=$('.fx-toast');el.hidden=false;el.dataset.error=error;el.textContent=message;
     toastTimer=setTimeout(()=>{el.hidden=true;},error?5800:2800);
   }
   function notice(){
+    if(lifetime.signal.aborted)return;
     const el=$('.fx-info');
     el.hidden=!(offline||changed);
     el.innerHTML=esc(offline?'连接中断，显示上次读取的数据。':'车间数据已更新。')+link('refresh','刷新核对');
@@ -254,6 +264,7 @@ export async function mountFactory(){
     overview.querySelector('#overview-body').hidden=!open;
   }
   function render(reset=false){
+    if(lifetime.signal.aborted)return;
     feed.expire();
     const home=homeArea(d,sceneArea);
     if(home!==sceneArea)setScene(home);
@@ -277,7 +288,7 @@ export async function mountFactory(){
     const view=views[s.view](deviceCtx());
     const source=d;
     const pending=loadPage(ctx(),view.info?.task?.id||s.taskId,
-      body=>request(sitePath(p)+'/operations/page',{method:'POST',person:p,body}),
+      body=>request(sitePath(p)+'/operations/page',{method:'POST',person:p,body,signal:lifetime.signal}),
       ()=>{if(d===source&&!studio.active)render();},
       error=>{if(d===source){changed=true;handle(error);}});
     if(pending&&view.drawer)view.drawer={...view.drawer,body:hint('正在读取作业详情…'),actions:''};
@@ -472,12 +483,15 @@ export async function mountFactory(){
     app.querySelector('[data-do=work-area]')?.focus({preventScroll:true});
   }
   function loseSession(){
+    if(lifetime.signal.aborted)return;
+    lifetime.abort();
     feed.stop();
     stopPreviews?.();stopSignals?.();
-    document.querySelectorAll('dialog.fx-preview,dialog.pc-picker,dialog.fx-key,dialog.fx-playback,dialog.rs-editor,dialog.mc-diagnostics,dialog.mc-board').forEach(el=>el.close());
+    document.querySelectorAll('dialog.ai-settings,dialog.fx-preview,dialog.pc-picker,dialog.fx-key,dialog.fx-playback,dialog.rs-editor,dialog.mc-diagnostics,dialog.mc-board').forEach(el=>el.close());
     panorama.clear();studio.closeSession();assistant.clear();dialog.close();app.replaceChildren();$('#world').replaceChildren();location.replace(siteRoot+'/');
   }
   function handle(error){
+    if(lifetime.signal.aborted)return;
     if(error.status===401){loseSession();return;}
     if(error.code==='scope_changed'){
       // A changed file list also changes the scope revision. Keep the open form until
@@ -524,12 +538,12 @@ export async function mountFactory(){
     finally{loading=false;}
   }
   async function poll(){
-    if(busy||polling||loading||document.hidden)return;
+    if(lifetime.signal.aborted||busy||polling||loading||document.hidden)return;
     polling=true;
     const before=d.revision,actor=p;
     try{
-      const next=await revision(p);
-      if(actor!==p||before!==d.revision||busy||loading)return;
+      const next=await revision(p,lifetime.signal);
+      if(lifetime.signal.aborted||actor!==p||before!==d.revision||busy||loading)return;
       offline=false;
       if(next.revision!==d.revision){
         if(studio.dirty||dialog.open||$('dialog[open]')||main.contains(document.activeElement)){changed=true;notice();}
@@ -754,6 +768,7 @@ export async function mountFactory(){
       if(!action)return cockpit(el.dataset.action,id);
       if(action==='work-area'||action==='account')return menus.toggle(el);
       menus.close();
+      if(action==='assistant-settings'&&!training)return assistantSettings({context:assistantContext,capabilities,resetSession:loseSession,toast});
       if(action==='ops-page'&&s.paging){s.paging.page=Number(id);s.id='';render(true);return;}
       if(action.startsWith('pc-'))return catalog.click(action,id);
       if(action==='pick-product')return pickProduct(ctx(),el,handle);

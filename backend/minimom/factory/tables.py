@@ -575,3 +575,59 @@ class AssistantRun(Owned, Base):
     status: Mapped[str] = mapped_column(String(32))
     operation: Mapped[str | None] = mapped_column(String(40))
     elapsed_ms: Mapped[int | None]
+
+
+class AssistantPreferences(Base):
+    __tablename__ = "assistant_preferences"
+
+    workshop_id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("people.id"), primary_key=True)
+    temporary: Mapped[bool] = mapped_column(default=False)
+    pins: Mapped[list[str]] = mapped_column(JSON)
+
+
+class AssistantThread(Owned, Base):
+    __tablename__ = "assistant_threads"
+    __table_args__ = (Index("ix_assistant_owner", "workshop_id", "actor_id", "updated_at"),)
+
+    actor_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    access: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(96))
+    anchor: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    revision: Mapped[int] = mapped_column(default=1)
+
+
+class AssistantTurn(Base):
+    __tablename__ = "assistant_turns"
+
+    thread_id: Mapped[str] = mapped_column(
+        ForeignKey("assistant_threads.id", ondelete="CASCADE"), primary_key=True
+    )
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    recorded_at: Mapped[int] = mapped_column(BigInteger, index=True, default=now)
+    question: Mapped[str] = mapped_column(String(360))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+
+
+class AssistantService(Owned, Base):
+    """One active and at most one expiring tested configuration per factory. No plaintext secrets."""
+
+    __tablename__ = "assistant_services"
+    __table_args__ = (UniqueConstraint("workshop_id", "slot", name="uq_assistant_service_slot"),)
+
+    slot: Mapped[str] = mapped_column(String(12))
+    options: Mapped[dict] = mapped_column(JSON)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    changed_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    base: Mapped[str | None] = mapped_column(String(64))
+    tested_scope: Mapped[str | None] = mapped_column(String(64))
+
+
+class AssistantCredential(Base):
+    __tablename__ = "assistant_credentials"
+
+    service_id: Mapped[str] = mapped_column(
+        ForeignKey("assistant_services.id", ondelete="CASCADE"), primary_key=True
+    )
+    encrypted: Mapped[bytes] = mapped_column(LargeBinary)

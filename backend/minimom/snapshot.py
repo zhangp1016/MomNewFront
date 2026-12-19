@@ -23,6 +23,14 @@ V099 = "0007_workbench"
 V0991 = "0008_devices"
 V0999 = "0009_appearances"
 V09919 = "0010_product_catalog"
+V09934 = "0011_production"
+ASSISTANT_TABLES = {
+    "assistant_preferences",
+    "assistant_threads",
+    "assistant_turns",
+    "assistant_services",
+    "assistant_credentials",
+}
 CATALOG_TABLES = {"product_categories", "product_tags", "product_marks"}
 PILOT_TABLES = {"machine_channels", "machine_samples", "monitor_cases", "program_issues", "assistant_runs"}
 RELEASE_TABLES = {"delivery_notes", "drawing_receipts", "order_drafts"}
@@ -34,6 +42,10 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head in (V080, V086, V090, V099, V0991, V0999, V09919, V09934):
+        expected_tables -= ASSISTANT_TABLES
+        if tables & ASSISTANT_TABLES:
+            raise SnapshotError("Unexpected assistant tables in a pre-V0.99.35 database.")
     if head in (V080, V086, V090, V099, V0991, V0999, V09919):
         expected_tables.discard("stock_moves")
         if "stock_moves" in tables:
@@ -75,7 +87,7 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         if len(content) != size or hashlib.sha256(content).hexdigest() != expected:
             raise SnapshotError("File verification failed.")
         count += 1
-    if head == "0011_production":
+    if head in (V09934, "0012_assistant"):
         from .release import GATES
 
         for check, statement in GATES.items():
@@ -96,6 +108,7 @@ def snapshot(
     from_v0991: bool = False,
     from_v0999: bool = False,
     from_v09919: bool = False,
+    from_v09934: bool = False,
 ) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
@@ -130,6 +143,8 @@ def snapshot(
                 if from_v0999
                 else V09919
                 if from_v09919
+                else V09934
+                if from_v09934
                 else db.head
             )
             verified = validate(copy, revision)
@@ -138,6 +153,12 @@ def snapshot(
             with copy:
                 copy.execute("DELETE FROM login_sessions")
                 copy.execute("DELETE FROM login_tickets")
+                if revision == "0012_assistant":
+                    copy.execute(
+                        "DELETE FROM assistant_credentials WHERE service_id IN "
+                        "(SELECT id FROM assistant_services WHERE slot='tested')"
+                    )
+                    copy.execute("DELETE FROM assistant_services WHERE slot='tested'")
         with tmp.open("rb") as f:
             os.fsync(f.fileno())
         os.link(tmp, target)

@@ -6,6 +6,7 @@ MiniMOM-Workshop-Demo.html
 .env.*
 !.env.example
 *.log
+*.assistant.key
 
 node_modules
 

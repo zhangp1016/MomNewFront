@@ -86,6 +86,8 @@ export async function checkWorkbench({page,q,view,click,fill,edit,snap,secret}){
   await q('.fx-drawer').getByText('VMC-850.step',{exact:true}).first().waitFor();
   assert.match(await ask('有哪些推荐刀具模型？'),/D20-06/);
   await q('.ask-card [data-link]').first().click();
+  // Opening an assistant result rechecks the workspace revision first.
+  await q('#mom-assistant').waitFor({state:'hidden'});
   assert.match(await q('.fx-drawer').innerText(),/D20-06/);
   await fit('92-catalog-mobile',390,810);
   await click('close','.fx-drawer');await fit('92-model-list-mobile',390,810);

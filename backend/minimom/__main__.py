@@ -61,6 +61,9 @@ def arguments() -> argparse.Namespace:
     for cmd in (backup, restore):
         versions = cmd.add_mutually_exclusive_group()
         versions.add_argument(
+            "--from-v09934", action="store_true", help="verify a V0.99.20–V0.99.34 database before migration"
+        )
+        versions.add_argument(
             "--from-v09919", action="store_true", help="verify a V0.99.10–V0.99.19 database before migration"
         )
         versions.add_argument(
@@ -139,6 +142,7 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
                 from_v0991=getattr(args, "from_v0991", False),
                 from_v0999=getattr(args, "from_v0999", False),
                 from_v09919=getattr(args, "from_v09919", False),
+                from_v09934=getattr(args, "from_v09934", False),
             )
         except SnapshotError as error:
             raise SystemExit(str(error)) from None
