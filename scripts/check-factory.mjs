@@ -49,11 +49,19 @@ async function verify(){
     const {startPilot}=await import('./check-devices.mjs');
     pilot=await startPilot(base,env);
   }
+  if(process.argv.includes('--soak')){
+    assert.ok(process.argv.includes('--wallboard')&&!pg);
+    env.MINIMOM_DISPLAY_SESSION_MINUTES='540'; // only the isolated TV has a handover margin
+  }
   execFileSync(python,[...run,'migrate'],{cwd,env});
-  if(process.argv.includes('--decisions')){
+  if(process.argv.includes('--decisions')||process.argv.includes('--wallboard')){
     assert.ok(!pg,'Decision replay needs an isolated local SQLite file.');
     const {prepare}=await import('./check-decisions.mjs');
     prepare({python,cwd,temp,env,secret});
+    if(process.argv.includes('--wallboard')){
+      env.MINIMOM_MDC_DIRECTORY=resolve(temp,'primary/mdc');
+      execFileSync(python,['-m','examples.procet.install','--factory','main','--admin','admin'],{cwd,env});
+    }
   }
   if(process.argv.includes('--experience')){
     assert.ok(!pg,'The trial factory is a separate local SQLite copy.');
@@ -109,9 +117,16 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--wallboard')){
+    const {checkWallboard}=await import('./check-wallboard.mjs');
+    await checkWallboard({page,q,click,fill,edit,base,snap,secret,temp});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: production wallboard, factory and workshop display, privacy, refresh, session and responsive layouts.');
+    return;
+  }
   if(process.argv.includes('--decisions')){
     const {checkDecisions}=await import('./check-decisions.mjs');
-    await checkDecisions({page,q,view,click,fill,base,snap,secret});
+    await checkDecisions({page,q,view,click,fill,base,snap,secret,python,temp});
     assert.deepEqual(errors,[]);
     console.log('PASS: delivery evidence, follow-ups, local trials, decision review and responsive controls.');
     return;
@@ -258,7 +273,13 @@ async function verify(){
   await click('version.copy');
   await q('.rt-common [data-rt=replace]').click();
   await q('.rt-common [name=original]').setInputFiles({name:'图纸.txt',mimeType:'text/plain',buffer:Buffer.from('图纸 B')});
+  await q('.rt-inspection summary').click();
+  await q('[data-rt=add-feature]').click();
+  await fill({feature:'定位基面宽度',lower:'4.960',upper:'5.040',samples:2});
+  await q('[data-feature] [name=gauge]').uncheck();
+  await snap('qa-plan');
   await edit({version:'A.2',drawing:'B',uploadVersion:'B',note:'更换至客户确认的 B 图'});
+  await q('.pa-version').getByText(/定位基面宽度/).first().waitFor();
   for(const action of ['submit','approve','publish']){
     await q('[data-do="version.decide"][data-extra="'+action+'"]').click();await edit({});
   }
@@ -272,7 +293,30 @@ async function verify(){
   await click('task.act');await edit({});
   await click('task.use');await edit({quantity:5});
   await q('.fx-drawer').getByText('B-AL01',{exact:true}).waitFor();
-  await click('task.report');await edit({quantity:5});
+  await click('task.report');
+  await edit({quantity:1});
+  await click('task.first');
+  await q('[name=decision]').selectOption('accept');
+  await edit({value:'5.002',reason:'首件尺寸合格'});
+  await click('task.report');
+  // Let the service commit once, then lose the response on the way to the browser.
+  await fill({quantity:4});
+  let posts=0;
+  const drop=async route=>{
+    posts++;
+    const actual=await route.fetch();
+    assert.equal(actual.status(),200);
+    await route.abort('connectionreset');
+  };
+  await page.route('**/commands',drop);
+  await q('.fx-modal [type=submit]').click();
+  await q('.fx-modal [data-do=check-receipt]').waitFor();
+  assert(await q('.fx-modal [type=submit]').isDisabled());
+  await snap('receipt-pending');
+  await click('check-receipt','.fx-modal');
+  await q('.fx-modal').waitFor({state:'hidden'});
+  await page.unroute('**/commands',drop);
+  assert.equal(posts,1);
   await q('.fx-drawer').getByText('待判定').first().waitFor();
   await snap('07-tasks');
   await click('open-quality','.fx-drawer');
@@ -284,8 +328,17 @@ async function verify(){
   for(const action of ['pass','release','ship']){
     await q('[data-do="batch.decide"][data-extra="'+action+'"]').click();
     if(action==='pass'){
+      await fill({quantity:1});
+      assert.equal(await q('.qa-reading:visible').count(),1);
+      await fill({quantity:5});
+      assert.equal(await q('.qa-reading:visible').count(),2);
+      await q('.qa-reading [name=value]').first().fill('5.010');
+      await q('.qa-reading [name=value]').last().fill('5.012');
+      await snap('qa-inspect');
       await click('add-measure','.fx-modal');
-      await fill({feature:'孔径',value:'20.010',lower:'19.98',upper:'20.02'});
+      for(const [key,value] of Object.entries({feature:'孔径',value:'20.010',lower:'19.98',upper:'20.02'})){
+        await q('.fx-measure [name='+key+']').fill(value);
+      }
     }
     if(action==='ship'){
       await fill({quantity:6});
@@ -335,6 +388,44 @@ async function verify(){
   await q('[data-action="order"]').first().click();
   await q('.fx-history summary').click();
   await q('.fx-result').getByText('20.010 mm',{exact:true}).waitFor();
+  await page.setViewportSize({width:1440,height:900});
+  await click('close','.fx-drawer');
+  await click('directory.import','.fx-main','orders');
+  const csv='订单编号,客户,客户单号,交期,产品编号,数量,备注\n'+Array.from({length:10},(_,i)=>
+    'SO-B'+(100+i)+',启航精密,PO-'+i+',2031-06-20,PL-10,20,交班测试').join('\n');
+  await q('[name=csv]').setInputFiles({name:'orders.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
+  await q('[data-import]').getByText(/10 单.*校验通过/).waitFor();
+  await snap('qa-import');
+  await edit({});
+  await view('tasks');await click('shift.confirm');
+  await q('[data-sh-totals]').getByText(/发货 5/).waitFor();
+  const grouped=q('.sh-order').filter({hasText:'SO-010'});
+  await grouped.getByText('净交付 5 件').waitFor();
+  await grouped.locator('[data-sh-order]').click();
+  await q('[data-sh-selection] strong').getByText('SO-010').waitFor();
+  await q('[data-sh-focus]').selectOption('shipments');
+  await q('.sh-voucher').filter({hasText:'SO-010'}).getByText('登记交付 · 5',{exact:true}).waitFor();
+  await q('[data-sh-back]').click();
+  await grouped.getByText('净交付 5 件').waitFor();
+  await snap('qa-shift-orders');
+  await q('[data-sh-focus]').selectOption('shipments');
+  await q('.sh-voucher').filter({hasText:'SO-010'}).getByText('登记交付 · 5',{exact:true}).waitFor();
+  await fill({paperReports:5,paperShipments:4});
+  assert.equal(await q('.fx-modal form').evaluate(form=>form.checkValidity()),false);
+  await fill({note:'补核 1 件签收凭据'});
+  const endTime=q('[data-shift=end]');
+  await endTime.fill('23:58');
+  assert.equal(await q('.fx-modal [name=paperShipments]').inputValue(),'');
+  await endTime.fill('00:00');
+  await q('[data-sh-totals]').getByText(/发货 5/).waitFor();
+  assert.equal(await q('.fx-modal [name=paperShipments]').inputValue(),'4');
+  assert.equal(await q('.fx-modal [name=note]').inputValue(),'补核 1 件签收凭据');
+  await snap('qa-shift');
+  await edit({});
+  await click('shift.confirm');
+  await q('.sh-list summary').click();
+  await q('.sh-record').getByText('补核 1 件签收凭据').waitFor();
+  await click('cancel','.fx-modal');
   await click('account');await click('exit');
   await q('.fx-login').waitFor();
   assert.deepEqual(errors,[]);

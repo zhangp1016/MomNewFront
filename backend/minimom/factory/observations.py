@@ -39,6 +39,9 @@ class Observation(Input):
         str, Field(pattern=r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$")
     ]
     state: Literal["running", "idle", "alarm", "offline", "unknown"]
+    mapping: (
+        Annotated[str, Field(pattern=r"^(sim|edge)-(opcua|mtconnect)-(plain|protected)-[0-9a-f]{24}$")] | None
+    ) = None
     mode: Literal["auto", "mdi", "jog", "edit", "manual", "other"] | None = None
     rpm: Value | None = None
     loadPct: Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)] | None = None
@@ -62,7 +65,7 @@ class Observation(Input):
         if self.state == "offline" and any(
             value is not None
             for key, value in self.model_dump().items()
-            if key not in ("seq", "capturedAt", "state")
+            if key not in ("seq", "capturedAt", "state", "mapping")
         ):
             raise ValueError("Offline observations cannot include measurements")
         if self.incident and self.feedback:

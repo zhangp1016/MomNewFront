@@ -315,6 +315,10 @@ async def test_restricted_scope_cannot_enable_shadow_or_request_global_plan(site
         await checked(user.post(ROOT + "/options", json={"revision": version}), 403)
         await checked(user.post(ROOT + "/review", json={"revision": version}), 403)
         await checked(
+            user.post(ROOT + "/review-record", json={"revision": version, "recordId": "gone", "offset": 0}),
+            403,
+        )
+        await checked(
             user.post(REPORT, json={"revision": version, "kind": "brief", "since": "previous"}), 403
         )
 
@@ -368,3 +372,59 @@ async def test_decisions_postgres():
         async with http(app) as admin:
             await setup(admin)
             await test_planning_guards_audited_choices_snapshots_and_conflicts((app, admin))
+
+
+async def test_traced_shadow_review_has_separate_audit_with_no_order_changes(site):
+    from datetime import timedelta
+
+    app, admin = site
+    pid = await write(admin, "product.save", **PRODUCT)
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    original = (today - timedelta(days=1)).isoformat()
+    oid = await write(
+        admin,
+        "order.create",
+        number="SO-REVIEW",
+        customer="厂内验收",
+        due=original,
+        forecast=original,
+        items=[dict(productId=pid, quantity=14)],
+    )
+    before = await workspace(admin)
+    rev = before["revision"]
+    options = await checked(admin.post(ROOT + "/options", json={"revision": rev}))
+    zone = ZoneInfo(options["zone"])
+    local = datetime.now(zone) - timedelta(days=2)
+    cfg = {**options["profile"], "shadow": True, "captureAt": local.strftime("%H:%M")}
+    await checked(admin.post(ROOT + "/settings", json={"revision": rev, "version": 0, "profile": cfg}))
+    assert await capture(app.state.database, "main", int(local.timestamp()))
+    assert not await capture(app.state.database, "main", int(local.timestamp()))
+    result = await checked(admin.post(ROOT + "/review", json={"revision": rev, "category": "missing"}))
+    assert result["total"] == result["snapshots"] == result["cases"]["total"] == 1
+    [case] = result["cases"]["items"]
+    assert case["id"] == oid and case["outcome"] == "late"
+    assert case["human"] == "miss" and case["system"] == "missing"
+    assert result["metrics"][0]["missingLate"] == 1
+    assert result["metrics"][0]["breakdown"]["system"]["miss"] == 0
+    record = dict(revision=rev, recordId=case["recordId"], offset=0)
+    endpoint = ROOT + "/review-record"
+    detail = await checked(admin.post(endpoint, json=record))
+    assert detail["count"] == 1 and detail["rows"] == result["items"][0]["rows"]
+    await checked(admin.post(endpoint, json={**record, "revision": rev - 1}), 409)
+    await checked(admin.post(endpoint, json={**record, "recordId": "gone"}), 404)
+    await checked(admin.post(endpoint, json={**record, "offset": 1}), 422)
+    note = dict(revision=rev, recordId=case["recordId"], orderId=oid, reason="input")
+    path = ROOT + "/review-note"
+    await checked(admin.post(path, json={**note, "reason": "free-text"}), 422)
+    await checked(admin.post(path, json={**note, "revision": rev - 1}), 409)
+    await checked(admin.post(path, json={**note, "orderId": "wrong"}), 422)
+    await checked(admin.post(path, json={**note, "recordId": "gone"}), 404)
+    saved = await checked(admin.post(path, json=note))
+    again = await checked(admin.post(path, json=note))
+    assert again["replay"] and again["id"] == saved["id"]
+    await checked(admin.post(path, json={**note, "reason": "capacity"}), 409)
+    view = await checked(admin.post(ROOT + "/review", json={"revision": rev, "category": "reviewed"}))
+    assert view["total"] == view["snapshots"] == view["metrics"][0]["reviewed"] == 1
+    assert view["cases"]["items"][0]["review"]["reason"] == "业务数据不完整"
+    after = await workspace(admin)
+    assert before["orders"] == after["orders"] and after["revision"] == rev

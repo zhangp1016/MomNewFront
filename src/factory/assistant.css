@@ -224,3 +224,20 @@
 
 .ai-panel .ask-card.da-changing>:not(.da-report) { display:none; }
 .da-item>details>summary { display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;color:var(--card-blue); }
+
+.da-report .dr-period { display:inline-flex;gap:2px;padding:3px;background:var(--panel-inset);border-radius:8px; }
+.da-report .dr-period button { padding:5px 9px;border-radius:6px;color:var(--card-sub);font-size:13px; }
+.da-report .dr-period button[aria-pressed=true] { background:var(--accent-soft);color:var(--card-blue);font-weight:650; }
+.da-report .dr-stats { grid-template-columns:1.55fr 1fr 1fr;gap:6px 10px; }
+.dr-paired { margin:14px 0;padding:12px 14px;background:var(--panel-inset);border-radius:10px;font-variant-numeric:tabular-nums; }
+.dr-filter,.dr-diagnosis { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;margin-block:12px; }
+.dr-paired>div { display:flex; flex-wrap:wrap; gap:4px 24px; font-weight:650; margin-block:6px; }
+.dr-paired>div span,.dr-stats b { white-space:nowrap; }
+.dr-case .da-state { margin-inline-start:3px; }
+.da-report .dr-filter select { max-width:310px; }
+.dr-case >button { margin-top:8px; }
+@container (max-width:420px) {
+  .da-report [data-comparison] .da-head { flex-wrap:wrap; }
+  .da-report .dr-period button { padding-inline:6px; }
+  .da-report .dr-stats { font-size:12px;gap:5px; }
+}

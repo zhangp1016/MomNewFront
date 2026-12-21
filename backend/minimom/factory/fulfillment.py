@@ -338,6 +338,8 @@ class Fulfillment:
                 if x.origin_id == b.id and x.purpose == "replacement"
             ),
             "firstArticle": b.first_article,
+            "opening": b.opening if not restricted else None,
+            "inspection": self.versions[b.version_id].inspection,
         }
 
     def live_orders(self):
@@ -434,7 +436,10 @@ class Fulfillment:
                         "drawing": v.drawing,
                         "step": t.sequence + 1,
                         "purpose": batch.purpose,
-                        "firstArticle": batch.first_article if t.sequence == 0 else None,
+                        "firstArticle": batch.first_article if t.sequence == batch.entry_sequence else None,
+                        "inspection": v.inspection
+                        if t.sequence == batch.entry_sequence and batch.first_article
+                        else None,
                         "stepCount": len(v.operations),
                         "operationId": t.operation_id,
                         "operationCode": operation.get("code") or f"OP{(t.sequence + 1) * 10}",

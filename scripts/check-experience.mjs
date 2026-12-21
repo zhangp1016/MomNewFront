@@ -150,6 +150,8 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await q('[data-arc-filter=filter]').selectOption('history');
   assert.equal(await q('.pa-index .pa-file').count(),2);
   await q('[data-arc-query]').fill('O03012');
+  // The old preview may already contain the selected program during the search debounce.
+  await q('.pa-filters small').filter({hasText:/^1 份$/}).waitFor();
   await q('.pa-view pre').filter({hasText:'O03012'}).waitFor();
   assert.equal(await q('.pa-index .pa-file').count(),1);
   await click('arc-mode','','steps');
@@ -244,7 +246,15 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await assistant.locator('[data-close]').click();
   await assistant.locator('[data-confirm]').click();
   assert.doesNotMatch(await q('body').innerText(),/首件待验/);
-  await q('[data-do=select]').filter({hasText:'SO-1008'}).first().click();
+  const task=q('[data-do=select]').filter({hasText:'SO-1008'}).first();
+  const detail=page.waitForResponse(r=>r.url().endsWith('/operations/page'));
+  await task.click();
+  await q('.fx-drawer:visible').waitFor();
+  const response=await detail;
+  assert.equal(response.status(),200);
+  const available=(await response.json()).tasks;
+  assert.deepEqual([...new Set(available.map(t=>t.orderNo))],['SO-1008']);
+  assert.ok(available.every(t=>t.stationCode.startsWith('TC-')),'turning operators only see their stations');
   await has('HX-T-201-A-OP10-O02011.nc');
   assert.doesNotMatch(await q('body').innerText(),/OP20/);
   await click('preview-file');

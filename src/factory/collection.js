@@ -1,5 +1,5 @@
 import {request,sitePath} from './api.js';
-import {btn,esc,icon,link,lookup,tag} from './ui.js';
+import {btn,esc,icon,input,link,lookup,select,tag} from './ui.js';
 import {monitorKinds,operatingMode,signalLabel,timeLabel} from './measurements.js';
 
 export const windows=[[900,'15 分钟'],[3600,'1 小时'],[28800,'8 小时'],[86400,'24 小时']];
@@ -45,6 +45,51 @@ function pointValue(row){
   return row.value+(row.unit?' '+row.unit:'');
 }
 
+const pilotKind={sim:'模拟联调',edge:'外部采集',unknown:'网关未提供点表标识',changed:'点表与采集端不一致'};
+const verdict={match:'一致',different:'有偏差',unchecked:'未核对'};
+function checkHistory(commission){
+  if(!commission)return '';
+  const {mapping,kind,records}=commission;
+  const label=mapping?mapping.slice(-8):'';
+  const current=records.find(row=>row.mapping===mapping);
+  const mismatch=current?.points.some(x=>x.result==='different');
+  const title=['sim','edge'].includes(kind)&&mapping?
+    (!current?'本点表待核对':mismatch?'上次发现偏差':'已留存核对记录'):'待确认点表';
+  return `<div class="mc-commission">
+    <div><b>${esc(pilotKind[kind])} ${esc(label)}</b>
+      ${tag(title,!current||mismatch?'warn':'info')}</div>
+    ${records.length?`<details><summary>最近核对 · ${records.length} 条</summary>
+      ${records.map(x=>`<article>
+        <b>${esc(new Date(x.at).toLocaleString('zh-CN',{hour12:false}))} · ${esc(x.operator)}</b>
+        <p>${esc(pilotKind[x.kind])} · ${esc(x.protocol)} · 点表 ${esc(x.mapping.slice(-8))} · 采样 #${esc(x.seq)}</p>
+        <p>${x.points.map(item=>esc(item.name+' '+pointValue(item)+' '+verdict[item.result])).join('　')}</p>
+        <p>截至核对帧的 ${x.frames} 条采样 · 离线 ${x.offline} 条 · 超时间隔 ${x.gaps} 次 · 最长间隔 ${x.maxGapMs==null?'—':duration(x.maxGapMs/1000)}${x.changed?' · 含不同点表':''}</p>
+        <p>${esc(x.note)}</p></article>`).join('')}</details>`:''}
+    </div>`;
+}
+
+export function pointForm(channelId,data){
+  const {commission,points,capturedAt,seq,stationId,code}=data;
+  const {mapping,kind,fields}=commission;
+  const rows=points.filter(x=>fields.includes(x.key)&&x.value!=null);
+  return {kind:'device.check',title:'核对采集点',save:'留存记录',
+    html:`<div class="fx-wide mc-check-info"><b>${esc(code)} · ${esc(pilotKind[kind])} · ${esc(commission.protocol)} · ${esc(mapping.slice(-8))}</b>
+      <p>固定采样 ${esc(time(capturedAt))} · #${esc(seq)} · ${commission.protected?'采集端声明已加密':'未声明加密'}</p>
+      <p>${kind==='sim'?'仅留存模拟联调记录。':'对照同一时刻的机床面板，未核对的读数请留空。'}记录不会改变联网状态。</p></div>
+      ${rows.map(x=>select('check_'+x.key,x.name+' · '+pointValue(x),
+        [['',x.key==='state'?'请选择':'未核对'],['match','一致'],['different','有偏差']],'',false,x.key==='state')).join('')}
+      ${input('note','核对依据或偏差说明','','text','required maxlength="120" placeholder="记录面板读数或现场单号，请勿填写账号和密钥"',true)}`,
+    read(form){
+      const values=new FormData(form),comparisons={};
+      for(const x of rows){
+        const value=values.get('check_'+x.key);
+        if(value)comparisons[x.key]=value;
+      }
+      return {stationId,channelId,seq,mapping,comparisons,note:values.get('note').trim()};
+    },
+  };
+}
+
 function details(data){
   const {adapter,health:h,quality,points}=data;
   const fresh=quality==='valid';
@@ -57,12 +102,13 @@ function details(data){
     <div class="mc-stats">${stat('最近采样',time(data.capturedAt))}${stat('有读数的点位',count+' / '+points.length)}
       ${stat('接收延迟',h?.lagMs!=null&&ok?h.lagMs+' ms':'—')}${stat('待补传',h?quantity(h.pending)+' 条':'—')}</div>
     ${h?`<p class="mc-diagnostic-note">采集器累计确认 ${quantity((h.sent||0)+(h.duplicates||0))} 条　重复 ${quantity(h.duplicates)}　隔离 ${quantity(h.quarantined)}　重连 ${quantity(h.reconnects)}</p>`:''}
+    ${checkHistory(data.commission)}
     <div class="mc-point-table"><div><span>采集点</span><span>源标识</span><span>换算倍率</span><span>当前值</span></div>
       ${points.map(x=>`<div><b>${esc(x.name)}</b><code>${esc(x.point)}</code><span>× ${x.factor}</span><b>${esc(pointValue(x))}</b></div>`).join('')}</div>
       <p class="mc-diagnostic-note">${!fresh?'无有效采样，当前值已留空。':'破折号表示此刻没有有效读数。'}测试连接会比对两次上报的采集序号。</p>`;
 }
 
-export function diagnostics(ctx,id,handle){
+export function diagnostics(ctx,id,handle,showForm){
   const {p,d}=ctx;
   const channel=lookup(d.channels,id);
   const station=lookup(d.stations,channel?.stationId);
@@ -74,12 +120,18 @@ export function diagnostics(ctx,id,handle){
     <span>${esc(station.code)}</span><button aria-label="关闭" type="submit">${icon('close')}</button></header>
     <div class="mc-scroll">正在读取采集点…</div>
     <div class="mc-templates" hidden></div>
-    <footer><span role="status"></span><button type="button" class="ui-primary" data-test-channel>${icon('play')}测试连接</button></footer></form>`;
+    <footer><span role="status"></span><button type="button" class="ui-secondary" data-compare hidden>核对点位</button><button type="button" class="ui-primary" data-test-channel>${icon('play')}测试连接</button></footer></form>`;
   document.body.append(modal);
   const test=modal.querySelector('[data-test-channel]'),status=modal.querySelector('[role=status]');
   const content=modal.querySelector('.mc-scroll'),controller=new AbortController();
   const templates=modal.querySelector('.mc-templates');
   const query=new URLSearchParams({channelId:channel.id,stationId:station.id});
+  const compare=modal.querySelector('[data-compare]');
+  compare.onclick=()=>{
+    if(!last||compare.disabled)return;
+    modal.close();
+    showForm('device.check',channel.id,{...last,stationId:station.id,code:station.code});
+  };
   let timer,start=null,last;
   test.disabled=true;
   async function refresh(){
@@ -88,7 +140,13 @@ export function diagnostics(ctx,id,handle){
         {person:p,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)])});
       if(!modal.open)return;
       const y=content.scrollTop;
-      content.innerHTML=details(data);content.scrollTop=y;
+      const open=content.querySelector('.mc-commission details')?.open;
+      content.innerHTML=details(data);
+      const history=content.querySelector('.mc-commission details');
+      if(open&&history)history.open=true;
+      content.scrollTop=y;
+      compare.hidden=!data.commission?.mapping||!['edge','sim'].includes(data.commission.kind);
+      compare.disabled=data.quality!=='valid'||data.seq==null;
       if(!last&&Object.keys(data.templates||{}).length){
         templates.hidden=false;
         templates.textContent='下载点位模板';
@@ -119,7 +177,7 @@ export function diagnostics(ctx,id,handle){
       if(!modal.open)return;
       if([401,403,409].includes(e.status)){modal.close();handle(e);return;}
       content.textContent='读取采集点失败，正在重试。';
-      status.textContent='连接中断';test.disabled=true;start=null;
+      status.textContent='连接中断';test.disabled=compare.disabled=true;start=null;
     }finally{if(modal.open)timer=setTimeout(refresh,1500);}
   }
   test.onclick=()=>{test.disabled=true;start=performance.now();status.textContent='正在等待新的有效采样…';};
@@ -130,7 +188,7 @@ export function diagnostics(ctx,id,handle){
 export async function startTrial(ctx,scenario){
   const {s,p,d,can}=ctx;
   const channel=d.observations?.channel;
-  if(!channel||channel.stationId!==s.id||!d.observations.adapter?.simulated||
+  if(!channel||channel.stationId!==s.id||!d.observations.adapter?.simulated||d.observations.adapter.remote||
     !can('devices.configure')||!can('guard.review')||!Object.hasOwn(scenarios,scenario))return;
   return request(sitePath(p)+'/device-simulation',{method:'POST',person:p,
     body:{nonce:crypto.randomUUID(),scenario,stationId:s.id,channelId:channel.id}});
@@ -158,7 +216,7 @@ export function labReady(observations){
 
 export function labPanel(ctx,info){
   const {adapter,trials}=info.observations||{};
-  if(!adapter?.simulated||!ctx.can('devices.configure')||!ctx.can('guard.review'))return '';
+  if(!adapter?.simulated||adapter.remote||!ctx.can('devices.configure')||!ctx.can('guard.review'))return '';
   const run=trials?.[0],busy=run&&!run.finished;
   const enabled=labReady(info.observations);
   const fault=run&&['chipping','breakage','reject','timeout'].includes(run.scenario);

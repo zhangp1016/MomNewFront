@@ -7,7 +7,7 @@ export function captureSetting(d,can,asset,station){
   if(!installedAt(asset,station)||station.type==='qc')return '';
   const channel=channelFor(d,station,asset);
   const labels=channel?row('采集来源',channel.source)+
-    (channel.adapter?row('点位配置',channel.adapter.profile+' · '+channel.adapter.points+' 项'):'')+
+    (channel.adapter?row('点位配置',channel.adapter.profile+(channel.adapter.remote?' · '+channel.adapter.protocol:' · '+channel.adapter.points+' 项')):'')+
     row('控制系统',channel.controller)+row('设备序列号',channel.serial)+
     `<div class="fx-line"><span>最后采样</span><b data-last-at="${esc(station.id)}">${station.capturedAt?esc(when(station.capturedAt)):'等待首条数据'}</b></div>`:'';
   if(!can('devices.configure'))return labels;

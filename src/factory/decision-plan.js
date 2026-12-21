@@ -3,6 +3,7 @@ import {isDraft} from './assistant-actions.js';
 import {assistantCall} from './assistant-client.js';
 import {hasIdentifier} from './model-answers.js';
 import {esc,icon} from './ui.js';
+import {reviewPanel} from './decision-review.js';
 import {aims,button,movable,preset,select,settings} from './decision-inputs.js';
 
 const label={baseline:'保留顺序',priority:'优先插单',alternate:'备选工位',split:'分批交付'};
@@ -14,7 +15,7 @@ const delta=v=>v==null?'无法对照':v===0?'不变':(v<0?'提前 ':'推后 ')+M
 const top=(title,action='')=>`<div class="da-head"><b>${esc(title)}</b>${action}</div>`;
 const limited=()=>status('无法核对全厂占用','需要具有全厂范围的计划、技术审核或经营管理权限。当前岗位可核对已授权的原始业务。');
 const decisionCall=(c,route,data,signal)=>assistantCall(c.person,'decisions/'+route,{revision:c.workspace.revision,...data},signal);
-const planIntent=/比较安排|交付试算|交期试算|何时(能)?(交齐|齐套|发货)|最晚(开工|干预)|什么时候(能)?交齐|能否交齐|能交齐吗|方案比较|插单|备机|备选工位|分批交付|决策复盘|交期复盘|试算复盘|工时设置|工厂日历|协调草稿|对客说明|交付预判|能(不能|否)按[时期]交|能赶[上得及]|赶得上|会(不会|否)延期|剩(下)?多少(时间|余量)|能腾出多久/;
+const planIntent=/比较安排|交付试算|交期试算|何时(能)?(交齐|齐套|发货)|最晚(开工|干预)|什么时候(能)?交齐|能否交齐|能交齐吗|方案比较|插单|备机|备选工位|分批交付|决策复盘|交期复盘|试算复盘|误报|漏报|预警复盘|预测复盘|工时设置|工厂日历|协调草稿|对客说明|交付预判|能(不能|否)按[时期]交|能赶[上得及]|赶得上|会(不会|否)延期|剩(下)?多少(时间|余量)|能腾出多久/;
 const strategy=q=>/插单/.test(q)?'priority':/备机|备选工位/.test(q)?'alternate':/分批/.test(q)?'split':'baseline';
 
 export function trialFor(plan){
@@ -60,10 +61,10 @@ function planAnswer(c,plan){
     note:(r.example?'示例工时仅供体验。':'')+tradeoff+(warning||'按原订单的交期和所列前提试算，不会改动订单和任务。'),
     rows,sources:[text([c.person.workshop.name,timestamp(new Date(o.at*1000).toISOString(),o.zone),'业务 #'+o.revision,'设置 v'+o.version,r.rule==='queue-1'?'排队试算 v1':r.rule,r.analysis?.status==='verified'?'内网建议已核对':''])]};
 }
-function reviewAnswer(c,v){
+export function reviewAnswer(c,v){
   const decisions=v.items.filter(r=>r.decision);
   const links=c.actions.some(a=>a.id==='compare')?
-    [...new Set(decisions.map(r=>r.decision.focus))].filter(id=>c.workspace.orders.some(o=>o.id===id)).map(id=>link('order',id,'原订单')):[];
+    [...new Set([...decisions.map(r=>r.decision.focus),...v.cases.items.map(r=>r.id)])].filter(id=>c.workspace.orders.some(o=>o.id===id)).map(id=>link('order',id,'原订单')):[];
   return {action:'review',review:v,title:'决策复盘',target:{},subtitle:c.person.workshop.name+' · '+v.day,
     rows:decisions.map(r=>fact(r.decision.number,r.decision.label+' · '+answer[r.decision.answer],r.decision.reason)),
     links,note:'全厂业务记录与个人会话分开保留。未选方案的效果仅为当时试算。',
@@ -75,7 +76,10 @@ export async function queryPlan(c,q,{target,signal,proposed,intranet}){
   if(prohibited(q))return boundary();
   if(!c.actions.some(a=>a.id==='compare'))return limited();
   if(/(本|这个|当前)车间/.test(q))return status('比较安排需要全厂占用','请按全厂范围试算，避免漏掉其他车间的前序和共享资源。');
-  if(!proposed&&/复盘/.test(q))return reviewAnswer(c,await decisionCall(c,'review',{},signal));
+  if(!proposed&&/复盘|误报|漏报/.test(q)){
+    const category=/误报/.test(q)&&!/漏报/.test(q)?'falseAlarm':/漏报/.test(q)&&!/误报/.test(q)?'miss':'attention';
+    return reviewAnswer(c,await decisionCall(c,'review',{category,daysAhead:/提前\s*[三3]\s*天/.test(q)?3:1},signal));
+  }
   let plan=proposed;
   if(!plan){
     const names=c.workspace.orders.filter(o=>mentions(q,o.orderNo));
@@ -228,12 +232,6 @@ export function planBody(live){
   `;
 }
 
-const percent=value=>value==null?'—':value+'%';
-const summaryMetric=v=>`<div class="da-grid da-count"><small>提前 ${v.days} 天</small><small>试算</small><small>人工预计</small>
-  ${[['有效估计','estimated'],['覆盖率','coverage'],['命中率','precision'],['延误捕获','recall'],['平均误差/天','error']].map(([k,field])=>
-    '<span>'+k+'</span>'+[v.system,v.manual].map(item=>'<b>'+(['coverage','precision','recall'].includes(field)?percent(item[field]):item[field]??'—')+'</b>').join('')).join('')}</div>
-    <small>可复盘 ${v.system.total} 单，延误 ${v.system.delayed} 单。原规则提示 ${v.reminders} 单，命中 ${v.reminderHits} 单。其中改期 ${v.changed} 单，按新交期延误 ${v.lateNow} 单。记录选择后按期 ${v.helped} 单。</small>`;
-
 function conditions(item,live){
   const dayNames=' 一二三四五六日';
   const c=item.calendar,d=item.decision;
@@ -267,19 +265,22 @@ function outcomeRow(r,d){
 
 export function reviewBody(live){
   const v=live.review;
-  return `<section>${top('历史对照 · 发运日期')}
-    <small>按订单与当时交期去重，以原交期评估发运日期。待到期未交齐、已取消和非发运目标不参与统计。缺少样本显示“—”。记录选择不代表已执行或产生收益。</small>
-    ${v.metrics.map(summaryMetric).join('')}
-    ${v.leadDays==null?'':'<p>首次有效提示平均提前 '+v.leadDays+' 天</p>'}</section>
+  return `${reviewPanel(live)}
     <section>${top('近期记录 · '+v.items.length+(v.total>v.items.length?' / '+v.total:''))}
       ${!v.items.length?'<small>尚无复盘记录。管理员可在日历与工时中开启静默试算，也可在比较后记录一次选择。</small>':''}
-      ${v.items.map(item=>{
+      ${v.items.map((item,index)=>{
         const d=item.decision;
         const rows=d?item.rows.filter(r=>r.id===d.focus||d.effects.some(e=>e.id===r.id)):item.rows;
-        return `<details class="da-row"><summary><b>${esc(d?text([d.number,answer[d.answer]]):'静默试算')}</b>
+        const end=item.offset+rows.length;
+        const move=(label,offset)=>`<button type="button" data-plan="record-page" data-record-index="${index}" data-offset="${offset}">${label}</button>`;
+        return `<details class="da-row" data-history-record="${index}"><summary><b>${esc(d?text([d.number,answer[d.answer]]):'静默试算')}</b>
           <span>${esc(item.day)} · #${item.revision}</span>${icon('chevron')}</summary>
           ${d?'<p>'+esc(text([d.label,d.by,d.reason]))+'</p>':''}
           ${conditions(item,live)}
+          ${!d&&item.count>item.pageSize?`<div class="da-controls">
+            ${item.offset?move('上一页',item.offset-item.pageSize):''}
+            <small>${item.offset+1}–${end} / ${item.count} 单</small>
+            ${end<item.count?move('下一页',end):''}</div>`:''}
           ${rows.map(r=>outcomeRow(r,d)).join('')}
           </details>`;
       }).join('')}</section>`;

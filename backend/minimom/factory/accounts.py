@@ -181,7 +181,6 @@ async def enter(request: Request, data: Credentials | Setup) -> Response:
     state = request.app.state
     settings = state.settings
     ensure(not request.query_params, "invalid_query", 422)
-    ttl = settings.session_minutes * 60
     request_id = request.state.request_id
     try:
         async with state.database.transaction() as db:
@@ -196,8 +195,12 @@ async def enter(request: Request, data: Credentials | Setup) -> Response:
                 member_id = await initialize(db, data, request_id)
             else:
                 member_id = await signin(db, data)
-            token = await new_session(
-                db, member_id, ttl, request_id, data.terminalArea if isinstance(data, Credentials) else None
+            token, ttl = await new_session(
+                db,
+                member_id,
+                settings,
+                request_id,
+                data.terminalArea if isinstance(data, Credentials) else None,
             )
             previous = request.cookies.get(settings.cookie)
             if token and previous:

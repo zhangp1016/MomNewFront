@@ -10,6 +10,7 @@ from .context import Action, Job, iso
 from .fields import Code, Count, Id, Name, ensure
 from .production import check_order, finish_step, scoped_task, steps
 from .programs import invalidate
+from .quality import Measurement, inspect, needs_first
 from .records import trace
 from .tables import Batch, Delivery, Handoff, Line, Order, ProgramIssue, Task, Trace, Version
 
@@ -195,26 +196,30 @@ class FirstArticle(Action):
     kind: Literal["task.first"]
     id: Id
     decision: Literal["accept", "reject"]
+    measurements: Annotated[list[Measurement], Field(max_length=30)] = Field(default_factory=list)
     reason: Name
 
     async def execute(self, job):
         task, batch = await scoped_task(job, self.id)
         ensure(
             batch.first_article == "pending"
-            and task.sequence == 0
+            and task.sequence == batch.entry_sequence
             and task.done == 1
             and task.state == "running",
             "invalid_state",
         )
+        readings, detail = await inspect(
+            job, task, batch, "first", 1, self.measurements, self.decision == "accept"
+        )
         if self.decision == "accept":
             batch.first_article = "accepted"
-            trace(job, batch, "first.accept", 1, self.reason, task)
+            trace(job, batch, "first.accept", 1, self.reason, task, readings, detail or None)
             if task.done == batch.quantity:
                 await finish_step(job, batch, task)
             label = "首件通过"
         else:
             task.done = 0
-            trace(job, batch, "first.reject", 1, self.reason, task)
+            trace(job, batch, "first.reject", 1, self.reason, task, readings, detail or None)
             label = "首件退修"
         return task.id, f"{batch.number} · {label} · {self.reason}"
 
@@ -232,6 +237,7 @@ async def redirect(job: Job, batch: Batch, task_id: str, n: int, note: str):
             line_id=batch.line_id,
             version_id=batch.version_id,
             purpose="rework",
+            first_article="pending" if target.sequence == 0 and needs_first(version) else None,
             origin_id=batch.id,
             number=f"RW-{job.revision:08d}",
             quantity=n,

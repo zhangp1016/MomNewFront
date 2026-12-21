@@ -128,3 +128,12 @@
   #monitor .mc-choices button { padding:6px 8px; }
   .mc-toolbar small { margin-left:0; }
 }
+
+.mc-commission { font-size:13px; border-top:1px solid var(--panel-rule); padding:12px 0; }
+.mc-commission>div { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.mc-commission summary { color:var(--icon-accent); cursor:pointer; margin-top:8px; }
+.mc-commission article { padding:12px; margin-top:8px; border-radius:8px; background:var(--panel-inset); overflow-wrap:anywhere; }
+.mc-commission p, .mc-check-info p { margin:4px 0 0; color:var(--muted); line-height:1.65; font-size:13px; }
+.mc-check-info { overflow-wrap:anywhere; }
+.mc-diagnostics .mc-point-table code { overflow-wrap:anywhere; }
+.mc-diagnostics [data-compare][hidden] { display:none; }

@@ -60,15 +60,16 @@ export function workshop(ctx){
     ${pending?bar(btn('area-transfers','待交接 · '+pending+' 批',area,'process','ui-link')):''}
     ${unplaced.length?hint(unplaced.length+' 个工位待摆放，可从工位列表查看'):''}
     <details class="machine-directory"><summary>${icon('list')} 工位列表 ${icon('chevron')}</summary>${directory}</details></div>`;
+  const board=tasks?btn('production-board','生产大屏',area,'machine',visible?'fx-camera':'ui-secondary'):'';
   const toolbar=bar(...[['angle','斜视','product'],['top','俯视','layout'],['reset','复位','reset'],['pan','平移','locate'],['plan',s.plan?'三维':'平面','grid']].map(([k,title,i])=>
     btn('camera',title,k,i,'fx-camera '+((s.pan&&k==='pan')||s.camera===k?'is-active':''))),
-    btn('display-settings','显示','','sliders','fx-camera '+(s.displayOpen?'is-active':'')))+(s.displayOpen?displayPanel(prefs):'');
+    btn('display-settings','显示','','sliders','fx-camera '+(s.displayOpen?'is-active':'')),board)+(s.displayOpen?displayPanel(prefs):'');
   const empty=`<section class="fx-start"><div class="fx-start-icon">${icon('shop')}</div>
     <h1>${esc(name)}</h1><p>${full?'添加工位，开始布置车间。':'当前没有可见的启用工位，请联系管理员分配工位。'}</p>
-    ${bar(full&&primary('view','布置车间','stations','layout'),full&&!local.length&&btn('station.template','使用六工位布局','','grid'))}
+    ${bar(board,full&&primary('view','布置车间','stations','layout'),full&&!local.length&&btn('station.template','使用六工位布局','','grid'))}
     ${full?hint(local.length?'可在编辑布局时重新启用已有工位。':'从资源库选择模型，或用六工位布局快速开始。'):''}</section>`;
   const awaiting=`<section class="fx-start"><div class="fx-start-icon">${icon('layout')}</div>
-    <h1>车间尚未布置</h1><p>${full?'在账号菜单的「车间布局」中点击「编辑布局」，即可摆放已有工位。':'可在工位列表中查看任务和设备信息。'}</p></section>`;
+    <h1>车间尚未布置</h1><p>${full?'在账号菜单的「车间布局」中点击「编辑布局」，即可摆放已有工位。':'可在工位列表中查看任务和设备信息。'}</p>${bar(board)}</section>`;
   const result={body:visible?'':stations.length?awaiting:empty,overview:stations.length||visible?overview:picker,
     toolbar:visible?toolbar:'',plan:layout&&visible?planMap(d,layout,s.id,undefined,false,{prefs,dimmed:id=>!filterMatch(d,{id},s.workFilter)}):''};
   if(station)result.drawer=stationDrawer(ctx,station);

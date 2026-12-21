@@ -78,7 +78,8 @@ export async function login(app,message=''){
     try{
       if(training)await request('/account/experience',{method:'POST',body:values});
       else await enter(values,setup);
-      location.replace(siteRoot+'/');
+      const board=new URLSearchParams(location.search).get('screen')==='production';
+      location.replace(siteRoot+'/'+(board?location.search:''));
     }
     catch(error){button.disabled=false;alert.textContent=error.message;}
   });

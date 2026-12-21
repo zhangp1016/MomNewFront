@@ -292,3 +292,27 @@
 .pc-cover{position:relative;border:1px solid var(--line);overflow:hidden;margin-bottom:14px;padding:0}
 .pc-cover img{display:block;height:100%;width:100%;object-fit:contain}
 .pc-cover span{position:absolute;right:10px;bottom:9px;color:#476084}
+
+.fx .fx-modal:has(.sh-window) { width:min(820px,96vw); }
+.sh-window,.sh-tiles,.sh-voucher { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.sh-window small,.sh-opening .fx-check,.sh-opening .fx-hint { grid-column:1/-1; }
+.sh-tiles>div,.sh-list,.sh-opening { background:var(--panel-inset); border-radius:10px; padding:14px; min-width:0; }
+.sh-tiles b,.sh-voucher b { display:block; overflow-wrap:anywhere; }
+.sh-tiles b { font-size:24px; font-variant-numeric:tabular-nums; margin-block:3px; }
+.sh-tiles small,.sh-voucher small,.sh-window small { color:var(--muted); overflow-wrap:anywhere; }
+.sh-list summary { cursor:pointer; font-weight:600; }
+.sh-list [data-sh-ledger] { max-height:216px; overflow:auto; scrollbar-width:thin; }
+.sh-voucher,.sh-record { border-top:1px solid var(--panel-rule); padding:10px 0; margin-top:6px; font-size:13px; }
+.sh-voucher>div:last-child { text-align:right; }
+.sh-order { align-items:center; font-variant-numeric:tabular-nums; }
+.sh-list [data-sh-selection]:not([hidden]) { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding-top:8px; font-size:13px; }
+.sh-list [data-sh-selection] strong { overflow-wrap:anywhere; }
+.sh-opening:not([hidden]) { display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.sh-opening { border:1px solid var(--panel-rule); margin-top:12px; }
+@media(max-width:620px) {
+  .sh-opening:not([hidden]),.sh-tiles,.sh-window,.sh-voucher { grid-template-columns:1fr; gap:6px; }
+  .sh-voucher>div:last-child { text-align:start; }
+  .sh-tiles>div { display:flex; align-items:center; gap:7px; padding:9px; flex-wrap:wrap; }
+  .sh-tiles b { font-size:18px; margin:0; }
+}
+.sh-list select { font:inherit; padding:5px 9px; color:inherit; background:var(--panel-surface); border:1px solid var(--panel-rule); border-radius:6px; }

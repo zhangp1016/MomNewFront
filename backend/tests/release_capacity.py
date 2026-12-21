@@ -72,7 +72,7 @@ async def test_ten_readers(site):
             await me(c)
             clients.append(c)
         await fill(app, 1000)
-        timings = {"index": [], "details": []}
+        timings = {"index": [], "details": [], "wallboard": []}
         wave = asyncio.Barrier(len(clients))
 
         async def read(c, i):
@@ -95,6 +95,16 @@ async def test_ten_readers(site):
             )
             timings["details"].append(perf_counter() - start)
             assert len(page["tasks"]) == 108 and {o["id"] for o in page["orders"]} == set(ids)
+            await wave.wait()
+            start = perf_counter()
+            screen = await c.get(SHOP + "/wallboard")
+            timings["wallboard"].append(perf_counter() - start)
+            assert screen.status_code == 200
+            projection = screen.json()
+            assert projection["delivery"]["open"] == 1000
+            assert sum(sum(s["counts"].values()) for s in projection["stations"]) == 3000
+            if not i:
+                print("Wallboard bytes", len(screen.content), "wire", screen.headers.get("content-length"))
 
         for n in range(2):
             await asyncio.gather(*(read(c, i + n * 10) for i, c in enumerate(clients)))

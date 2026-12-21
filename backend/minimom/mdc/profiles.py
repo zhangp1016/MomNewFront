@@ -1,5 +1,6 @@
 """Trusted, local point configuration. Never take a network address from a browser."""
 
+import hashlib
 import json
 import logging
 import math
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from ..factory.fields import Id
 from .lab import MACHINES
@@ -60,6 +61,8 @@ class Source(BaseModel):
     period: float = Field(default=1, ge=0.25, le=60)
     max_age: float | None = Field(default=None, gt=0, le=900)
     device: str = ""
+    authRef: Id | None = None
+    _configuration: Path | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def check(self):
@@ -75,6 +78,8 @@ class Source(BaseModel):
             or site.port == 0
         ):
             raise ValueError("Invalid protocol endpoint")
+        if self.authRef and (self.simulated or site.scheme == "http"):
+            raise ValueError("Credentials require OPC UA security or HTTPS on a field source")
         if self.simulated and (
             site.hostname != "127.0.0.1"
             or "tick" not in self.points
@@ -95,6 +100,14 @@ class Source(BaseModel):
         if self.device and not self.device.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Expected device name")
         return self
+
+    @property
+    def mapping(self):
+        """Bind observations to a specific config without disclosing addresses or file paths."""
+        data = self.model_dump(exclude={"profile"})
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:24]
+        transport = "protected" if self.authRef or self.endpoint.startswith("https://") else "plain"
+        return f"{'sim' if self.simulated else 'edge'}-{self.protocol}-{transport}-{digest}"
 
     @property
     def simulated_lathe(self):
@@ -141,6 +154,7 @@ def registry(directory: Path | None, *, partial=False) -> dict[str, Source]:
                 raise
             LOG.error("Skipping invalid or duplicate source at row %s", index)
             continue
+        site._configuration = directory
         result[site.channel] = site
     if not result:
         raise ValueError("No valid sources")

@@ -23,6 +23,7 @@ class Job:
     db: AsyncSession
     actor: Actor
     revision: int
+    mdc: dict | None = None
 
     @property
     def shop(self):

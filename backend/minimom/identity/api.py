@@ -17,7 +17,7 @@ class SignIn(BaseModel):
     ticket: SecretStr | None = None
 
 
-async def authenticated(request: Request) -> Actor:
+async def session_identity(request: Request) -> Actor:
     state = request.app.state
     token = request.cookies.get(state.settings.cookie, "")
     async with state.database.sessions() as session:
@@ -50,6 +50,16 @@ async def authenticated(request: Request) -> Actor:
     return actor
 
 
+# Display terminals may identify themselves and read the wallboard only.
+# New business endpoints inherit this boundary, including endpoints without a module grant.
+async def authenticated(request: Request) -> Actor:
+    actor = await session_identity(request)
+    if actor.display_only:
+        raise Problem(403, "access_denied")
+    return actor
+
+
+SessionIdentity = Annotated[Actor, Depends(session_identity)]
 Principal = Annotated[Actor, Depends(authenticated)]
 router = APIRouter(prefix=API, tags=["identity"])
 
@@ -62,10 +72,9 @@ async def sign_in(request: Request, data: SignIn) -> Response:
     if request.query_params or (state.preview and code is not None) or (not state.preview and not code):
         raise Problem(422, "login_method")
     request_id = request.state.request_id
-    ttl = settings.session_minutes * 60
     async with state.database.transaction() as session:
         member_id = state.sample_member if state.preview else await redeem(session, code)
-        token = await new_session(session, member_id, ttl, request_id)
+        token, ttl = await new_session(session, member_id, settings, request_id)
         previous = request.cookies.get(settings.cookie)
         if token and previous:
             await end_session(session, previous, request_id)
@@ -110,7 +119,7 @@ def clear_cookie(settings) -> Response:
 
 
 @router.get("/me", operation_id="readMe")
-async def read_me(request: Request, actor: Principal) -> dict:
+async def read_me(request: Request, actor: SessionIdentity) -> dict:
     if request.query_params:
         raise Problem(422, "invalid_query")
     data = {**actor.public(), "scopeRevision": request.state.scope_revision}

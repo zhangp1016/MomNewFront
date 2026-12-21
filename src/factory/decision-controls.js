@@ -1,5 +1,5 @@
 import {assistantCall} from './assistant-client.js';
-import {initialize} from './decision-plan.js';
+import {initialize,reviewAnswer} from './decision-plan.js';
 import {append,preset,readEdit,checkEdit} from './decision-inputs.js';
 import {sensitive} from './assistant-actions.js';
 
@@ -34,6 +34,7 @@ export function decisionControls(panel,{active,send,context,confirm,message,rend
   });
   panel.addEventListener('change',event=>{
     const plan=active()?.plan,field=event.target;
+    if(field.matches('[data-review-filter]'))return reloadReview({category:field.value});
     if(!plan||saving)return;
     if(field.matches('[data-field]')){readEdit(el('.da-editor'),plan);return;}
     const key=field.dataset.choice;
@@ -64,7 +65,76 @@ export function decisionControls(panel,{active,send,context,confirm,message,rend
       if(active()?.plan===plan&&!sessionError(error))message(error.message);
     }finally{saving=false;box.inert=false;}
   }
+  async function reloadReview(patch={},note=null,expected=active()){
+    const c=context(),v=expected?.review;
+    if(saving||!v||active()!==expected||c.disabled||v.revision!==c.workspace.revision)
+      return message('工作区已有变化，请重新读取。');
+    const box=el('[data-comparison]'),scroll=el('.ask-scroll');
+    const offset=scroll.scrollTop;
+    let recorded=false;
+    saving=true;box.inert=true;
+    try{
+      const options={revision:v.revision,daysAhead:v.cases.days,category:v.cases.filter,offset:0,...patch};
+      if(note){
+        await assistantCall(c.person,'decisions/review-note',{...note,revision:v.revision});
+        recorded=true;
+        if(active()!==expected||!panel.open)return;
+      }
+      const data=await assistantCall(c.person,'decisions/review',options);
+      if(!panel.open||active()!==expected)return;
+      Object.assign(expected,reviewAnswer(c,data));
+      render();
+      scroll.scrollTop=offset;
+      if(patch.offset!=null)el('.dr-filter')?.scrollIntoView({block:'nearest'});
+      message(recorded?'已记录归因。订单与排程保持不变。':'');
+    }catch(error){
+      if(active()===expected&&!sessionError(error)){
+        const filter=el('[data-review-filter]');
+        if(filter)filter.value=v.cases.filter;
+        message(recorded?'已记录，请重新读取复盘结果。':error.message);
+      }
+    }finally{saving=false;box.inert=false;}
+  }
+  async function recordPage(button,expected){
+    const c=context(),v=expected.review;
+    if(c.disabled||v.revision!==c.workspace.revision)return message('工作区已有变化，请重新读取。');
+    const index=Number(button.dataset.recordIndex),item=v.items[index];
+    if(!item||item.decision)return;
+    const selector='[data-history-record="'+index+'"]';
+    const details=el(selector);
+    saving=true;details.inert=true;
+    try{
+      const page=await assistantCall(c.person,'decisions/review-record',{
+        revision:v.revision,recordId:item.id,offset:Number(button.dataset.offset)
+      });
+      if(!panel.open||active()!==expected)return;
+      Object.assign(item,page);
+      render();
+      const next=el(selector);
+      next.open=true;
+      next.querySelector('summary').focus({preventScroll:true});
+      next.scrollIntoView({block:'start'});
+      message();
+    }catch(error){
+      if(active()===expected&&!sessionError(error))message(error.message);
+    }finally{saving=false;details.inert=false;}
+  }
   return function handle(button){
+    const current=active(),v=current?.review;
+    if(v&&!saving){
+      const a=button.dataset.plan;
+      if(a==='record-page')return recordPage(button,current);
+      if(a==='review-days')return reloadReview({daysAhead:Number(button.dataset.days)});
+      if(a==='review-page')return reloadReview({offset:Number(button.dataset.offset)});
+      if(a==='review-note'){
+        const row=v.cases.items[Number(button.dataset.caseIndex)];
+        const reason=button.closest('.dr-case').querySelector('select').value;
+        if(!reason)return message('请先选择核实后的原因。');
+        return confirm('将 '+row.number+' 的复盘原因记为「'+v.reasons[reason]+'」。记录留在全厂复盘中，提交后保留原判断。','确认记录',
+          ()=>reloadReview({offset:v.cases.offset},{orderId:row.id,recordId:row.recordId,reason},current));
+      }
+      return;
+    }
     const plan=active()?.plan;
     if(!plan||saving)return;
     message();

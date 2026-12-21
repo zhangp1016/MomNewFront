@@ -1,3 +1,4 @@
+import {bindChecks,checkForm,readMeasurements} from './inspection.js';
 import {book,grid,panel} from './book.js';
 import {bar,btn,count,data,fields,hint,input,link,lookup,row,select,tag,when} from './ui.js';
 
@@ -55,8 +56,10 @@ export function adjustmentForm(ctx,kind,id,extra){
   }
   if(kind==='task.first'){
     const t=lookup(d.tasks,id);
-    return fields('首件检验 · '+t.batchNo,kind,hint(t.product+' · '+t.name+' · 图版 '+t.drawing)+
-      select('decision','检验判定',[['','请选择判定结果'],['accept','首件通过，允许继续'],['reject','退修后重新报首件']],'',true)+reason('检验依据与实测结果'),id,'提交首检');
+    const config=fields('首件检验 · '+t.batchNo,kind,hint(t.product+' · '+t.name+' · 图版 '+t.drawing)+
+      select('decision','检验判定',[['','请选择判定结果'],['accept','首件通过，允许继续'],['reject','退修后重新报首件']],'',true)+checkForm(d,t,'first')+reason('检验依据与实测结果'),id,'提交首检',
+      form=>({decision:form.elements.decision.value,reason:form.elements.reason.value,measurements:readMeasurements(form)}));
+    return {...config,bind:bindChecks};
   }
   if(kind==='task.correct'){
     const t=lookup(d.tasks,id),r=lookup(t.records,extra);

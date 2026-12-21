@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>MiniMOM · 客户试用验收单</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eff3f8,#101825);--fg:light-dark(#192c46,#ebf2ff);--surface:light-dark(white,#172335);--muted:light-dark(#52657d,#b0bfd6);--line:light-dark(#d6e0ea,#384964);--accent:light-dark(#294fc0,#a1baff);--soft:light-dark(#eef3ff,#20395c);--red:light-dark(#a32124,#ffaaa5);--green:light-dark(#096648,#79e1b9);font:15px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+*{box-sizing:border-box}body{margin:0}main{max-width:1190px;padding:24px 24px 60px;margin:auto}
+header,nav,.buttons,.top,.meta,.summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,nav,.top{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:1.7rem;letter-spacing:.02em}h2{font-size:1.18rem}
+header span,.num{font-weight:700;color:var(--accent);letter-spacing:.05em}
+p,small{color:var(--muted)}small{font-size:.87rem}
+button,input,select,textarea{font:inherit;line-height:1.45;border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:8px;padding:8px 10px;min-width:0;max-width:100%}
+button{font-weight:600;cursor:pointer}button:hover{border-color:var(--accent)}
+.primary{background:#304fb4;color:white;border-color:#304fb4}input,textarea,select{width:100%}
+label{display:grid;gap:4px;flex:auto;min-width:0;color:var(--muted);font-size:.88rem}input,textarea,select{color:var(--fg);font-size:1rem}
+textarea{display:block;resize:vertical}section,.summary{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-top:16px}
+section{padding:18px 20px}.meta{gap:16px;margin-bottom:12px}.meta label{flex:1 1 200px}.meta label:last-child{flex:2 1 255px}
+.summary{background:var(--soft);padding:14px 20px;gap:14px}
+.summary h2{margin-right:auto;color:var(--accent)}.summary span{font-variant-numeric:tabular-nums}
+.summary span b{margin-left:6px}.summary[data-state=stop] h2,.bad,[data-result=blocked] select,[data-result=diff] select{color:var(--red)}
+.summary[data-state=ready] h2,[data-result=pass] select,[data-result=clear] select{color:var(--green)}
+nav{margin-top:20px;gap:12px}nav select{width:auto}nav label{display:flex;align-items:center;gap:8px;flex:0 1 auto}
+.top{margin-bottom:14px}
+.row{display:grid;grid-template-columns:3ch minmax(170px,1fr) 2fr 116px 1.32fr;align-items:start;gap:16px;padding:16px 0;border-top:1px solid var(--line)}
+.row:last-child{padding-bottom:2px}
+.row p{font-size:.94rem}.row small{display:block;margin-top:3px}.row b{font-size:1rem}
+.day{grid-template-columns:155px minmax(135px,1.3fr) minmax(92px,.8fr) 128px minmax(135px,1.5fr) auto;align-items:start;gap:10px}
+.day button{margin-top:25px}
+.print{display:none;overflow-wrap:anywhere}
+#notice{margin:10px 0 0;color:var(--accent)}#notice.bad{color:var(--red)}.bottom{margin-top:18px}
+[hidden]{display:none!important}
+@media(max-width:960px){.row{grid-template-columns:3ch 1fr minmax(140px,1fr)}.case p{grid-column:2/-1}.case select{grid-column:3;grid-row:1}.case textarea{grid-column:2/-1}.day{grid-template-columns:repeat(3,1fr)}.day label:nth-child(5){grid-column:span 2}.day button{margin-top:0;align-self:end}}
+@media(max-width:595px){main{padding:14px 12px 40px}section,.summary{padding:14px 12px}.summary h2{width:100%}
+ .row{gap:9px;grid-template-columns:3ch 1fr}.case p,.case textarea,.case select{grid-column:1/-1;grid-row:auto}
+ .day{grid-template-columns:1fr}.day label:nth-child(5){grid-column:auto}.meta{gap:9px}input,textarea,select,button{font-size:16px;min-height:44px}.buttons{gap:6px}.summary{gap:10px}.top{gap:6px}h1{font-size:1.48rem}}
+@media print{
+ @page{margin:13mm;size:A4 portrait}
+ :root{color-scheme:light;font-size:10pt;--bg:white}main{max-width:none;padding:0}body{background:white}
+ nav,button,input,select,textarea,.screen,#notice{display:none!important}.print{display:block;color:var(--fg);white-space:pre-wrap;font-weight:600}
+ .group[hidden]{display:block!important}.row[hidden]{display:grid!important}
+ .row,.summary,.meta,.top,h2{break-inside:avoid}.top,h2{break-after:avoid}section{padding:8px 0;border:0}.summary{padding:8px;gap:9px}
+ .row{grid-template-columns:3ch 1fr 2fr .6fr 1.4fr;gap:7px;padding:9px 0}.day{grid-template-columns:1fr 1fr 1fr 1fr 1.5fr}
+ .case p,.case .print,.day label:nth-child(5){grid-column:auto;grid-row:auto}.meta label{flex-basis:145px}
+}
+</style>
+</head>
+<body>
+<main id="pilot">
+<header>
+  <div><span>MiniMOM　/　V0.99.55</span><h1>客户试用验收单</h1></div>
+  <div class="buttons"><button id="load">载入记录</button><input id="file" type="file" accept=".json" hidden><button id="print">打印</button><button id="save" class="primary">保存记录</button></div>
+</header>
+<p id="notice" role="status"></p>
+<section>
+  <div class="meta">
+    <label>试点代号<input id="site" maxlength="64" autocomplete="off" placeholder="如 A 厂 · 一班"></label>
+    <label>负责人代号<input id="owner" maxlength="60" autocomplete="off"></label>
+    <label>现场版本和试用范围<input id="scope" maxlength="160" autocomplete="off" placeholder="版本、车间、产品或订单范围"></label>
+  </div>
+  <p>仅记录客户现场验证。原台账继续有效，出现错版、越权或未解释账差时暂停相关流程。</p>
+  <p class="screen"><small>数据只在本页临时保留。离开前点「保存记录」，下次载入导出的 JSON 继续。请使用脱敏代号，勿录入密码、图纸或个人资料。</small></p>
+</section>
+<div class="summary" aria-live="polite">
+  <h2 id="decision">待现场核对</h2>
+  <span>已核验<b id="count"></b></span><span>阻断或差异<b id="fail"></b></span>
+  <span>生产日<b id="days"></b></span><span>订单<b id="orders"></b></span>
+</div>
+<nav aria-label="验收项目筛选"><label>项目范围<select id="group"><option value="">全部项目</option><option>试用准备</option><option>生产验证</option><option>范围选测</option></select></label><label><input id="todo" style="width:auto" type="checkbox">只看待处理</label></nav>
+<div id="cases"></div>
+<section>
+  <div class="top"><h2>实际生产日对账</h2><button id="add">＋ 记录一班</button></div>
+  <p>按日填脱敏订单代号，用空格或逗号分隔。一天多班按一天计，重复订单只计一次。至少 5 个实际生产日、10 张订单，覆盖完整生产周期。</p>
+  <p><small>逐单核对图版、派工、报工、待判、冻结、返修、报废、补投、放行、交付、退回和欠交。差异保留原记录和处理依据。补录后重新核对。</small></p>
+  <div id="entries"></div>
+</section>
+<section>
+  <div class="top"><h2>联合复核</h2></div>
+  <label>负责人和客户代表共同记录试用结论、遗留项、责任人及复测日<textarea id="notes" rows="3" maxlength="3000"></textarea></label>
+  <p class="bottom"><small>本单辅助核对材料。系统不会据此自动批准生产、开放网络或改变任何工作台数据。打印时包含全部项目。</small></p>
+</section>
+</main>
+<script>
+'use strict';
+const cases = [
+  ['A1','试用准备','管理员、客户负责人','独立环境与边界','用正式测试域名登录。确认无演示入口、无其他工厂资料，AI 外发关闭。只用已获许可的样件和模型。'],
+  ['A2','试用准备','实施、管理员','备份与撤回','从异机副本恢复到新库。核对版本、原件摘要、交付量、已撤销账号与凭据，记录实际耗时和可接受的数据损失。'],
+  ['A3','试用准备','车间主管','个人身份和兼岗','每人独立登录。用受限账号查别人的工位和文件。确认交班、离职、改密后旧会话失效。记录谁能实际复核。'],
+  ['A4','试用准备','技术、质检负责人','审核与必检约定','约定哪些产品需要异人签字、必检尺寸和有效量具。需要系统强制且无法满足时选阻断。试验期间保留原放行凭证。'],
+  ['B1','生产验证','工艺员、审核员','按图版发放','用已授权样件上传图纸、工序卡、程序和检验卡。完成会签、审核、发布。换版时核对旧批、在制处置和新批用版。'],
+  ['B2','生产验证','计划员','选品与派工','选两种近似图号，核对客户和图版。按实量拆批，检查重复派工、撤批和交期。'],
+  ['B3','生产验证','库管、操作工','领料与首件','登记批料、刀具和量具。验证缺料、量具过期与首件待验。首件返修后重报，核对件次和产量。'],
+  ['B4','生产验证','操作工、班长','交班、断线与重试','在隔离测试单上模拟断线。恢复后核对报工记录和数量，避免重复提交。试一次暂停、交班、复工。'],
+  ['B5','生产验证','质检员','检验和不合格品','按原检验单核对公差、实测和量具。对测试批演练超差、退修、检验、冻结、解冻、报废和补投。'],
+  ['B6','生产验证','计划员、发货员','按图版交付与退回','核对未放行和错图版被拦截。分两次交付，再做退回、复检和补发。逐笔核对发货单及欠交。'],
+  ['B7','生产验证','班长、负责人','全流程追溯','至少选一张真实订单，从发货反查材料批号、批次用版、工序、检验、放行及变更。确认覆盖一次完整生产周期。'],
+  ['B8','生产验证','实施、现场用户','终端与可用性','在客户实际电脑、平板、网络上试用。记录首次打开、列表滚动、抽屉保存、断网恢复和换班的障碍。'],
+  ['C1','范围选测','交接双方','跨车间交接','转出与实收有差异时拦截开工。复核后开工，核对两个工位及限制范围内的可见内容。'],
+  ['C2','范围选测','班长、电视值守人','生产大屏','用专用账号看满实际班次。核对授权范围、交期可见性、模拟标识、停采、断网清屏、恢复和换班登录。'],
+  ['C3','范围选测','设备工程师','真机只读采集','只在已获授权的试点设备上按批准的只读方法核对点表、时钟和状态。记录采集缺口与现场记录。禁止控制指令。'],
+  ['C4','范围选测','工艺员、操作工','程序受控交接','使用不可执行的试验文件，验证领用、撤销、过期、回传差异和人工核查。核对工位与工艺版本。'],
+  ['C5','范围选测','计划员、负责人','助手与交付试算','记录当时的交期判断和证据。核对缺少日历、工时和数据过期时的提示。保持人工决策，复盘偏差。']
+];
+const $ = id => document.getElementById(id);
+const create = (tag,cls,value) => {
+  const elem = document.createElement(tag);
+  if (cls) elem.className = cls;
+  if (value) elem.textContent = value;
+  return elem;
+};
+const groups = ['试用准备','生产验证','范围选测'];
+const meta = ['site','owner','scope','notes'];
+let dirty = false;
+const short = (value,limit) => typeof value === 'string' && value.length <= limit;
+const alpha = value => value.trim().normalize('NFKC').toUpperCase();
+const results = {pending:'待验证', pass:'通过', blocked:'阻断', skip:'不在范围'};
+const balances = {pending:'待对账', clear:'已核平', diff:'有差异'};
+const makeSelect = (map,initial) => {
+  const field = create('select');
+  for (const [key,label] of Object.entries(map)) field.add(new Option(label,key));
+  field.value = initial;
+  return field;
+};
+const message = (value,failed=false) => {
+  $('notice').textContent = value;
+  $('notice').classList.toggle('bad',failed);
+};
+const controls = new Map();
+for (const [index,group] of groups.entries()) {
+  const section = create('section','group');
+  section.dataset.name = group;
+  const heading = create('div','top');
+  heading.append(create('h2','',group),create('small','',index===2?'本轮未验证的功能请注明排除理由':'通过或阻断均需留下复核依据'));
+  section.append(heading);
+  for (const [id,name,role,title,check] of cases.filter(c=>c[1]===group)) {
+    const row = create('div','case row');
+    const caption = create('div');
+    caption.append(create('b','',title),create('small','',role));
+    const status = makeSelect(index===2?results:{pending:results.pending,pass:results.pass,blocked:results.blocked},'pending');
+    status.setAttribute('aria-label',id+' '+title+' 结果');
+    const note = create('textarea');
+    note.maxLength=800;
+    note.rows=2;
+    note.placeholder='凭证号、结论或差异';
+    note.setAttribute('aria-label',id+' '+title+' 复核依据');
+    row.append(create('span','num',id),caption,create('p','',check),status,note);
+    controls.set(id,{row,status,note,group:name});
+    section.append(row);
+  }
+  $('cases').append(section);
+}
+function addDay(initial={}) {
+  const row = create('div','day row');
+  for (const [key,label,type,max] of [
+    ['day','生产日期','date',10],['orders','订单代号','textarea',950],['reviewer','班次和复核人','text',90],
+    ['balance','结果','select',null],['details','对账凭证、差异与复核','textarea',1250]
+  ]) {
+    const wrap = create('label','',label);
+    const field = type==='select'?makeSelect(balances,initial[key]||'pending'):create(type==='textarea'?'textarea':'input');
+    field.name=key;
+    if (type!=='select') {
+      if (type==='textarea') field.rows=2;
+      else field.type=type;
+      field.maxLength=max;
+      field.autocomplete='off';
+      field.value=initial[key]||'';
+    }
+    wrap.append(field);
+    row.append(wrap);
+  }
+  const del = create('button','','移除');
+  del.onclick=()=>{
+    if (Object.entries(dayData(row)).some(([k,v])=>k==='balance'?v!=='pending':!!v.trim()) &&
+        !confirm('移除这班的对账记录？')) return;
+    row.remove();
+    update(true);
+  };
+  row.append(del);
+  $('entries').append(row);
+  return row;
+}
+const dayData = row=>Object.fromEntries([...row.querySelectorAll('[name]')].map(field=>[field.name,field.value]));
+const allDays = () => [...$('entries').children];
+const dateOK = date => {
+  if (!/^\d{4}-\d\d-\d\d$/.test(date)) return false;
+  const now = new Date();
+  const when = new Date(date+'T00:00:00Z');
+  if (!Number.isFinite(when.getTime())||when.toISOString().slice(0,10)!==date) return false;
+  return when.getTime()<=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate());
+};
+function scopeFilter() {
+  for(const {row,group} of controls.values()){
+    row.hidden=!!($('group').value && $('group').value!==group || $('todo').checked && row.dataset.done==='yes');
+  }
+  for(const section of $('cases').children) section.hidden=!section.querySelector('.row:not([hidden])');
+}
+function update(change=false){
+  if(change){dirty=true;message('有未保存的记录。离开前请保存到本机。');}
+  let count=0,failed=0,incomplete=0,skips=0;
+  const orders=new Set(),days=new Set();
+  for(const {row,status,note} of controls.values()){
+    if(status.value==='blocked')failed++;
+    row.dataset.result=status.value;
+    const done=['pass','skip'].includes(status.value)&&!!note.value.trim();
+    row.dataset.done=done?'yes':'no';
+    if(done){count++; if(status.value==='skip')skips++;}
+    note.placeholder=status.value==='skip'?'请说明本轮排除理由':'凭证号、结论或差异';
+    note.setAttribute('aria-invalid',String(status.value!=='pending'&&!note.value.trim()));
+  }
+  for(const row of allDays()){
+    const d=dayData(row);
+    row.dataset.result=d.balance;
+    if(d.balance==='diff')failed++;
+    const ids=alpha(d.orders).split(/[\s,，、;；]+/).filter(Boolean);
+    const complete=d.balance==='clear'&&dateOK(d.day)&&!!ids.length&&d.reviewer.trim()&&d.details.trim();
+    if(complete){
+      days.add(d.day);
+      for(const id of ids) orders.add(id);
+    } else incomplete++;
+    row.querySelector('[name=day]').setAttribute('aria-invalid',String(!!d.day&&!dateOK(d.day)));
+  }
+  const identified=meta.slice(0,3).every(k=>$(k).value.trim());
+  const ready=identified&&count===cases.length&&days.size>=5&&orders.size>=10&&!failed&&!incomplete;
+  $('decision').parentElement.dataset.state=failed?'stop':ready?'ready':'pending';
+  $('decision').textContent=failed?'暂停相关流程并复核':ready?'可提交联合复核':'待现场核对';
+  $('count').textContent=count+' / '+cases.length+(skips?'（含排除 '+skips+'）':'');
+  $('fail').textContent=String(failed);
+  $('days').textContent=days.size+' / 5';
+  $('orders').textContent=orders.size+' / 10';
+  $('add').disabled=allDays().length>=250;
+  for(const field of document.querySelectorAll('section input,section select,section textarea')){
+    let dest=field.nextElementSibling;
+    if(!dest?.classList.contains('print')){dest=create('div','print');field.after(dest);}
+    dest.textContent=(field.tagName==='SELECT'?field.selectedOptions[0].textContent:field.value)||'＿＿＿';
+  }
+}
+function snapshot(){
+  return {
+    format:'minimom-pilot-55-v1',
+    meta:Object.fromEntries(meta.map(id=>[id,$(id).value])),
+    checks:[...controls].map(([id,v])=>({id,status:v.status.value,note:v.note.value})),
+    days:allDays().map(dayData)
+  };
+}
+function recognized(info){
+  return info?.format==='minimom-pilot-55-v1'&&meta.every(k=>short(info.meta?.[k],$(k).maxLength))&&
+    Array.isArray(info.checks)&&info.checks.length===cases.length&&info.checks.every((c,i)=>
+      c?.id===cases[i][0]&&typeof c.status==='string'&&[...controls.get(c.id).status.options].some(o=>o.value===c.status)&&short(c.note,800))&&
+    Array.isArray(info.days)&&info.days.length<=250&&info.days.every(d=>d&&short(d.day,10)&&(!d.day||/^\d{4}-\d\d-\d\d$/.test(d.day))&&
+      short(d.orders,950)&&short(d.reviewer,90)&&short(d.details,1250)&&typeof d.balance==='string'&&Object.hasOwn(balances,d.balance));
+}
+$('save').onclick=()=>{
+  const a=create('a');
+  const obj=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'});
+  a.href=URL.createObjectURL(obj);
+  a.download='MiniMOM-验收-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),15000);
+  dirty=false;
+  message('已请求保存，请确认记录文件已下载并妥善保管。');
+};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async event=>{
+  const file=event.target.files[0];
+  event.target.value='';
+  if(!file)return;
+  try {
+    if(file.size>4194304)throw Error();
+    const info=JSON.parse(await file.text());
+    if(!recognized(info))throw Error();
+    if(dirty&&!confirm('载入将覆盖当前未保存的内容，继续吗？'))return;
+    for(const k of meta) $(k).value=info.meta[k];
+    for(const c of info.checks){
+      const t=controls.get(c.id);
+      t.status.value=c.status;
+      t.note.value=c.note;
+    }
+    $('entries').replaceChildren();
+    for(const d of info.days) addDay(d);
+    $('group').value=''; $('todo').checked=false;
+    dirty=false; update(); scopeFilter(); message('已载入本机记录。');
+  }catch{message('载入失败。请选择本版验收单导出的完整 JSON，文件上限 4 MiB。',true);}
+};
+$('print').onclick=()=>window.print();
+$('add').onclick=()=>{if(allDays().length<250){const row=addDay();update(true);row.querySelector('input').focus();}};
+$('group').onchange=scopeFilter;
+$('todo').onchange=scopeFilter;
+$('pilot').addEventListener('input',event=>{
+  if(event.target.closest('section'))update(true);
+});
+$('cases').addEventListener('focusout',event=>{
+  if(!event.relatedTarget?.closest('.case')||event.target.closest('.case')!==event.relatedTarget.closest('.case'))scopeFilter();
+});
+window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=true;}});
+addDay();update();scopeFilter();
+</script>
+</body>
+</html>

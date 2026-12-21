@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {beginPage,loadPage,pageOf,prepareIndex} from '../src/factory/operation-pages.js';
+import {loadPage,pageOf,prepareIndex} from '../src/factory/operation-pages.js';
 
 function state(){
   const tasks=Array.from({length:78},(_,i)=>({id:'T'+i,orderId:'O'+i,batchId:'B'+i}));
@@ -16,6 +16,7 @@ test('任务页按筛选重新分页，点击的批次优先读取，跨版本�
   const page=pageOf(ctx,d.tasks,t=>t.id);
   assert.equal(page.items[0].id,'T72');
   assert.match(page.bar,/73–78/);
+  assert.equal(loadPage(ctx,null,assert.fail,assert.fail,assert.fail),false,'仅浏览列表不下载工艺和流水');
   s.id='T63';
   let updates=0;
   let params;
@@ -28,10 +29,9 @@ test('任务页按筛选重新分页，点击的批次优先读取，跨版本�
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(updates,1);
   assert.equal(d.tasks[63].files[0].name,'A.nc');
-  assert.deepEqual(params,{revision:42,orderIds:['O63','O72','O73','O74','O75','O76','O77']});
+  assert.deepEqual(params,{revision:42,orderIds:['O63']});
   assert.equal(loadPage(ctx,null,assert.fail,assert.fail,assert.fail),false);
   assert.equal(state().d.tasks[63].files,undefined);
-  beginPage(d);
   s.q='精铣';
   assert.equal(pageOf(ctx,d.tasks.slice(0,39),t=>t.id).items[0].id,'T0');
 });

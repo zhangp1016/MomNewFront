@@ -13,6 +13,7 @@ from .context import Action, Job, iso
 from .documents import check_documents, task_files
 from .fields import Code, Count, Id, Input, Name, Note, ensure
 from .files import MAX_FILE, Original, ProductFileKind, UploadFile
+from .quality import InspectionPlan, check_review
 from .tables import Asset, FileRevision, Manifest, Product, Resource, ResourceModel, Version
 
 
@@ -99,6 +100,7 @@ class SaveVersion(Action):
     version: Code
     drawing: Name
     requiresSign: bool = False
+    inspection: InspectionPlan | None = None
     note: Note = ""
     operations: Annotated[list[Operation], Field(min_length=1, max_length=50)]
     fileIds: Annotated[list[Id], Field(max_length=80)] = []
@@ -181,6 +183,8 @@ class SaveVersion(Action):
         version.version = self.version
         version.drawing = self.drawing
         version.requires_sign = self.requiresSign
+        if self.inspection is not None:
+            version.inspection = self.inspection.validated()
         version.file_ids = selected
         version.operations = route
         version.state = "draft"
@@ -253,6 +257,8 @@ class VersionDecision(Action):
         version = await job.get(Version, self.id)
         old, new, _, label = TRANSITIONS[self.action]
         ensure(version.state == old, "invalid_state")
+        if self.action in ("approve", "sign"):
+            check_review(job, version)
         if self.action == "sign":
             ensure(version.requires_sign and version.decisions[-1]["action"] == "submit", "invalid_state")
             ensure(self.note, "reason_required", 422)
@@ -271,7 +277,10 @@ class VersionDecision(Action):
             version.package_id = key()
             version.published_at = now()
         version.state = new
-        version.decisions = [*version.decisions, decision(job, self.action, self.note)]
+        entry = decision(job, self.action, self.note)
+        if version.inspection:
+            entry["independent"] = version.inspection["independent"]
+        version.decisions = [*version.decisions, entry]
         return version.id, f"工艺 {version.version} · {label} · {self.note}"
 
 

@@ -44,6 +44,8 @@ class SavePerson(Action):
     password: Password | None = None
 
     async def execute(self, job: Job):
+        roles = set(self.roles).union(*(a.roles for a in self.assignments))
+        ensure("display" not in roles or roles == {"display"}, "display_exclusive", 422)
         if self.assignments:
             ensure(not self.roles and self.stationIds is None, "invalid_roles", 422)
             ensure(len({x.areaId for x in self.assignments}) == len(self.assignments), "duplicate_area", 422)

@@ -291,6 +291,7 @@ class Version(Owned, Base):
     version: Mapped[str] = mapped_column(String(40))
     state: Mapped[str] = mapped_column(String(24), default="draft")
     drawing: Mapped[str] = mapped_column(String(120))
+    inspection: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     requires_sign: Mapped[bool] = mapped_column(default=False, server_default="0")
     operations: Mapped[list[dict]] = mapped_column(JSON)
     file_ids: Mapped[list[str]] = mapped_column(JSON)
@@ -344,6 +345,18 @@ class Line(Owned, Base):
     position: Mapped[int]
 
 
+class ShiftReport(Owned, Base):
+    __tablename__ = "shift_reports"
+    __table_args__ = (Index("ix_shift_day", "workshop_id", "day", "shift", "revision"),)
+    operator_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    operator_name: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    day: Mapped[str] = mapped_column(String(10))
+    shift: Mapped[str] = mapped_column(String(20))
+    evidence: Mapped[dict] = mapped_column(JSON)
+
+
 class Batch(Owned, Base):
     __tablename__ = "batches"
     __table_args__ = (
@@ -362,6 +375,12 @@ class Batch(Owned, Base):
     withdrawn: Mapped[str | None] = mapped_column(String(120))
     origin_id: Mapped[str | None] = mapped_column(String(32), index=True)
     purpose: Mapped[str | None] = mapped_column(String(16))
+    opening: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+    @property
+    def entry_sequence(self):
+        return (self.opening or {}).get("sequence", 0)
+
     first_article: Mapped[str | None] = mapped_column(String(16))
     scrapped: Mapped[int] = mapped_column(default=0, server_default="0")
     diverted: Mapped[int] = mapped_column(default=0, server_default="0")
@@ -447,7 +466,10 @@ class Trace(Owned, Base):
     """Append-only production, inspection, disposition and shipping ledger."""
 
     __tablename__ = "production_records"
-    __table_args__ = (Index("ix_production_task_revision", "task_id", "revision"),)
+    __table_args__ = (
+        Index("ix_production_task_revision", "task_id", "revision"),
+        Index("ix_production_time", "workshop_id", "recorded_at"),
+    )
     batch_id: Mapped[str] = mapped_column(ForeignKey("batches.id"), index=True)
     task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id"))
     action: Mapped[str] = mapped_column(String(32))
@@ -519,6 +541,19 @@ class MachineSample(Base):
     captured_ms: Mapped[int] = mapped_column(BigInteger)
     received_ms: Mapped[int] = mapped_column(BigInteger)
     sample: Mapped[dict] = mapped_column(JSON)
+
+
+class PointCheck(Owned, Base):
+    """Frozen read-only sample and manual panel observations, even after raw data rotates."""
+
+    __tablename__ = "point_checks"
+    __table_args__ = (Index("ix_point_check_channel", "channel_id", "revision"),)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("machine_channels.id"))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    operator_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    operator_name: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    evidence: Mapped[dict] = mapped_column(JSON)
 
 
 class MonitorCase(Owned, Base):

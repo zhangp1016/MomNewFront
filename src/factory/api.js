@@ -3,6 +3,7 @@ import {prepareIndex} from './operation-pages.js';
 import {identity} from '../services/contracts.js';
 
 const errors={
+  check_receipt:'提交结果待核对。先查回执，避免重复登记。',
   conversation_missing:'会话已删除、到期或不在当前授权范围内。',conversation_changed:'这条会话已在别处更新，请从历史重新打开。',
   conversation_full:'这条会话已达到 50 轮，请新建会话。',invalid_pins:'常用动作不能重复，最多选 4 项。',assistant_sensitive:'请移除问题中的密钥、密码或令牌。',
   assistant_vault:'密钥存储不可用，请检查服务端主密钥后重试。',external_disabled:'部署策略未允许公网模型，或尚未确认外发。',
@@ -14,6 +15,8 @@ const errors={
   program_retry:'此取件请求已处理，请核实后重新取件。',program_pending:'此程序存在未完成的交接或差异，请先处理。',
   program_expired:'交接单已过期，请撤销原单并重新核对目标设备及批准版。',
   program_unavailable:'目标工序、批准版本或已安装设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
+  point_sample_stale:'核对帧已过期或设备已离线，请重新打开采集诊断取样。',mapping_changed:'点表已经变化，请重新核对采集配置。',
+  invalid_comparison:'请核对执行状态，只记录本帧具有有效读数的点位。',
   channel_exists:'此工位已有采集通道。请先核对现有采集配置。',channel_closed:'此采集通道已经停用。',
   sample_clock:'请核对采集时间与时区。',sample_conflict:'相同采样序号的内容不一致。',
   invalid_operation:'新增文件的工序已调整，请重新核对。',duplicate_operation:'工序号重复，请为各道工序设置不同编号。',
@@ -31,6 +34,10 @@ const errors={
   layout_outside:'模型占地超出车间边界，请调整位置或尺寸。',layout_overlap:'模型占地重叠或工位间距不足 2 米，请调整位置。',
   layout_stations:'请核对工位清单与模型类型。',layout_duplicate:'同一设施重复提交，请核对布局。',
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
+  shift_date:'请选择已开始的班次，跨夜班按开始日期查询。',shift_reason:'纸单与系统数量存在差异，请记录核对情况。',opening_step:'请选择已完成前序交接的接续工序并核实原单。',
+  independent_review:'该工艺要求异人复核，请由编制人和送审人以外的人员审核。',independent_inspection:'该批启用异人复核，请由未参与报工的人员检查和放行。',
+  missing_measurements:'有必检项目或抽样件数未完成，请补齐实测。',sample_count:'请核对抽样数。首件只检 1 件，终检合计最多 30 个读数。',
+  duplicate_check:'检验项目名称重复。',check_unit:'单位须与发布的检验要求一致。',gauge_required:'请为必检项目选择有效量具。',
   invalid_limits:'检验下限不能高于上限。',out_of_tolerance:'有实测值超差，请核对尺寸或登记返工。',not_a_gauge:'请选择有效的量具。',
   session_required:'登录已过期或账号权限已变更，请重新登录。',credentials_rejected:'账号、工号或密码不正确，或账号已停用。',
   area_required:'请选择操作所属车间。',area_denied:'没有该车间的权限，请核对人员授权。',duplicate_area:'同一车间只能配置一组岗位和工位。',
@@ -46,7 +53,7 @@ const errors={
   decision_unconfirmed:'此方案仍有未核实的条件，暂不能记录为采纳。可记录调整或暂不采纳的原因。',
   scope_changed:'当前账号或授权已变化，正在重新读取。',try_later:'尝试次数过多，请一分钟后再试。',
   setup_closed:'初始化入口已关闭，请使用已有账号登录。',access_denied:'当前账号无此权限，请联系管理员。',
-  invalid_roles:'请选择有效岗位。',password_required:'新建人员需要设置初始密码。',protected_account:'当前账号受保护。',
+  display_exclusive:'大屏专用账号不能兼任其他岗位。',invalid_roles:'请选择有效岗位。',password_required:'新建人员需要设置初始密码。',protected_account:'当前账号受保护。',
   operator_unavailable:'该员工未启用或没有此工位的作业权限。',handover_required:'该员工有在制任务，请先在现场任务中交接。',
   station_denied:'没有该工位的权限。',station_in_use:'请先处理在制任务，停用工位前还需卸下设备。',station_busy:'工位已有运行或暂停中的任务。',
   simulation_busy:'该机床正在联调，请等待完成或结束当前场景。',simulation_only:'仅已登记的本机模拟设备支持联调。',

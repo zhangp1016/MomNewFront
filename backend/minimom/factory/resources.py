@@ -251,7 +251,15 @@ class PreferModel(Action):
         )
 
 
-async def available(job: Job, asset: Asset, spec: Resource, station_id: str, quantity: int):
+async def available(
+    job: Job,
+    asset: Asset,
+    spec: Resource,
+    station_id: str,
+    quantity: int,
+    *,
+    inspecting_task: str | None = None,
+):
     ensure(asset.resource_id == spec.id and spec.active and asset.active, "invalid_asset")
     ensure(asset.station_id in (None, station_id), "wrong_station")
     if asset.area_id:
@@ -262,7 +270,8 @@ async def available(job: Job, asset: Asset, spec: Resource, station_id: str, qua
     if spec.kind == "material" or spec.consumable:
         ensure(asset.balance >= quantity, "stock_shortage")
     else:
-        busy = await job.db.scalar(
-            select(Usage.id).where(Usage.asset_id == asset.id, Usage.ended_at.is_(None))
-        )
+        query = select(Usage.id).where(Usage.asset_id == asset.id, Usage.ended_at.is_(None))
+        if inspecting_task and spec.kind == "gauge":
+            query = query.where(Usage.task_id != inspecting_task)
+        busy = await job.db.scalar(query)
         ensure(not busy and quantity == 1, "asset_busy")

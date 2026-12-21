@@ -7,6 +7,7 @@ import httpx
 from defusedxml import ElementTree
 
 from .runtime import millis
+from .transport import https_options
 
 
 async def document(client, path, params=None):
@@ -96,6 +97,7 @@ async def stream(source):
     path = source.endpoint.rstrip("/") + "/" + (source.device + "/" if source.device else "")
     async with httpx.AsyncClient(
         base_url=path,
+        **(await asyncio.to_thread(https_options, source)),
         timeout=4,
         trust_env=False,
         follow_redirects=False,

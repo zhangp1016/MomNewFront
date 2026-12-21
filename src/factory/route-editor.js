@@ -1,3 +1,4 @@
+import {featureEditor,planEditor,readPlan} from './inspection.js';
 import {check,choices,count,esc,fields,fileTypes,formatSize,hint,icon,input,items,listOptions,lookup,note,select,tag} from './ui.js';
 import {canAt,stationLabel} from './areas.js';
 import {opCode,reuseIndex,reusedFiles} from './archive-data.js';
@@ -95,7 +96,7 @@ function readDraft(form,product){
     if(prior&&prior.version===value(row,'uploadVersion'))throw Error('换版时请填写新的文件版次，原版将保留。');
   }
   if(!operations.length)throw Error('至少保留一道工序。');
-  return {productId:product.id,version:value(form,'version'),drawing:value(form,'drawing'),requiresSign:control(form,'requiresSign').checked,
+  return {productId:product.id,version:value(form,'version'),drawing:value(form,'drawing'),requiresSign:control(form,'requiresSign').checked,inspection:readPlan(form),
     fileIds:selected(common),operations,note:value(form,'note'),...(files.length?{uploads:files}:{})};
 }
 
@@ -107,6 +108,9 @@ function bindDraft(form,config){
   const steps=()=>all(form,'[data-op]');
   const records=root=>[...selected(root).map(id=>byId.get(id)),...uploads(root).filter(x=>x.file).map(x=>({kind:x.type,version:x.version}))];
   function update(){
+    const features=all(form,'[data-feature]');
+    form.querySelector('[data-rt=add-feature]').disabled=features.length>=10;
+    for(const feature of features)control(feature,'samples').disabled=value(feature,'stage')==='first';
     const drawing=value(form,'drawing'),shared=records(common),ops=steps();
     const changed=shared.some(f=>f.kind==='drawing'&&f.version!==drawing);
     common.querySelector('[data-alerts]').textContent=changed?'共用图纸与标注图版不符，请在送审前核对。':'';
@@ -209,6 +213,12 @@ function bindDraft(form,config){
       list.lastElementChild.scrollIntoView({block:'nearest'});
       control(list.lastElementChild,'step').focus();
     }
+    if(cmd==='add-feature'){
+      const list=form.querySelector('[data-features]');
+      list.insertAdjacentHTML('beforeend',featureEditor());
+      control(list.lastElementChild,'feature').focus();
+    }
+    if(cmd==='remove-feature')el.closest('[data-feature]').remove();
     if(cmd==='add-demand')op.querySelector('[data-requirements]').insertAdjacentHTML('beforeend',requirement(d));
     if(cmd==='drop-demand')el.closest('[data-req]').remove();
     if(cmd==='up')op.previousElementSibling?.before(op);
@@ -250,6 +260,7 @@ export function routeEditor({d,can,...context},kind,id,extra){
       ${input('drawing','图纸版次',drawing||'','text','required maxlength="120" placeholder="如 B"')}
       ${check('requiresSign','需质量会签','yes',version?.requiresSign)}</div>
     ${note('变更说明（选填）',false,previous)}
+    ${planEditor(reuse?null:version?.inspection)}
     <section class="rt-common">${references(product,refs,true,canUpload)}<div data-alerts></div></section>
     <div data-lines>${(version?.operations||[null]).map((op,i)=>operation(config,op,opCode(op||{},i))).join('')}</div>
     <div class="rt-line">${action('add','添加工序','plus')}<span data-bytes></span></div></div>`,edit?id:'','保存草稿',form=>readDraft(form,product));

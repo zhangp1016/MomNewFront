@@ -1,5 +1,5 @@
 import {areaPicker,areaTypes,activeAreas} from './areas.js';
-import {btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
+import {bar,btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
 import {transferStatus} from './transfers.js';
 import {firstPending} from './adjustments.js';
 import {stateOf} from './station-data.js';
@@ -86,7 +86,7 @@ export function overview({d,can,p}){
   const tasks=can('tasks.read');
   const sections=`<div class="fx-area-grid">${m.areas.map(a=>areaCard(a,can)).join('')}</div>`;
   const simulation=d.channels?.some(c=>c.adapter?.simulated)?' · 含模拟采集数据':'';
-  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位'+simulation,areaPicker(d))+
+  return {body:title('building','全厂总览',d.factory.name+' · '+m.areas.length+' 个车间 · '+d.stations.filter(s=>s.active).length+' 个工位'+simulation,bar(tasks&&btn('production-board','生产大屏','','machine'),areaPicker(d)))+
     (tasks?`<div class="fx-totals">
       ${can('orders.read')?metric('open-orders','orders','未交付订单',m.openOrders,'clipboard'):''}
       ${metric('filter-tasks','wip','在制批次',m.wip,'layers')}

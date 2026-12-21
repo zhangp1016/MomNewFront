@@ -18,19 +18,17 @@ export function prepareIndex(data){
       if(b.taskKeys)b.tasks=b.taskKeys.map(id=>tasks.get(id));
     }
   }
-  indexes.set(data,{owners,wanted:[],loaded:new Set(),loading:false});
+  indexes.set(data,{owners,loaded:new Set(),loading:false});
   return data;
 }
 
-export function pageOf({d,s},rows,key){
-  const index=indexes.get(d);
+export function pageOf({d,s},rows){
   const size=d.productionIndex?.pageSize||36;
   const signature=JSON.stringify([s.view,s.full,s.q,s.filter,s.taskStation,s.areaFilter,s.view==='orders'?s.orders:null]);
   if(s.paging?.signature!==signature)s.paging={signature,page:1};
   const pages=Math.max(1,Math.ceil(rows.length/size));
   const n=s.paging.page=Math.min(pages,Math.max(1,s.paging.page));
   const start=(n-1)*size,items=rows.slice(start,start+size);
-  if(index)index.wanted=items.map(row=>index.owners.get(key(row)));
   const bar=pages===1?'':`<nav class="fx-page-nav" aria-label="记录分页">
     <span>${start+1}–${start+items.length} / ${rows.length}</span>
     ${btn('ops-page','上一页',n-1,'','ui-link').replace('<button',n===1?'<button disabled':'<button')}
@@ -38,11 +36,6 @@ export function pageOf({d,s},rows,key){
     ${btn('ops-page','下一页',n+1,'','ui-link').replace('<button',n===pages?'<button disabled':'<button')}
   </nav>`;
   return {items,bar};
-}
-
-export function beginPage(d){
-  const index=indexes.get(d);
-  if(index)index.wanted=[];
 }
 
 function mergePage(d,page){
@@ -61,8 +54,10 @@ export function loadPage({d,s},stationTask,fetchPage,update,fail){
   const index=indexes.get(d);
   if(!index)return false;
   const focus=['orders','quality','tasks'].includes(s.view)?index.owners.get(s.id):index.owners.get(stationTask);
-  const orderIds=[...new Set([focus,...index.wanted])].filter(id=>id&&!index.loaded.has(id)).slice(0,d.productionIndex.pageSize);
-  if(!orderIds.length)return false;
+  // The index already contains everything used by lists and counters. Load originals,
+  // usage and vouchers only after a deliberate selection, even while paging or searching.
+  if(!focus||index.loaded.has(focus))return false;
+  const orderIds=[focus];
   if(!index.loading){
     index.loading=true;
     fetchPage({revision:d.revision,orderIds}).then(page=>{
@@ -73,5 +68,5 @@ export function loadPage({d,s},stationTask,fetchPage,update,fail){
       update();
     }).catch(error=>{index.loading=false;fail(error);});
   }
-  return !!focus&&!index.loaded.has(focus);
+  return true;
 }

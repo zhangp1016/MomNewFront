@@ -1,3 +1,4 @@
+import {planSummary,planText} from './inspection.js';
 import {canForSteps} from './areas.js';
 import {bar,btn,data,esc,fields,fileInput,filesHtml,fileTypes,listOptions,filter,find,group,hint,input,items,link,lookup,match,note,primary,row,select,stateTag,tag,tools,when} from './ui.js';
 import {book,grid,panel,strip} from './book.js';
@@ -77,6 +78,7 @@ export function diffVersions(d,old,current){
   const need=op=>(op?.requirements||[]).map(r=>r.code+' × '+r.quantity+(r.perPiece?' / 件':' / 批')).sort().join('、');
   const required=op=>(op?.requiredTypes||[]).map(k=>fileTypes[k]).sort().join('、');
   compare('图纸版次',old.drawing,current.drawing);
+  compare('检验与复核',planText(old.inspection)||'未设置',planText(current.inspection)||'未设置');
   compare('质量会签',old.requiresSign?'需要':'无需',current.requiresSign?'需要':'无需');
   changes('共用资料',old.commonFileIds,current.commonFileIds);
   const byCode=v=>new Map(v.operations.map((o,i)=>[opCode(o,i).toUpperCase(),{o,i}]));
@@ -167,7 +169,7 @@ function history(ctx,p,set,versionActions){
       used&&tag(used+' 个批次锁定','info'),v.restrictedFiles&&tag('部分资料未授权','warn'));
     return `<div class="pa-version" data-route-id="${esc(v.id)}">
       <div><strong>工艺 ${esc(v.version)}</strong><small>图纸 ${esc(v.drawing)} · ${v.operations.length} 道工序</small>${tags}</div>
-      <div>${note?hint(note):''}${gaps.map(hint).join('')}${v.legacyPrograms?hint('旧程序未指定工序，请复制新版逐道核对。'):''}
+      <div>${planSummary(v.inspection)}${note?hint(note):''}${gaps.map(hint).join('')}${v.legacyPrograms?hint('旧程序未指定工序，请复制新版逐道核对。'):''}
         <details><summary>${last?esc([decisions[last.action],last.actor,when(last.at)].join(' · ')):'审核记录'} · ${v.decisions.length} 条</summary>
         ${[...v.decisions].reverse().map(e=>row(decisions[e.action],[e.actor,when(e.at),e.note].filter(Boolean).join(' · '))).join('')}</details>
       </div>${bar(link('arc-version','查阅资料',v.id),...actions)}

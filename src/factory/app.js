@@ -17,13 +17,13 @@ import './monitor.css';
 import './workbench.css';
 import './devices.css';
 import './collection.css';
-import {diagnostics,startTrial} from './collection.js';
+import {diagnostics,pointForm,startTrial} from './collection.js';
 import {openBoard} from './machine-board.js';
 import './resources.css';
 import {drawerPreview} from './appearance-preview.js';
 import {editAppearance} from './appearance-editor.js';
 import {deviceForm,showChannelKey} from './device-actions.js';
-import {beginPage,loadPage} from './operation-pages.js';
+import {loadPage} from './operation-pages.js';
 import {openPlayback} from './playback.js';
 import {sitePath,takeProgram} from './api.js';
 import {mountPreviews,openDocument} from './preview.js';
@@ -46,6 +46,7 @@ import {filterManager,manageCategories,setCategoryOptions} from './product-direc
 import {pickProduct,checkCustomers} from './product-picker.js';
 import './products.css';
 import './archive.css';
+import {confirmation} from './confirmation.js';
 import {account,readWorkspace as workspace,request,revision,commit,download,logout,ServiceError,terminal,saveTerminal,restoreBusiness} from './api.js';
 import {homeArea,restoreArea,rememberArea,canInArea,areaForm,settings,terminalStations} from './areas.js';
 import {accountMenu,headerMenus} from './navigation.js';
@@ -100,6 +101,12 @@ export async function mountFactory(){
   let p,d;
   try{
     p=await account();
+    const params=new URLSearchParams(location.search);
+    const displayOnly=p.grants.length===1&&p.grants[0]==='wallboard.read';
+    if(displayOnly||params.get('screen')==='production'){
+      const {mountWallboard}=await import('./wallboard.js');
+      return mountWallboard(app,p,params.get('area')||'',displayOnly);
+    }
     d=await readWorkspace(p);
     if(d.factory.areaId&&(d.factory.factoryWide||d.factory.multi)){
       await restoreBusiness(p);
@@ -112,6 +119,7 @@ export async function mountFactory(){
     return;
   }
   const lifetime=new AbortController();
+  const commits=confirmation(p);
   const can=right=>p.grants.includes(right);
   const preferred=terminal();
   let sceneArea=restoreArea(d,p,preferred);
@@ -236,8 +244,43 @@ export async function mountFactory(){
   function notice(){
     if(lifetime.signal.aborted)return;
     const el=$('.fx-info');
+    if(commits.pending){
+      const same=dialog.open&&commits.pending===requestId;
+      const msg=commits.checked?'暂未查到回执，请先核对业务记录。':'上次提交结果待核对。';
+      const buttons=link('check-receipt','查回执')+(commits.checked&&!same?link('ack-receipt','已人工核对'):'');
+      const note=msg+'请求尾号 '+esc(commits.pending.slice(-8))+' '+buttons;
+      el.hidden=same;
+      if(!same)el.innerHTML=note;
+      if(same){
+        dialog.querySelector('[role=alert]').innerHTML=note+(commits.checked?' 可按原内容、原请求号重试。':'');
+        dialog.querySelector('.fx-fields').inert=true;
+        for(const button of dialog.querySelectorAll('[type=submit],[data-save-draft]')){
+          button.disabled=!commits.checked||button.hasAttribute('data-save-draft')!==editor.wasDraft;
+        }
+      }
+      return;
+    }
     el.hidden=!(offline||changed);
     el.innerHTML=esc(offline?'连接中断，显示上次读取的数据。':'车间数据已更新。')+link('refresh','刷新核对');
+  }
+  async function verifyReceipt(){
+    if(busy||!commits.pending)return;
+    busy=true;
+    try{
+      const result=await commits.check();
+      if(!result)return;
+      if(!result.recorded){notice();return;}
+      if(dialog.open)dialog.close();
+      if(['tasks','transfers'].includes(s.view))s.filter='all';
+      const msg='上次提交已保存 · 修订 '+result.revision;
+      toast(result.kind==='device.open'?'通道已创建，密钥仅返回一次。请核查通道并重新配置。':msg);
+      notice();
+      await refresh();
+    }catch(e){
+      if(e.status===401)return loseSession();
+      if(dialog.open)dialog.querySelector('[role=alert]').innerHTML='回执暂不可用，请保留表单。'+link('check-receipt','再次核对');
+      else toast('无法核对回执，恢复网络后请再试。',true);
+    }finally{busy=false;}
   }
   let headerMarkup='';
   function header(){
@@ -284,7 +327,6 @@ export async function mountFactory(){
     document.body.dataset.page=isWorld?'workshop':s.view==='monitor'?'monitor':'factory';
     header();
     catalog.sync();
-    beginPage(d);
     const view=views[s.view](deviceCtx());
     const source=d;
     const pending=loadPage(ctx(),view.info?.task?.id||s.taskId,
@@ -553,7 +595,10 @@ export async function mountFactory(){
     finally{polling=false;}
   }
   function showForm(action,id,extra){
-    if(action==='directory.import'){
+    if(commits.pending){notice();toast('请先核对上次提交结果。',true);return;}
+    if(action==='device.check'){
+      editor=pointForm(id,extra);
+    }else if(action==='directory.import'){
       editor=importRows(id,p,d.revision);
     }else if(action==='pc-manage'){
       editor=manageCategories(ctx());
@@ -601,7 +646,7 @@ export async function mountFactory(){
   function cancelEdit(){
     if(busy||!editor)return;
     if(dialog.querySelector('.fx-unsaved'))return continueEdit();
-    if(formState()===editor.baseline)return dialog.close();
+    if(commits.pending===requestId||formState()===editor.baseline)return dialog.close();
     dialog.querySelector('footer').hidden=true;
     dialog.querySelector('.fx-fields').inert=true;
     dialog.querySelector('form').insertAdjacentHTML('beforeend',`<div class="fx-unsaved" role="group" aria-label="未保存的修改">
@@ -618,7 +663,7 @@ export async function mountFactory(){
   window.addEventListener('beforeunload',event=>{
     if(dialog.open&&editor&&editor.baseline!==formState()){event.preventDefault();event.returnValue=true;}
   });
-  dialog.addEventListener('close',()=>{dialog.replaceChildren();editor=null;});
+  dialog.addEventListener('close',()=>{dialog.replaceChildren();editor=null;notice();});
   dialog.addEventListener('keydown',event=>{
     if(event.key!=='Enter'||event.isComposing)return;
     const field=event.target;
@@ -650,7 +695,8 @@ export async function mountFactory(){
     const preparation=dialog.querySelector('[data-readiness]');
     if(preparation&&['versionId','quantity'].includes(el.name)){
       const controls=el.form.elements;
-      preparation.innerHTML=batchReadiness(d,controls.versionId.value,Number(controls.quantity.value));
+      preparation.innerHTML=batchReadiness(d,controls.versionId.value,Number(controls.quantity.value),controls.intake?.checked?controls.operationId.value:'');
+      if(controls.confirmed)controls.confirmed.checked=false;
     }
     if(el.name!=='quantity'||!caption)return;
     const balance=Number(el.max)-el.valueAsNumber;
@@ -694,7 +740,8 @@ export async function mountFactory(){
       }
       const cmd={kind:partial?'order.draft':editor.kind,...(editor.id?{id:editor.id}:{}),...values};
       const receipt=editor.install&&installationReceipt(d,cmd);
-      const saved=await commit(p,editorRevision,requestId,cmd);
+      editor.wasDraft=!!partial;
+      const saved=await commits.send(p,editorRevision,requestId,cmd);
       dialog.close();
       if(saved.observationKey)showChannelKey(saved);
       else if(cmd.kind==='device.open'&&saved.replay)throw Error('通道已创建，无法重复显示密钥。请撤销后重新配置。');
@@ -737,12 +784,18 @@ export async function mountFactory(){
       }
       if(s.view==='tasks'&&s.id)s.filter='all';
       if(s.view==='transfers'&&s.id)s.filter='all';
-      if(cmd.kind==='directory.import')Object.assign(s,{id:'',q:'',filter:'',availability:'',areaFilter:''});
+      if(cmd.kind==='directory.import'){
+        Object.assign(s,{id:'',q:'',filter:'',availability:'',areaFilter:''});
+        if(cmd.target==='orders')s.orders=orderDefaults();
+      }
       if(cmd.kind==='order.adjust'&&cmd.action==='cancel')Object.assign(s,{id:'',full:'',sub:'',bookBack:null});
       if(cmd.kind==='area.status'&&cmd.action==='delete')s.id='';
       await refresh(saved.replay?'此操作已保存，未重复记账。':partial?'已暂存到「订单 → 草稿」':(receipt||'已保存')+' · 修订 '+saved.revision);
     }catch(e){handle(e);}
-    finally{submit.disabled=false;busy=false;}
+    finally{
+      submit.disabled=false;busy=false;
+      if(commits.pending)notice();
+    }
   });
   function cockpit(action,id){
     const opts=s.orders;
@@ -766,6 +819,12 @@ export async function mountFactory(){
         menus.close();return panorama.click(el);
       }
       if(!action)return cockpit(el.dataset.action,id);
+      if(action==='check-receipt')return verifyReceipt();
+      if(action==='ack-receipt'){commits.acknowledge();notice();return refresh();}
+      if(action==='production-board'&&can('tasks.read')){
+        location.assign(siteRoot+'/?screen=production'+(id?'&area='+encodeURIComponent(id):''));
+        return;
+      }
       if(action==='work-area'||action==='account')return menus.toggle(el);
       menus.close();
       if(action==='assistant-settings'&&!training)return assistantSettings({context:assistantContext,capabilities,resetSession:loseSession,toast});
@@ -849,7 +908,7 @@ export async function mountFactory(){
         });
         feed.stop();feed.sync();return;
       }
-      if(action==='mc-check')return diagnostics(ctx(),id,handle);
+      if(action==='mc-check')return diagnostics(ctx(),id,handle,showForm);
       if(action==='mc-replay')return openPlayback(ctx(),handle,null,Number(id));
       if(action==='mc-window'){
         s.monitor.statisticsWindow=Number(id);

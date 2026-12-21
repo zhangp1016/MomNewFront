@@ -1,6 +1,5 @@
 """Orders and executions are server transitions. Counts are always positive integer pieces."""
 
-from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -12,6 +11,7 @@ from .engineering import validate_route
 from .fields import Code, Count, Day, Id, Input, Name, Note, ensure
 from .handoffs import after_completion, check_claim, require_execution
 from .inventory import movement
+from .quality import Measurement, inspect, needs_first
 from .records import inspection_sources, trace
 from .resources import available
 from .shipping import issue_note
@@ -227,6 +227,13 @@ async def published(job: Job, line: Line, version_id: str):
     return version
 
 
+class OpeningBalance(Input):
+    operationId: Id
+    voucher: Name
+    source: Name
+    confirmed: bool
+
+
 class Dispatch(Action):
     right = "orders.plan"
     kind: Literal["batch.dispatch"]
@@ -235,6 +242,7 @@ class Dispatch(Action):
     number: Code
     quantity: Count
     firstArticle: bool = False
+    opening: OpeningBalance | None = None
 
     async def execute(self, job: Job):
         line = await job.get(Line, self.lineId)
@@ -246,6 +254,22 @@ class Dispatch(Action):
             )
         )
         ensure((total or 0) + self.quantity <= line.quantity, "over_allocated")
+        opening = None
+        if self.opening:
+            # The original paper ticket remains the evidence for earlier steps.
+            ensure(job.actor.stations is None and "workshop.edit" in job.actor.grants, "access_denied", 403)
+            start = next(
+                (i for i, op in enumerate(version.operations) if op["id"] == self.opening.operationId), -1
+            )
+            ensure(start > 0 and self.opening.confirmed, "opening_step", 422)
+            opening = dict(
+                sequence=start,
+                step=version.operations[start]["name"],
+                voucher=self.opening.voucher,
+                source=self.opening.source,
+                operator=job.actor.name,
+                date=job.actor.business_date,
+            )
         batch = await job.put(
             Batch(
                 workshop_id=job.shop,
@@ -253,11 +277,15 @@ class Dispatch(Action):
                 line_id=line.id,
                 version_id=version.id,
                 quantity=self.quantity,
-                first_article="pending" if self.firstArticle else None,
+                opening=opening,
+                first_article="pending" if opening or self.firstArticle or needs_first(version) else None,
             )
         )
-        await steps(job, batch, version)
-        trace(job, batch, "dispatch", self.quantity, version.version + " · " + version.drawing)
+        await steps(job, batch, version, start=batch.entry_sequence)
+        if opening:
+            trace(job, batch, "opening", self.quantity, opening["voucher"], detail=opening)
+        else:
+            trace(job, batch, "dispatch", self.quantity, version.version + " · " + version.drawing)
         return batch.id, f"下达 {self.number} · {version.version} · {self.quantity} 件"
 
 
@@ -272,7 +300,10 @@ class ChangeVersion(Action):
         batch = await job.get(Batch, self.id)
         line = await job.get(Line, batch.line_id)
         await check_order(job, line.order_id)
-        ensure(not batch.withdrawn and not batch.purpose and not batch.technical_hold, "batch_locked")
+        ensure(
+            not batch.withdrawn and not batch.purpose and not batch.opening and not batch.technical_hold,
+            "batch_locked",
+        )
         version = await published(job, line, self.versionId)
         old = await job.get(Version, batch.version_id)
         started = await job.db.scalar(
@@ -296,6 +327,8 @@ class ChangeVersion(Action):
         )
         await job.db.execute(delete(Task).where(Task.batch_id == batch.id))
         batch.version_id = version.id
+        if needs_first(version):
+            batch.first_article = "pending"
         await steps(job, batch, version)
         trace(job, batch, "change", batch.quantity, f"{old.version} → {version.version} · {self.reason}")
         return batch.id, f"换版 {batch.number} · {old.version} → {version.version}"
@@ -498,7 +531,10 @@ class Report(Action):
         ensure(task.state == "running", "invalid_state")
         ensure(self.quantity + task.done <= batch.quantity, "excess_report")
         if batch.first_article == "pending":
-            ensure(task.sequence == 0 and task.done == 0 and self.quantity == 1, "first_required")
+            ensure(
+                task.sequence == batch.entry_sequence and task.done == 0 and self.quantity == 1,
+                "first_required",
+            )
         amounts = {}
         rows = await job.db.execute(
             select(Asset, Usage, Resource)
@@ -542,35 +578,6 @@ async def finish_step(job: Job, batch: Batch, task: Task):
         await after_completion(job, batch, task, following)
     else:
         task.state = "pendingInspection"
-
-
-# Preserve the precision the inspector entered, including trailing zeros.
-Reading = Annotated[str, Field(pattern=r"^-?[0-9]{1,10}(\.[0-9]{1,9})?$")]
-
-
-class Measurement(Input):
-    feature: Name
-    value: Reading
-    unit: Code
-    lower: Reading | None = None
-    upper: Reading | None = None
-    gaugeId: Id | None = None
-
-    async def capture(self, job: Job, task: Task, passing: bool):
-        lo = Decimal(self.lower) if self.lower is not None else None
-        hi = Decimal(self.upper) if self.upper is not None else None
-        ensure(lo is None or hi is None or lo <= hi, "invalid_limits", 422)
-        value = Decimal(self.value)
-        out = (lo is not None and value < lo) or (hi is not None and value > hi)
-        ensure(not passing or not out, "out_of_tolerance")
-        record = {**self.model_dump(exclude_none=True), "outside": out}
-        if self.gaugeId:
-            gauge = await job.get(Asset, self.gaugeId)
-            spec = await job.get(Resource, gauge.resource_id)
-            ensure(spec.kind == "gauge", "not_a_gauge", 422)
-            await available(job, gauge, spec, task.station_id, 1)
-            record.update(gaugeCode=gauge.code, validUntil=gauge.valid_until)
-        return record
 
 
 class CreateDelivery(Action):
@@ -621,7 +628,17 @@ class Disposition(Action):
         await job.station(task.station_id, active=self.action in ("pass", "rework"))
         n = self.quantity
         ensure(not self.measurements or self.action in ("pass", "rework", "scrap"), "invalid_state", 422)
-        measurements = [await m.capture(job, task, self.action == "pass") for m in self.measurements]
+        measurements, review = None, {}
+        if self.action in ("pass", "rework", "scrap", "release"):
+            measurements, review = await inspect(
+                job,
+                task,
+                batch,
+                "release" if self.action == "release" else "final",
+                n,
+                self.measurements,
+                self.action in ("pass", "release"),
+            )
         ensure(self.action == "ship" or not (self.number or self.shippedOn), "invalid_state", 422)
         detail = None
         if self.action in ("pass", "rework", "scrap"):
@@ -668,7 +685,7 @@ class Disposition(Action):
                 job, line, version.drawing, n, self.number, self.shippedOn, self.note, only=batch
             )
             return batch.id, f"交付单 {doc.number} · {batch.number} · {n} 件"
-        trace(job, batch, self.action, n, self.note, task, measurements or None, detail)
+        trace(job, batch, self.action, n, self.note, task, measurements, {**(detail or {}), **review} or None)
         label = {
             "pass": "检验合格",
             "rework": "返工",

@@ -273,3 +273,89 @@ async def test_commission_reentry_real_ingestion_permissions_and_nonce(tmp_path,
         assert "program" not in b["stations"][0]["readings"]
         current = await panel(op, sid)
         assert "trials" not in current and "health" not in current
+
+
+async def test_commission_records_are_bound_to_samples_and_mapping(pilot):
+    from test_devices import envelope
+
+    app, a = pilot
+    sid, aid, _ = await machine(a)
+    auth = await channel(a, sid, aid)
+    fields = dict(stationId=sid, channelId=auth[0])
+    mc = "edge-opcua-protected-" + "0" * 24
+    selected = {
+        **fields,
+        "mapping": mc,
+        "seq": 3,
+        "comparisons": {"state": "match", "rpm": "different"},
+        "note": "首轮，转速待复核",
+    }
+    path = SHOP + "/commands"
+    async with http(app) as sender:
+        await checked(
+            send(
+                sender,
+                auth,
+                sample(1, -46, mapping=mc),
+                sample(2, -12, state="offline", mapping=mc),
+                sample(3, -2, mapping=mc, program="PRIVATE", rpm=100),
+                sample(4, -1, mapping=mc, rpm=200),
+            )
+        )
+        cmd = await envelope(a, "device.check", **selected)
+        for code, patch in (
+            (422, {"comparisons": {"state": "match", "program": "match"}}),
+            (422, {"comparisons": {"state": "match", "feedMmMin": "match"}}),
+            (409, {"seq": 2}),
+            (409, {"mapping": "other"}),
+        ):
+            await checked(a.post(path, json={**cmd, "command": {**cmd["command"], **patch}}), code)
+        await checked(a.post(path, json=cmd))
+        assert (await checked(a.post(path, json=cmd)))["replay"]
+        read = await checked(a.get(SHOP + "/device-diagnostics", params=fields))
+        assert read["commission"]["kind"] == "edge"
+        [record] = read["commission"]["records"]
+        assert record["seq"] == 3 and record["operator"] and record["points"][-1]["value"] == 100
+        assert record["offline"] == 1 and record["gaps"] == 1 and record["maxGapMs"] > 30000
+        assert "PRIVATE" not in json.dumps(record)
+        site = sim_source(1, channel=auth[0], station=sid, asset=aid, factory="main")
+        await checked(send(sender, auth, sample(5, mapping=site.mapping, rpm=200)))
+        await checked(a.post(path, json=await envelope(a, "device.check", **selected)), 409)
+        await write(a, "device.check", **{**selected, "seq": 5, "mapping": site.mapping})
+        new = await checked(a.get(SHOP + "/device-diagnostics", params=fields))
+        assert [x["kind"] for x in new["commission"]["records"]] == ["sim", "edge"]
+        assert new["commission"]["records"][0]["changed"]
+        await checked(send(sender, auth, sample(6, 1, state="offline", mapping=site.mapping)))
+        await checked(
+            a.post(
+                path,
+                json=await envelope(a, "device.check", **{**selected, "seq": 5, "mapping": site.mapping}),
+            ),
+            409,
+        )
+
+
+async def test_remote_reader_flags_are_consistent_and_production_declines_simulated_batches(
+    pilot, monkeypatch
+):
+    app, a = pilot
+    sid, aid, _ = await machine(a)
+    auth = await channel(a, sid, aid)
+    sim, edge = "sim-opcua-plain-" + "0" * 24, "edge-opcua-protected-" + "a" * 24
+    params = {"stationId": sid, "channelId": auth[0]}
+    async with http(app) as gateway:
+        await checked(send(gateway, auth, sample(1, -2, mapping=sim)))
+        info = await checked(a.get(SHOP + "/device-diagnostics", params=params))
+        assert info["adapter"]["remote"] and info["adapter"]["simulated"]
+        assert "health" not in info and "trials" not in info
+        assert (await workspace(a))["channels"][0]["adapter"] == info["adapter"]
+        assert (await checked(a.get(SHOP + "/wallboard")))["stations"][0]["signal"]["simulated"]
+        monkeypatch.setattr(
+            app.state, "settings", app.state.settings.model_copy(update={"environment": "production"})
+        )
+        await checked(send(gateway, auth, sample(2, -1, mapping=edge), sample(3, mapping=sim)), 403)
+        assert [x["seq"] for x in (await panel(a, sid))["samples"]] == [1]
+        await checked(send(gateway, auth, sample(2, mapping=edge)))
+        assert not (await checked(a.get(SHOP + "/wallboard")))["stations"][0]["signal"]["simulated"]
+        assert (await panel(a, sid))["adapter"]["protocol"] == "OPC UA"
+        assert not (await workspace(a))["channels"][0]["adapter"]["simulated"]

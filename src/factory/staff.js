@@ -10,7 +10,7 @@ const range=(d,ids)=>ids===null?'全部工位':ids.map(id=>lookup(d.stations,id)
 const scope=(d,p)=>p.assignments.length?p.assignments.map(g=>areaName(d,g.areaId)+' · '+range(d,g.stationIds)).join(' / '):
   p.stationIds===null?'全厂 · 全部工位':range(d,p.stationIds);
 const status=p=>tag(p.active?'启用':'已停用',p.active?'ok':'neutral');
-const grants={...rights,'workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录',
+const grants={...rights,'wallboard.read':'只读生产大屏','workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录',
   'devices.configure':'管理只读采集','programs.issue':'签发、取件与复核程序','programs.receive':'程序签收与回传',
   'guard.report':'上报监护事件','guard.review':'复核监护事件'};
 export function previewRights(d,roles,byArea){
@@ -20,6 +20,8 @@ export function previewRights(d,roles,byArea){
 function describe(d,effective,area,stationIds){
   if(!effective.length)return hint('暂无有效权限。');
   const restricted=area&&(d.areas.length>1||stationIds!==null)||stationIds?.length===0;
+  if(effective.includes('wallboard.read'))return hint(effective.length===1?
+    '仅显示生产大屏，不能进入工作台。请为电视单独创建账号。':'大屏专用账号不能兼任其他岗位。');
   const restrictions=[];
   if(restricted&&effective.includes('orders.plan'))restrictions.push('新建订单和保存草稿需要全厂计划权限。');
   if(stationIds!==null&&effective.includes('layout.edit'))restrictions.push('限工位授权不允许修改整间布局。');
@@ -102,6 +104,11 @@ export function changeDirectory(el,dialog,d){
   if(grant&&el.name==='areas')grant.querySelector('[data-permissions]').hidden=!el.checked;
   if(['roles','globalRoles','all','accessMode'].includes(el.name)){
     const container=grant||dialog.querySelector('[data-by-factory]');
+    if(el.checked&&['roles','globalRoles'].includes(el.name)){
+      for(const other of container.querySelectorAll('input[name=roles],input[name=globalRoles]')){
+        if(el!==other&&(el.value==='display'||other.value==='display'))other.checked=false;
+      }
+    }
     const roles=[...container.querySelectorAll('input[name=roles]:checked,input[name=globalRoles]:checked')].map(el=>el.value);
     const all=grant?grant.querySelector('[name=all]').checked:dialog.querySelector('[name=accessMode]').value==='factory';
     container.querySelector('[data-effective]').innerHTML=preview(d,roles,!!grant,all);
@@ -126,6 +133,8 @@ function readPerson(form){
     assignments.push({areaId:group.dataset.access,roles,stationIds});
   }
   if(!assignments.length)throw Error('请至少选择一个车间。');
+  const assignedRoles=new Set(assignments.flatMap(a=>a.roles));
+  if(assignedRoles.has('display')&&assignedRoles.size>1)throw Error('大屏专用账号在所有车间均只能选择大屏专用岗位。');
   return {...record,assignments};
 }
 function usageReport(report){

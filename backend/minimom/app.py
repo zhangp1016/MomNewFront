@@ -16,7 +16,18 @@ from .contracts import contracts
 from .db import Database
 from .decisions import api as decisions
 from .errors import Problem
-from .factory import accounts, catalog, commands, devices, files, imports, programs, protocol_api, read
+from .factory import (
+    accounts,
+    catalog,
+    commands,
+    devices,
+    files,
+    imports,
+    programs,
+    protocol_api,
+    read,
+    wallboard,
+)
 from .factory.tables import Workspace
 from .http import install_http
 from .identity.api import Principal
@@ -75,7 +86,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.54",
+        version="0.99.62",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,
@@ -146,6 +157,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
     if factory:
         app.include_router(accounts.router)
         app.include_router(read.router)
+        app.include_router(wallboard.router)
         app.include_router(catalog.router)
         app.include_router(commands.router)
         app.include_router(imports.router)

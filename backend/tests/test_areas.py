@@ -110,6 +110,9 @@ async def test_authorized_workspace_combines_views_without_combining_powers(site
         assert not data["versions"]
         tasks = {t["areaId"]: t for t in data["tasks"]}
         assert set(tasks) == {a, b}
+        board = await checked(staff.get(SHOP + "/wallboard"))
+        assert {item["id"] for item in board["areas"]} == {a, b} and board["delivery"] is None
+        await checked(staff.get(SHOP + "/wallboard", params={"areaId": q}), 403)
         assert not any(tasks[b]["stationId"] in p["stationIds"] for p in data["operators"])
         assert (
             await write(staff, "task.assign", id=tasks[b]["id"], personId=person["id"], expected=403)
@@ -348,6 +351,10 @@ async def cross_workshop_flow(app, admin):
         ]
         assert final["transfers"][0]["events"][-1]["actor"] == "刘工"
         assert final["transfers"][1]["events"][2]["quantity"] == 18
+        board = await checked(admin.get(SHOP + "/wallboard"))
+        assert board["delivery"] == {"open": 0, "overdue": 0, "today": 0} and not board["transfers"]
+        # Two machining steps and final inspection, 20 per step, one shipment of 20.
+        assert len(board["output"]) == 7 and sum(d["reported"] for d in board["output"]) == 60
 
 
 async def test_batch_handoffs_and_inspection(site):

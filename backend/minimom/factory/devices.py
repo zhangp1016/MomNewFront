@@ -150,6 +150,12 @@ async def ingest(
         )
         ensure(bound, "channel_denied", 401)
         samples = ordered(data.samples)
+        if request.app.state.settings.environment == "production":
+            ensure(
+                not any(row.get("mapping", "").startswith("sim-") for row in samples),
+                "simulation_only",
+                403,
+            )
         received = int(time() * 1000)
         stored = {
             r.seq: r.sample

@@ -1,3 +1,5 @@
+import {shiftForm} from './shift.js';
+import {bindChecks,checkForm,firstRequired,gaugeOptions,planSummary,readMeasurements} from './inspection.js';
 import {balanceLine,focusLine,orderImpact,sampleBoundary} from './fulfillment-focus.js';
 import {pageOf} from './operation-pages.js';
 import {adjustmentForm,cancellations,firstPending,firstTag,lotLabel,orderChanges} from './adjustments.js';
@@ -16,7 +18,7 @@ import {dateIndex} from '../order-timeline.js';
 import {bar,btn,check,count,data,esc,fields,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,removeRow,row,section,select,table,tag,text,title,tools,when,filesHtml,fileTypes,previewable} from './ui.js';
 
 export const orderDefaults=()=>({stageFilter:'all',filter:'全部',customer:'',area:'',metric:'all',orderSort:'due',orderView:matchMedia('(max-width:760px)').matches?'table':'board',offset:0,filtersOpen:false});
-const traces={scrap:'确认报废',redirect:'返工批下达',replacement:'报废补投','replace.issue':'已补投',
+const traces={opening:'期初在制接入',scrap:'确认报废',redirect:'返工批下达',replacement:'报废补投','replace.issue':'已补投',
   'report.correct':'更正报工','delivery.correct':'出厂前冲销','delivery.return':'客户退回待复检',
   'first.accept':'首件通过','first.reject':'首件退修','stock.return':'退回余料',dispatch:'批次下达',change:'工艺换版',claim:'领取',assign:'分派',handover:'转派任务',use:'领用',report:'报工',block:'暂停',resume:'恢复',pass:'检验合格',rework:'返工',freeze:'冻结',unfreeze:'解除冻结',release:'放行',ship:'登记交付',
   'technical.hold':'技术暂停','technical.retain':'维持原版','technical.release':'解除技术暂停',
@@ -48,15 +50,16 @@ export function waitingInspection(b,asOf){
 }
 function measured(m){
   const limits=m.lower&&m.upper?m.lower+' ~ '+m.upper:m.lower?'≥ '+m.lower:m.upper?'≤ '+m.upper:'';
-  return `<div class="fx-result">${row(m.feature,m.value+' '+m.unit)}
+  return `<div class="fx-result">${row(m.feature+(m.sample?' · 第 '+m.sample+' 件':''),m.value+' '+m.unit)}
     ${limits?bar(tag(m.outside?'超差':'范围内',m.outside?'danger':'ok'),hint(limits+' '+m.unit)):''}
     ${m.gaugeCode?hint('量具 '+m.gaugeCode+' · 校准有效至 '+m.validUntil):''}</div>`;
 }
 export function ledger(records,sources=records){
   return records.map(e=>group(eventName(e.kind),e.actor+' · '+when(e.at),e.quantity?tag(e.quantity+(e.detail?.unit?' '+e.detail.unit:['use','replace','return'].includes(e.kind)?'':' 件')):'',
+    (e.detail?.inspection?.independent?hint('异人复核 · '+e.actor):'')+
     (e.detail?.originNo?row('原批次',e.detail.originNo+(e.detail.step?' · 从'+e.detail.step+'返工':'')):'')+
     (e.detail?.childNo?row('关联批次',e.detail.childNo):'')+
-    (e.kind==='report.correct'?row('原报 → 实报',e.detail.before+' → '+e.detail.after+' 件 · 累计 '+e.detail.cumulative+' 件'):'')+
+    (e.kind==='report.correct'&&e.detail?row('原报 → 实报',e.detail.before+' → '+e.detail.after+' 件 · 累计 '+e.detail.cumulative+' 件'):'')+
     (e.detail?.number?row('交付单',e.detail.number+' · '+e.detail.shippedOn):'')+
     (e.detail?.sources||[]).map(x=>{
       const report=lookup(sources,x.reportId),redo=lookup(sources,x.reworkId);
@@ -67,8 +70,7 @@ export function ledger(records,sources=records){
 }
 export function measurement(d,batchId){
   const station=lookup(batchList(d),batchId).tasks.at(-1)?.stationId;
-  const gauges=d.resources.filter(r=>r.type==='gauge').flatMap(r=>r.assets.filter(a=>a.available&&(!a.stationId||a.stationId===station)&&(!a.areaId||a.areaId===lookup(d.stations,station)?.areaId))
-    .map(a=>[a.id,a.code+' · '+r.name+' · 至 '+a.validUntil]));
+  const gauges=gaugeOptions(d,station);
   const decimal='inputmode="decimal" maxlength="21" pattern="-?[0-9]{1,10}([.][0-9]{1,9})?" title="请输入整数或小数，最多 9 位小数"';
   return `<div class="fx-measure" data-measure>
     ${input('feature','检验项目','','text','required maxlength="120" placeholder="如 孔径"')}
@@ -100,11 +102,12 @@ function batchPanel(ctx,b,l){
   if(!b.inspectionOnly&&b.tasks.every(t=>canAt(ctx,t.stationId,'deliveries.create')))action('ship',b.available);
   if(!b.inspectionOnly&&b.toReplace&&!b.technicalHold&&b.tasks.every(t=>canAt(ctx,t.stationId,'orders.plan')))actions.push(btn('batch.replace','报废补投',b.id,'plus'));
   if(!b.inspectionOnly&&b.tasks.every(t=>canAt(ctx,t.stationId,'changes.manage'))&&(b.shipped<(b.eligible??b.quantity)||b.technicalHold)){
-    if(!b.purpose&&!b.technicalHold&&!batchStarted(b)&&effectiveVersions(d,l.productId).some(v=>v.packageId!==b.packageId))actions.push(link('batch.change','切换工艺版本',b.id,l.id));
+    if(!b.purpose&&!b.opening&&!b.technicalHold&&!batchStarted(b)&&effectiveVersions(d,l.productId).some(v=>v.packageId!==b.packageId))actions.push(link('batch.change','切换工艺版本',b.id,l.id));
     actions.push(link('batch.technical',b.technicalHold?'解除技术暂停':'技术暂停',b.id,b.technicalHold?'release':'hold'));
   }
   return group(b.batchNo+' · '+b.quantity+' 件',b.packageCode?'工艺 '+b.packageCode+' · 图版 '+b.drawing:'生产批次',
     tag('可交 '+b.available+' 件',b.available?'ok':'neutral'),
+    (b.opening?row('期初在制',b.opening.voucher+' · '+b.opening.source+' → '+b.opening.step):'')+
     (b.purpose?row(lotLabel(b),b.originNo?'来自 '+b.originNo:'关联原批次'):'')+
     (b.diverted?row('已转返工',b.diverted+' 件'):'')+
     (b.scrapped?row('报废 / 待补投',b.scrapped+' / '+b.toReplace+' 件'):'')+
@@ -196,6 +199,7 @@ export function orders(ctx){
       can('orders.detail')&&btn('view',quality?'质量与交付 · '+quality+' 项待办':'质量与交付','quality','shield'),
       d.cancelledOrders?.length>0&&link('open-book','已取消 · '+d.cancelledOrders.length,'cancelled'),
       d.drafts?.length>0&&btn('open-book','草稿 · '+d.drafts.length,'drafts','edit'),
+      can('orders.plan')&&p.stationIds===null&&btn('directory.import','导入订单','orders','upload'),
       can('orders.plan')&&p.stationIds===null&&primary('order.create','新增订单'))});
   return {body,drawer:drawer(ctx,lookup(d.orders,s.id))};
 }
@@ -256,6 +260,7 @@ export function tasks(ctx){
   const personal=can('tasks.report')||can('quality.decide')?[['work','我的待办'],['mine','我的任务'],['claimable','可领取']]:[];
   if(can('quality.decide'))personal.push(['inspect','检验任务']);
   const body=title('tasks','现场任务',`${p.name} · 共 ${visible.length} 道工序 · 我的执行中 ${mine} 项`,bar(
+      can('orders.plan')&&can('orders.detail')&&p.stationIds===null&&btn('shift.confirm','班次核对','','clipboard'),
       btn('task-layout',cards?'任务列表':'分组工作台','',cards?'list':'layers'),
       (d.factory?.multi||d.transfers?.length>0)&&btn('area-transfers','车间交接 · '+count,s.areaFilter||'','process',count?'ui-primary':'ui-secondary')))+
     tools(find(s.q,'搜索工位、订单、批次或产品'),taskAreaFilter(ctx),
@@ -328,6 +333,7 @@ export function tasks(ctx){
 
 export function productionForm(ctx,kind,id,extra){
   const {d,p}=ctx;
+  if(kind==='shift.confirm')return shiftForm(ctx,eventName);
   const changeForm=adjustmentForm(ctx,kind,id,extra);
   if(changeForm)return changeForm;
   if(kind==='delivery.create')return shippingForm({d,p},id,extra);
@@ -347,28 +353,79 @@ export function productionForm(ctx,kind,id,extra){
     const choices=items(versions,v=>'工艺 '+v.version+' · 图纸 '+v.drawing+' · '+v.operations.map(op=>lookup(d.stations,op.stationId)?.code||op.stationCode).join(' → '));
     if(choices.length>1)choices.unshift(['','有多套适用工艺，请根据工位选择']);
     const version=select('versionId','工艺与图版',choices,'',true);
-    return change?fields('切换工艺版本',kind,version+input('reason','换版原因','','text','required maxlength="120"',true)+hint('仅允许未分配且无作业记录的批次切换版本。'),id,'确认换版'):
+    const intake=ctx.can('workshop.edit')&&p.stationIds===null&&versions.some(v=>v.operations.length>1);
+    const formConfig=change?fields('切换工艺版本',kind,version+input('reason','换版原因','','text','required maxlength="120"',true)+hint('仅允许未分配且无作业记录的批次切换版本。'),id,'确认换版'):
       fields('下达生产批次',kind,input('number','批次编号','','text','required maxlength="40"')+count('quantity','下达数量 · 最多 '+rest+' 件',rest,rest)+version+
-        check('firstArticle','首道工序须首件检验','yes')+
+        '<label class="fx-check"><input type="checkbox" name="firstArticle" value="yes"><span data-first-label>首道工序须首件检验</span></label>'+
+        (intake?`<div class="fx-wide" data-intake>${check('intake','接入已有在制品','yes')}
+          <fieldset class="sh-opening" hidden disabled><legend>期初交接</legend>
+          ${select('operationId','接续工序',[],'',true)}
+          ${input('voucher','随工单号 / 交接凭证','','text','required maxlength="120"')}
+          ${input('source','来源工位 / 交接人','','text','required maxlength="120"')}
+          ${hint('接续工序须先检 1 件。上道工序以原单为准，不补记产量和领用。请按交接点拆批。')}
+          ${check('confirmed','已核对前序记录、图版与实收数量','yes')}</fieldset></div>`:'')+
         hint('按整批流转。如需分批移交，请分次下达。工艺与图版在下达后锁定。')+
         `<section class="fx-block fx-wide"><b>资源准备检查</b><div data-readiness>${batchReadiness(d,choices[0][0],rest)}</div></section>`,
-        '','下达批次',form=>({...data(form),firstArticle:form.elements.firstArticle.checked,lineId:id}));
+        '','下达批次',form=>{
+          const {number,quantity,versionId,operationId,voucher,source}=data(form),controls=form.elements;
+          return {number,quantity,versionId,firstArticle:controls.firstArticle.checked,lineId:id,
+            ...(controls.intake?.checked?{opening:{operationId,voucher,source,confirmed:controls.confirmed.checked}}:{})};
+        });
+    return {...formConfig,bind:form=>{
+      const pick=form.elements.versionId,first=form.elements.firstArticle;
+      pick.closest('label').insertAdjacentHTML('afterend','<div class="fx-wide" data-plan hidden></div>');
+      const message=form.querySelector('[data-plan]');
+      let manual=false;
+      first?.addEventListener('change',()=>{manual=first.checked;});
+      const controls=form.elements,intakeBox=form.querySelector('[data-intake]');
+      const ready=()=>{
+        const preview=form.querySelector('[data-readiness]');
+        if(preview)preview.innerHTML=batchReadiness(d,pick.value,Number(controls.quantity.value),controls.intake?.checked?controls.operationId.value:'');
+      };
+      const sync=()=>{
+        const current=lookup(versions,pick.value);
+        if(intakeBox){
+          const options=current?.operations.slice(1)||[];
+          if(!options.length)controls.intake.checked=false;
+          intakeBox.hidden=!options.length;
+          const group=intakeBox.querySelector('fieldset');
+          group.disabled=group.hidden=!controls.intake.checked;
+          controls.confirmed.required=controls.intake.checked;
+          controls.confirmed.checked=false;
+          form.querySelector('[data-first-label]').textContent=controls.intake.checked?'接续工序须首件检验':'首道工序须首件检验';
+          controls.operationId.innerHTML='<option value="">选择接续工序</option>'+options.map((op,i)=>
+            '<option value="'+esc(op.id)+'">'+esc('第 '+(i+2)+' 道 · '+op.name+' · '+(lookup(d.stations,op.stationId)?.code||op.stationCode))+'</option>').join('');
+        }
+        message.hidden=!current?.inspection;
+        message.innerHTML=planSummary(current?.inspection);
+        if(first){first.disabled=firstRequired(current)||!!controls.intake?.checked;first.checked=manual||first.disabled;}
+        ready();
+      };
+      controls.intake?.addEventListener('change',sync);
+      controls.operationId?.addEventListener('change',()=>{controls.confirmed.checked=false;ready();});
+      if(intakeBox)for(const field of [controls.voucher,controls.source,controls.quantity]){
+        field.addEventListener('input',()=>{controls.confirmed.checked=false;});
+      }
+      pick.addEventListener('change',sync);
+      sync();
+    }};
   }
   if(kind==='batch.decide'){
     const b=lookup(batchList(d),id);
     const n={pass:b.hold,rework:b.hold,scrap:b.hold,freeze:b.good-b.frozen-b.shipped,unfreeze:b.frozen,release:releaseQty(b),ship:b.available}[extra];
     const inspect=['pass','rework','scrap'].includes(extra);
-    return fields(traces[extra]+' · '+b.batchNo,kind,count('quantity','处理数量 · 最多 '+n+' 件',extra==='scrap'?'':n,n)+
+    const config=fields(traces[extra]+' · '+b.batchNo,kind,count('quantity','处理数量 · 最多 '+n+' 件',extra==='scrap'?'':n,n)+
       (extra==='rework'?select('reworkTaskId','返工起始工序',[['','请选择返工工序'],...b.tasks.filter(t=>b.tasks.slice(b.tasks.indexOf(t)).every(step=>canAt(ctx,step.stationId,'quality.decide'))).map(t=>[t.id,t.name+' · '+t.stationCode])],'',true)+hint('单独生成返工批，沿原工艺从选定工序执行到复检。跨授权范围请由有权限的人员处理。'):'')+
       (extra==='scrap'?hint('确认后保留报废记录，由计划员按同图版补投。请核对数量及处置依据。'):'')+
       (extra==='ship'?shippingFields(p,n):'')+
-      (inspect?lines('检验实测（选填）','add-measure','')+hint('可记录多个尺寸。填写上下限后，超差项不能判为合格。'):'')+
+      (extra==='pass'?checkForm(d,b,'final'):extra==='release'?planSummary(b.inspection):'')+
+      (inspect?lines(b.inspection&&extra==='pass'?'补充实测（选填）':'检验实测（选填）','add-measure','')+hint('可记录多个尺寸。填写上下限后，超差项不能判为合格。'):'')+
       note(extra==='ship'?'交付凭证 / 备注':'处理意见',['freeze','unfreeze','rework','scrap'].includes(extra)),id,traces[extra],form=>{
         const {quantity,note,number,shippedOn}=data(form);
-        const measurements=[...form.querySelectorAll('[data-measure]')].map(el=>Object.fromEntries(
-          [...el.querySelectorAll('[name]')].filter(field=>field.value).map(field=>[field.name,field.value])));
+        const measurements=readMeasurements(form);
         return {quantity,note,action:extra,...(extra==='rework'?{reworkTaskId:data(form).reworkTaskId}:{}),...(inspect?{measurements}:{}),...(extra==='ship'?{number:number.trim()||null,shippedOn}:{})};
       });
+    return {...config,bind:bindChecks};
   }
   const task=lookup(d.tasks,id);
   if(kind==='task.assign'){

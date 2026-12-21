@@ -44,6 +44,7 @@ def frozen_rows(floor, results):
                 "focus",
             )
         }
+        value["orderQuantity"] = order.get("quantity")
         value["waitLimits"] = row.get("waitLimits", [])
         value["signals"] = [r["code"] for r in order.get("risks", [])]
         value["queue"] = [
@@ -93,6 +94,7 @@ def outcomes(ops, zone):
             first=first or order.get("deliveredOn"),
             reopened=reopened,
             remaining=order["outstanding"],
+            quantity=order.get("quantity"),
         )
     return actual
 
@@ -126,7 +128,14 @@ def evaluate(row, actual, today):
     if not outcome:
         return {**result, "outcome": "removed"}
     verdict = "pending"
+    reason = ""
     if row["aim"] != "dispatch":
+        reason = "未记录到货或齐套实绩"
+    elif row.get("time"):
+        reason = "仅有发运日期，无法核对约定时刻"
+    elif row.get("orderQuantity") and row["orderQuantity"] != outcome.get("quantity"):
+        reason = "订单数量已变化"
+    if reason:
         verdict = "unverified"
     elif outcome["actual"]:
         verdict = "late" if outcome["actual"] > row["due"] else "onTime"
@@ -137,6 +146,7 @@ def evaluate(row, actual, today):
         **{k: outcome[k] for k in ("actual", "first", "reopened", "remaining")},
         "dueNow": outcome["due"],
         "outcome": verdict,
+        "exclusion": reason,
         "changed": outcome["due"] != row["due"],
         "lateNow": (outcome["actual"] or today) > outcome["due"],
     }
@@ -164,15 +174,104 @@ def score(entries, kind):
     )
 
 
-def review(records, ops, actor):
+# Compare both estimates on the same day. Unknown dates never count as correctly predicting "on time".
+RESULTS = ("miss", "falseAlarm", "missing", "hit", "ok", "pending", "unverified", "removed")
+REASONS = {
+    "duration": "工时估计偏差",
+    "capacity": "设备或人手变化",
+    "material": "物料或工装未齐",
+    "quality": "质量或返工",
+    "dispatch": "发运时间变化",
+    "schedule": "人工调度干预",
+    "date": "客户改期",
+    "input": "业务数据不完整",
+    "other": "其他原因",
+}
+
+
+def classify(row, kind="delivery"):
+    if row["outcome"] not in {"onTime", "late"}:
+        return row["outcome"]
+    estimate = row[kind]
+    if not estimate:
+        return "missing"
+    if estimate[:10] > row["due"]:
+        return "hit" if row["outcome"] == "late" else "falseAlarm"
+    return "miss" if row["outcome"] == "late" else "ok"
+
+
+def distribution(rows, kind):
+    result = dict.fromkeys(RESULTS, 0)
+    for row in rows:
+        result[classify(row, kind)] += 1
+    return result
+
+
+def matched(rows):
+    both = [r for r in rows if r["manual"] and r["delivery"]]
+    return dict(total=len(both), system=score(both, "delivery"), manual=score(both, "manual"))
+
+
+def case_list(bucket, period, category, offset, notes):
+    rows = []
+    for row in bucket.values():
+        result = classify(row)
+        decision = notes.get((row["recordId"], row["id"]))
+        if category == "attention" and result not in RESULTS[:3]:
+            continue
+        if category == "reviewed" and not decision:
+            continue
+        if category in RESULTS and category != result:
+            continue
+        rows.append({**row, "system": result, "human": classify(row, "manual"), "review": decision})
+    rows.sort(
+        key=lambda r: (r["review"] is not None, RESULTS.index(r["system"]), -r["recorded"], r["number"])
+    )
+    offset = min(offset, max(0, len(rows) - 1) // 8 * 8)
+    return dict(days=period, filter=category, offset=offset, total=len(rows), items=rows[offset : offset + 8])
+
+
+HISTORY_SIZE = 20
+
+
+def record_slice(rows, offset=0):
+    # Bound even the ancillary "recent records" list on a large factory.
+    # Score against all frozen rows before paging.
+    return dict(
+        rows=rows[offset : offset + HISTORY_SIZE], offset=offset, count=len(rows), pageSize=HISTORY_SIZE
+    )
+
+
+def review(records, ops, actor, *, period=1, category="attention", offset=0):
     actual = outcomes(ops, actor.timezone)
     buckets = {1: {}, 3: {}}
     first_warning = {}
     items = []
     interventions = defaultdict(list)
+    notes = {}
+    snapshots = 0
     for rec in records:
         v = rec.evidence
-        rows = [evaluate(r, actual, actor.business_date) for r in v["rows"]]
+        if rec.kind == "review":
+            notes.setdefault(
+                (v["recordId"], v["orderId"]),
+                {
+                    "by": v["by"],
+                    "at": rec.recorded_at,
+                    "reason": REASONS[v["reason"]],
+                    "then": v["result"],
+                    "outcome": v["outcome"],
+                },
+            )
+            continue
+        if rec.kind == "shadow":
+            snapshots += 1
+        saved_rows = v["rows"]
+        if rec.kind == "choice":
+            choice = v["decision"]
+            selected = {choice["focus"]} | {r["id"] for r in choice["effects"]}
+            saved_rows = [r for r in saved_rows if r["id"] in selected]
+        rows = [evaluate(r, actual, actor.business_date) for r in saved_rows]
         params = v.get("assumptions", {})
         item = dict(
             id=rec.id,
@@ -188,39 +287,49 @@ def review(records, ops, actor):
             },
             rates=len(params.get("rates", ())),
             estimates=len(params.get("estimates", ())),
-            rows=rows,
+            **(record_slice(rows) if rec.kind == "shadow" else {"rows": rows}),
             decision=v.get("decision"),
         )
         if len(items) < 30:
-            for r, saved in zip(rows, v["rows"], strict=True):
+            for r, saved in zip(rows, saved_rows, strict=True):
                 if v.get("decision") and r["id"] == v["decision"]["focus"]:
                     r["queue"] = saved.get("queue", [])
             items.append(item)
         if rec.kind == "choice":
             if v["decision"]["answer"] in {"adopt", "adjust"}:
-                keys = {v["decision"]["focus"]} | {r["id"] for r in v["decision"]["effects"]}
-                for selected in rows:
-                    if selected["id"] in keys:
-                        interventions[selected["id"], selected["due"]].append((rec.recorded_at, v["day"]))
+                for selected_row in rows:
+                    interventions[selected_row["id"], selected_row["due"]].append((rec.recorded_at, v["day"]))
             continue
         for r in rows:
-            if r["outcome"] in {"removed", "pending"} or r["aim"] != "dispatch":
-                continue
             d = days(r["due"], v["day"])
             key = (r["id"], r["due"])
             if d in buckets:
-                buckets[d][key] = {**r, "recorded": rec.recorded_at}
+                if key not in buckets[d] or rec.recorded_at > buckets[d][key]["recorded"]:
+                    buckets[d][key] = {
+                        **r,
+                        "recorded": rec.recorded_at,
+                        "recordId": rec.id,
+                        "asOf": v["day"],
+                        "version": rec.profile_version,
+                    }
             if d >= 0 and r["delivery"] and r["delivery"][:10] > r["due"] and r["outcome"] == "late":
                 first_warning[key] = max(d, first_warning.get(key, 0))
     metrics = []
     for d, bucket in buckets.items():
-        rows = list(bucket.values())
+        all_rows = list(bucket.values())
+        rows = [r for r in all_rows if r["outcome"] in ("late", "onTime")]
         signals = [r for r in rows if r["signals"]]
         hits = sum(r["outcome"] == "late" for r in signals)
         metrics.append(
             dict(
                 days=d,
                 system=score(rows, "delivery"),
+                breakdown=dict(
+                    system=distribution(all_rows, "delivery"), manual=distribution(all_rows, "manual")
+                ),
+                paired=matched(rows),
+                reviewed=sum((r["recordId"], r["id"]) in notes for r in all_rows),
+                missingLate=sum(r["outcome"] == "late" and not r["delivery"] for r in rows),
                 manual=score(rows, "manual"),
                 reminders=len(signals),
                 reminderHits=hits,
@@ -239,7 +348,9 @@ def review(records, ops, actor):
     return dict(
         metrics=metrics,
         items=items[:30],
-        total=len(records),
+        total=sum(r.kind != "review" for r in records),
+        snapshots=snapshots,
+        cases=case_list(buckets[period], period, category, offset, notes),
         leadDays=round(sum(first_warning.values()) / len(first_warning), 1) if first_warning else None,
     )
 

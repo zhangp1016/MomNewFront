@@ -41,9 +41,9 @@ export function openBoard(ctx,inspect){
   const list=d.channels.map(channel=>({channel,st:lookup(d.stations,channel.stationId)}))
     .filter(({st})=>st?.active&&st.type!=='qc'&&st.areaId===ctx.sceneArea)
     .sort((a,b)=>a.st.code.localeCompare(b.st.code,'zh-CN',{numeric:true}));
-  const simulated=list.length&&list.every(x=>x.channel.adapter?.simulated);
+  const simulated=list.filter(x=>x.channel.adapter?.simulated).length;
   dialog.innerHTML=`<header>${icon('machine')}<h2>多机监测</h2><span>${esc(areaName(d,ctx.sceneArea))}</span>
-    ${simulated?tag('模拟采集','info'):''}<time></time>
+    ${simulated?tag(simulated===list.length?'模拟采集':'含模拟采集','info'):''}<time></time>
     <button aria-label="关闭" type="button" data-dismiss>${icon('close')}</button></header>
     <div class="mb-states">${states.map(([key,title])=>`<button data-state="${key}" aria-pressed="${key==='all'}"><span>${title}</span><b>0</b></button>`).join('')}</div>
     <section class="mb-scroll">

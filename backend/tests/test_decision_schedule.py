@@ -323,8 +323,28 @@ def test_shadow_windows_keep_missed_delays_exclude_unobserved_outcomes_and_dedup
             finished=2,
         )
         assert window["manual"]["coverage"] == 33
+        assert window["paired"]["total"] == 1
+        assert window["breakdown"]["system"]["missing"] == 1
+        assert window["breakdown"]["system"]["miss"] == 0
+        assert window["breakdown"]["manual"]["miss"] == 1
+        assert window["breakdown"]["system"]["falseAlarm"] == 1
+        assert window["breakdown"]["system"]["unverified"] == 1
+        assert window["breakdown"]["system"]["removed"] == 1
         assert window["changed"] == 1 and window["lateNow"] == 0 and window["helped"] == 1
     assert data["leadDays"] == 3
+    assert [r["system"] for r in data["cases"]["items"]] == ["falseAlarm", "missing"]
+    large = rec("2026-12-20", 2)
+    large.evidence["rows"] = [{**forecast[0], "id": str(i)} for i in range(65)]
+    page = review([large], ops, users, category="all", offset=64)
+    assert page["cases"]["total"] == 65 and len(page["cases"]["items"]) == 1
+    assert page["items"][0]["count"] == 65 and len(page["items"][0]["rows"]) == 20
+    full = review([rec("2026-12-20", 2)], ops, users, category="all")
+    assert len(full["cases"]["items"]) == 5
+    forecast[0]["time"] = "11:00"
+    forecast[2]["orderQuantity"] = 10
+    unverified = review([rec("2026-12-20", 2)], ops, users, category="unverified")
+    assert unverified["cases"]["total"] == 3
+    assert unverified["metrics"][0]["system"]["total"] == 1
     assert [r["outcome"] for r in data["items"][0]["rows"]][-3:] == ["unverified", "removed", "pending"]
 
 

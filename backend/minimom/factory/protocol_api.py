@@ -20,6 +20,7 @@ from .fields import Id, Input, ensure
 from .machine_stats import analyze
 from .monitoring import visible_sample
 from .observations import status, timestamp
+from .point_checks import CHECKS, provenance, recent
 from .tables import MachineChannel
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["devices"])
@@ -28,6 +29,26 @@ router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["devices"])
 def bound_source(state, channel):
     source = state.mdc.get(channel.id)
     return source if source and source.matches(channel) else None
+
+
+def adapter_info(state, channel):
+    # A remote reader does not share sources.json with the server. Preserve its
+    # reported provenance without claiming to know its point count or health.
+    source = bound_source(state, channel)
+    reported = provenance(channel.last_sample, None)
+    simulated = bool(
+        (source and source.simulated) or reported["kind"] == "sim" or channel.source.startswith("模拟采集")
+    )
+    if source:
+        return {**source.public(), "simulated": simulated}
+    if reported["mapping"] or simulated:
+        return {
+            "protocol": reported.get("protocol", "外部网关"),
+            "profile": "外部采集器",
+            "remote": True,
+            "simulated": simulated,
+        }
+    return None
 
 
 def local_status(state, source, can_test):
@@ -44,10 +65,9 @@ def local_status(state, source, can_test):
 async def live_context(request, actor, channel):
     state = request.app.state
     source = bound_source(state, channel)
-    if not source:
-        return {}
-    result = {"adapter": source.public()}
-    if "devices.configure" in actor.grants:
+    adapter = adapter_info(state, channel)
+    result = {"adapter": adapter} if adapter else {}
+    if source and "devices.configure" in actor.grants:
         result.update(await asyncio.to_thread(local_status, state, source, "guard.review" in actor.grants))
     return result
 
@@ -129,6 +149,11 @@ async def diagnostics(request: Request, actor: Principal, workshop_id: str, stat
             **await live_context(request, actor, channel),
             **quality,
             "points": points,
+            "commission": {
+                **provenance(latest, source),
+                "fields": CHECKS,
+                "records": await recent(db, channel),
+            },
             "templates": {
                 name: starter(channel, protocol, [row["key"] for row in points])
                 for protocol, name in PROTOCOLS.items()

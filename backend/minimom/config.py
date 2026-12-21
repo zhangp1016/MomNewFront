@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     public_origin: str = "http://localhost:8100"
     database_url: SecretStr = SecretStr(LOCAL_DB)
     session_minutes: int = Field(default=480, ge=5, le=1440)
+    display_session_minutes: int | None = Field(default=None, ge=5, le=1440)
     ticket_minutes: int = Field(default=5, ge=1, le=15)
     ai_mode: Literal["off", "intranet", "deepseek"] = "off"
     ai_url: str = ""
@@ -54,6 +55,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_site(self):
+        if (ROOT / "pilot-release.json").exists() and (
+            self.environment != "production" or self.experience_directory or self.mdc_directory
+        ):
+            raise ValueError("Pilot release requires production settings without a local lab")
         site = urlsplit(self.public_origin)
         if (
             not site.hostname

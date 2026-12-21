@@ -60,9 +60,11 @@ ROLES = {
     "quality": ("质检员", FLOOR | TECH | ORDERS | STOCK | DOCS | {"quality.decide", "guard.report"}),
     "metrology": ("计量员", STOCK | {"stations.read", "gauges.calibrate"}),
     "keeper": ("库管员", STOCK | {"stations.read", "assets.edit"}),
+    "display": ("大屏专用", {"wallboard.read"}),
 }
 ADMIN = GRANTS.union(
-    PILOT | {"people.manage", "workshop.edit", "audit.read"}, *(rights for _, rights in ROLES.values())
+    PILOT | {"people.manage", "workshop.edit", "audit.read"},
+    *(rights for key, (_, rights) in ROLES.items() if key != "display"),
 )
 
 

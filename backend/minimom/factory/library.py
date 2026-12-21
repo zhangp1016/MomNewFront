@@ -529,6 +529,7 @@ class Library:
                     "drawing": v.drawing,
                     "effective": self.effective(v),
                     "requiresSign": v.requires_sign,
+                    "inspection": v.inspection,
                     "decisions": v.decisions,
                     "packageId": v.package_id,
                     "publishedAt": iso(v.published_at) if v.published_at else None,

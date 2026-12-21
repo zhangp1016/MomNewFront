@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 
 from asyncua import Client, ua
 
+from .transport import secure_ua
+
 
 class Changes:
     def __init__(self):
@@ -21,7 +23,10 @@ class Changes:
 
 
 async def stream(source):
-    async with Client(source.endpoint, timeout=4) as client:
+    client = Client(source.endpoint, timeout=4)
+    if source.authRef:
+        await secure_ua(client, source)
+    async with client:
         ns = await client.get_namespace_index(source.namespace) if source.namespace else 0
         nodes = []
         for point in source.points.values():

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import Settings
 from ..errors import Problem
 from .tables import Audit, LoginSession, LoginTicket, Membership, Person, Workshop, now
 
@@ -31,6 +32,10 @@ class Actor:
     area_full: bool = False
     roles: tuple[str, ...] = ()
     parts: tuple["Actor", ...] = ()
+
+    @property
+    def display_only(self) -> bool:
+        return self.roles == ("display",) and self.grants == {"wallboard.read"}
 
     def for_right(self, right: str) -> "Actor":
         """Only stations, files and secondary rights from the qualifying areas."""
@@ -140,8 +145,12 @@ async def redeem(session: AsyncSession, code: str) -> str | None:
 
 
 async def new_session(
-    session: AsyncSession, member_id: str | None, ttl: int, request_id: str, terminal: str | None = None
-) -> str | None:
+    session: AsyncSession,
+    member_id: str | None,
+    settings: Settings,
+    request_id: str,
+    terminal: str | None = None,
+) -> tuple[str | None, int]:
     member = None
     if member_id:
         member = await session.scalar(
@@ -152,10 +161,16 @@ async def new_session(
         )
     if not member:
         log_event(session, request_id, "session.rejected")
-        return None
+        return None, 0
     from ..factory.access import resolve
 
     scope = await resolve(session, member, None, signing_in=True, terminal=terminal)
+    # Only the exclusive read-only role may use a separately configured duration.
+    # A normal user who visits the display URL keeps their normal expiry.
+    minutes = settings.session_minutes
+    if scope.roles == ("display",) and scope.grants == {"wallboard.read"}:
+        minutes = settings.display_session_minutes or minutes
+    ttl = minutes * 60
     token = secrets.token_urlsafe(32)
     session.add(
         LoginSession(
@@ -163,7 +178,7 @@ async def new_session(
         )
     )
     log_event(session, request_id, "session.created", member)
-    return token
+    return token, ttl
 
 
 async def end_session(session: AsyncSession, token: str, request_id: str) -> None:

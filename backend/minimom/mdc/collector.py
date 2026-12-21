@@ -13,7 +13,7 @@ from ..errors import Problem
 from ..gateway import publish, settings
 from .guard import LabObserver
 from .outbox import Outbox
-from .profiles import normalize
+from .profiles import FIELDS, LABELS, UNITS, normalize
 from .runtime import Runtime, millis
 
 LOG = logging.getLogger(__name__)
@@ -29,9 +29,31 @@ def reader(site):
     return stream
 
 
-async def test_input(site):
+def evidence(site, at, values, row):
+    """Keep engineering text and credentials out of the portable point sheet."""
+    points = []
+    for k in FIELDS:
+        if k not in site.points:
+            continue
+        point = {
+            "key": k,
+            "name": LABELS[k],
+            "point": site.points[k],
+            "unit": UNITS.get(k, ""),
+            "factor": site.scale.get(k, 1),
+            "observed": k in row,
+        }
+        if k in (*UNITS, "counter") and k in row:
+            point.update(raw=float(values[k]), value=row[k])
+        elif k in ("state", "mode"):
+            point["value"] = row.get(k)
+        points.append(point)
+    return {"at": at, "points": points}
+
+
+async def test_input(site, records=None):
     """Validate the input mapping independently. No MOM token, outbox or lab action needed."""
-    previous = None
+    previous = baseline = None
     try:
         async with (
             asyncio.timeout(max(12, site.period * 2 + 6)),
@@ -45,8 +67,12 @@ async def test_input(site):
                     previous = None
                     continue
                 if previous is not None and at > previous:
+                    if records is not None:
+                        records.extend([baseline, evidence(site, at, values, row)])
                     return True, f"{at - previous} ms · " + ", ".join(sorted(row))
                 previous = at
+                if records is not None:
+                    baseline = evidence(site, at, values, row)
     except Exception as exc:
         # Do not put authentication information or server responses in the console.
         return False, type(exc).__name__
@@ -56,6 +82,7 @@ async def test_input(site):
 class Collector:
     def __init__(self, site, store, runtime, destination):
         self.site = site
+        self.mapping = site.mapping
         self.channel = site.channel
         self.store = store
         self.runtime = runtime
@@ -74,7 +101,7 @@ class Collector:
         row = normalize(self.site, values)
         if self.site.simulated:
             self.guard.evaluate(row, values, at)
-        self.store.append(self.channel, at, row)
+        self.store.append(self.channel, at, {**row, "mapping": self.mapping})
         self.state.update(
             read=self.state["read"] + 1,
             lastSource=at,
@@ -100,7 +127,7 @@ class Collector:
                 self.state["reconnects"] += 1
                 if not self.state.get("inputError"):
                     LOG.warning("%s: input interrupted (%s)", self.site.name, kind)
-                    self.store.append(self.channel, millis(), {"state": "offline"})
+                    self.store.append(self.channel, millis(), {"state": "offline", "mapping": self.mapping})
                     self.changed.set()
                 self.state.update(inputError=kind, sourceState="offline")
                 await asyncio.sleep(retry)

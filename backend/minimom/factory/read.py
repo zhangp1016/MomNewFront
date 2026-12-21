@@ -499,12 +499,13 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
                     break
         await book.load()
         from ..model_service import capability
+        from .protocol_api import adapter_info
 
         data = await book.workbench()
         for channel in data.get("channels", []):
-            source = request.app.state.mdc.get(channel["id"])
-            if source and source.matches(book.channels[channel["stationId"]]):
-                channel["adapter"] = source.public()
+            adapter = adapter_info(request.app.state, book.channels[channel["stationId"]])
+            if adapter:
+                channel["adapter"] = adapter
         data["assistant"] = await capability(request, actor, db)
         return production_response(request, data, book.index_rows)
 

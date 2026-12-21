@@ -51,6 +51,21 @@ def arguments() -> argparse.Namespace:
         serve.add_argument("--port", type=int, default=8101 if cmd == "preview" else 8100)
     actions.add_parser("migrate", help="upgrade the configured database to head")
     actions.add_parser("verify", help="verify business quantities and print read-only release checks")
+    preflight = actions.add_parser("preflight", help="read-only checks for a production pilot")
+    preflight.add_argument("--fresh", action="store_true", help="require an initialized schema without data")
+    monitor = actions.add_parser("ops-check", help="check disk, backup age, public TLS and readiness")
+    monitor.add_argument("--directory", type=Path, required=True)
+    monitor.add_argument("--age-hours", type=int, default=36)
+    monitor.add_argument("--min-free-gib", type=int, default=2)
+    monitor.add_argument("--certificate-days", type=int, default=21)
+    dump = actions.add_parser("pg-backup", help="back up a dedicated PostgreSQL database")
+    dump.add_argument("--output", type=Path, required=True)
+    recover = actions.add_parser(
+        "pg-restore", help="restore a trusted backup into a new empty PostgreSQL database"
+    )
+    recover.add_argument("--input", type=Path, required=True)
+    recover.add_argument("--target", required=True)
+    recover.add_argument("--sha256", required=True)
     daily = actions.add_parser("backup-daily", help="create or verify today’s local snapshot, then rotate")
     daily.add_argument("--directory", type=Path, required=True)
     daily.add_argument("--days", type=int, default=14)
@@ -60,6 +75,9 @@ def arguments() -> argparse.Namespace:
     restore.add_argument("--input", type=Path, required=True)
     for cmd in (backup, restore):
         versions = cmd.add_mutually_exclusive_group()
+        versions.add_argument(
+            "--from-v09955", action="store_true", help="verify a V0.99.40–V0.99.57 database before migration"
+        )
         versions.add_argument(
             "--from-v09939", action="store_true", help="verify a V0.99.35–V0.99.39 database before migration"
         )
@@ -114,6 +132,31 @@ def arguments() -> argparse.Namespace:
 
 
 async def administer(args: argparse.Namespace, db: Database) -> str:
+    if args.command in {"pg-backup", "pg-restore", "ops-check"}:
+        from .operations import monitor_site
+        from .pilot_db import backup_pg, restore_pg
+
+        try:
+            if args.command == "pg-backup":
+                report = await backup_pg(db, args.output)
+            elif args.command == "pg-restore":
+                report = await restore_pg(db, args.input, args.sha256, args.target)
+            else:
+                report = await monitor_site(db, args)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+        output = json.dumps(report, ensure_ascii=False)
+        if not report["ok"]:
+            raise SystemExit(output)
+        return output
+    if args.command == "preflight":
+        from .operations import preflight
+
+        report = await preflight(db, fresh=args.fresh)
+        output = json.dumps(report, ensure_ascii=False)
+        if not report["ok"]:
+            raise SystemExit(output)
+        return output
     if args.command == "verify":
         from .release import inspect_database
 
@@ -146,6 +189,7 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
                 from_v0999=getattr(args, "from_v0999", False),
                 from_v09919=getattr(args, "from_v09919", False),
                 from_v09934=getattr(args, "from_v09934", False),
+                from_v09955=getattr(args, "from_v09955", False),
                 from_v09939=getattr(args, "from_v09939", False),
             )
         except SnapshotError as error:
@@ -228,7 +272,10 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
 
 
 async def run_command(args: argparse.Namespace) -> None:
-    db = Database(Settings())
+    try:
+        db = Database(Settings())
+    except ValidationError:
+        raise SystemExit("Invalid deployment settings. Check environment, origin and database.") from None
     try:
         print(await administer(args, db))
     except (OSError, SQLAlchemyError, Problem) as error:
@@ -248,6 +295,10 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         raise SystemExit("Invalid port.")
     if args.command == "preview":
+        from .config import ROOT
+
+        if (ROOT / "pilot-release.json").exists():
+            raise SystemExit("Preview is unavailable in a pilot release.")
         app = create_preview(args.port, web=args.web)
     else:
         settings = Settings()

@@ -1,3 +1,4 @@
+import {planSummary} from './inspection.js';
 export {resources} from './resource-ledger.js';
 import {installationFields} from './installation-form.js';
 import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,icon,input,items,link,lookup,note,primary,purposes,resourceTypes,row,section,select,stateTag,tag,when} from './ui.js';
@@ -65,7 +66,7 @@ function versionCard(ctx,v){
   }).join('');
   return section('process','工艺 '+v.version,'图版 '+v.drawing,
     bar(stateTag(v.state),...actions)+(gaps.length?hint(gaps.join('，')):'')+(v.state==='returned'?hint('退回原因 · '+(v.decisions.findLast(e=>e.action==='return')?.note||'请核对审批记录')+'。修改并保存草稿后可重新提交。'):'')+
-    (unsigned?hint('等待质检员会签，完成后可审核。'):'')+
+    planSummary(v.inspection)+(unsigned?hint('等待质检员会签，完成后可审核。'):'')+
     (v.restrictedFiles?hint('部分随版资料未授权。请由有权查看完整资料的人员核对。'):'')+route+
     (v.legacyPrograms?hint('历史程序适用工序待核对，请复制新版并逐道指定程序。'):'')+
     (common.length?hint('随版资料')+filesHtml(ctx,product.files.filter(f=>common.includes(f.id))):'')+

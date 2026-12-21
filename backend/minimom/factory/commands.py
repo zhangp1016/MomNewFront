@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Path, Request, Response
 from pydantic import Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -32,6 +32,7 @@ from .imports import ImportRows
 from .inventory import ReturnStock, StockCount
 from .layouts import SaveLayout, SaveSceneModel, SceneStatus
 from .monitoring import ReportCase, ReviewCase
+from .point_checks import ReviewPoints
 from .production import (
     AssignTask,
     ChangeVersion,
@@ -50,6 +51,7 @@ from .production import (
 )
 from .programs import IssueProgram, ProgramStep, ReturnProgram, TakeProgram
 from .resources import Calibrate, PreferModel, RevokeModel, SaveAsset, SaveResource
+from .shift import ConfirmShift, ShiftPage, review_shift
 from .tables import Change, Task, Trace, Workspace
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
@@ -57,6 +59,7 @@ Command = (
     SavePerson
     | SaveFactory
     | ImportRows
+    | ConfirmShift
     | SaveArea
     | AreaStatus
     | PersonStatus
@@ -107,6 +110,7 @@ Command = (
     | PreferModel
     | OpenChannel
     | CloseChannel
+    | ReviewPoints
     | ReportCase
     | ReviewCase
     | IssueProgram
@@ -203,11 +207,17 @@ async def commit(
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
     # Old clients retain the same nonce fingerprint after optional fields were introduced.
+    if isinstance(cmd, Dispatch) and cmd.opening is None:
+        payload.pop("opening")
     if isinstance(cmd, Dispatch) and not cmd.firstArticle:
         payload.pop("firstArticle")
     if isinstance(cmd, Disposition) and not cmd.reworkTaskId:
         payload.pop("reworkTaskId")
+    if isinstance(cmd, FirstArticle) and not cmd.measurements:
+        payload.pop("measurements")
     if isinstance(cmd, SaveVersion):
+        if cmd.inspection is None:
+            payload.pop("inspection")
         if not cmd.note:
             payload.pop("note")
         for op in payload["operations"]:
@@ -248,7 +258,7 @@ async def commit(
             return receipt(prior, True)
         await check_revision(db, actor, space, data)
         space.revision += 1
-        job = Job(db, actor.for_right(cmd.right), space.revision)
+        job = Job(db, actor.for_right(cmd.right), space.revision, state.mdc)
         entity, description = await cmd.execute(job)
         event = Change(
             workshop_id=workshop_id,
@@ -268,6 +278,43 @@ async def commit(
         if isinstance(cmd, OpenChannel):
             result["observationKey"] = cmd._key
         return result
+
+
+@router.post("/operations/reconcile")
+async def reconcile(request: Request, actor: Principal, workshop_id: str, query: ShiftPage) -> dict:
+    from .read import begin
+
+    actor.require("orders.plan", workshop_id)
+    ensure(not request.query_params, "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        revision = await begin(db, workshop_id)
+        return await review_shift(db, actor.for_right("orders.plan"), revision, query)
+
+
+@router.get("/receipts/{nonce}")
+async def check_receipt(
+    request: Request,
+    actor: Principal,
+    workshop_id: str,
+    nonce: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{16,36}$")],
+) -> dict:
+    """A missing receipt is inconclusive. Never expose the payload, entity, key or other users."""
+    ensure(actor.workshop_id == workshop_id, "access_denied", 403)
+    ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
+    ensure(not request.query_params, "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        row = (
+            await db.execute(
+                select(Change.revision, Change.action).where(
+                    Change.workshop_id == workshop_id,
+                    Change.actor_id == actor.person_id,
+                    Change.nonce == nonce,
+                )
+            )
+        ).one_or_none()
+    if not row:
+        return {"recorded": False}
+    return {"recorded": True, "revision": row.revision, "kind": row.action}
 
 
 @router.post("/commands")

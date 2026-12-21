@@ -19,7 +19,18 @@ from .assumptions import Settings, Trial, Update
 from .briefing import movement
 from .comparison import choose, compare
 from .evidence import report
-from .history import changes, record_data, review
+from .history import (
+    HISTORY_SIZE,
+    REASONS,
+    changes,
+    classify,
+    days,
+    record_data,
+    record_slice,
+    review,
+)
+from .history import evaluate as assess
+from .history import outcomes as observed
 from .inputs import Floor
 from .narrative import analyze
 
@@ -317,8 +328,119 @@ async def record(request: Request, actor: Principal, workshop_id: str, data: Sel
         return {"id": entry.id}
 
 
+class ReviewQuery(BaseQuery):
+    daysAhead: Literal[1, 3] = 1
+    category: Literal[
+        "all",
+        "attention",
+        "reviewed",
+        "miss",
+        "falseAlarm",
+        "missing",
+        "ok",
+        "hit",
+        "unverified",
+        "pending",
+        "removed",
+    ] = "attention"
+    offset: Annotated[int, Field(ge=0, le=1_000_000)] = 0
+
+
+class RecordPage(BaseQuery):
+    recordId: Id
+    offset: Annotated[int, Field(ge=0, le=1_000_000, multiple_of=HISTORY_SIZE)]
+
+
+@router.post("/review-record")
+async def review_record(request: Request, actor: Principal, workshop_id: str, data: RecordPage):
+    reader = rights(request, actor, workshop_id)
+    async with request.app.state.database.sessions() as db:
+        book = await load(db, reader, data.revision)
+        version, cfg, _ = await settings(db, workshop_id)
+        ensure(cfg.pilot or is_admin(actor), "decision_disabled")
+        source = await db.get(DecisionRecord, data.recordId)
+        ensure(
+            source
+            and source.workshop_id == workshop_id
+            and source.kind == "shadow"
+            and source.recorded_at >= now() - cfg.keepDays * 86400,
+            "not_found",
+            404,
+        )
+        page = record_slice(source.evidence["rows"], data.offset)
+        actual = observed(book.live_orders(), actor.timezone)
+        page["rows"] = [assess(row, actual, actor.business_date) for row in page["rows"]]
+    await verified(request, actor, data.revision, version)
+    return page
+
+
+class Diagnosis(BaseQuery):
+    recordId: Id
+    orderId: Id
+    reason: Id
+
+
+@router.post("/review-note")
+async def review_note(request: Request, actor: Principal, workshop_id: str, data: Diagnosis):
+    reader = rights(request, actor, workshop_id)
+    ensure(privileges(request, actor)["decide"], "access_denied", 403)
+    ensure(data.reason in REASONS, "invalid_query", 422)
+    async with locked(request, actor) as db:
+        await verified(request, actor, data.revision, db=db)
+        _, cfg, _ = await settings(db, workshop_id)
+        ensure(cfg.pilot, "decision_disabled")
+        source = await db.get(DecisionRecord, data.recordId)
+        ensure(
+            source
+            and source.workshop_id == workshop_id
+            and source.kind == "shadow"
+            and source.recorded_at >= now() - cfg.keepDays * 86400,
+            "not_found",
+            404,
+        )
+        snapshot = source.evidence
+        prior = next((row for row in snapshot["rows"] if row["id"] == data.orderId), None)
+        ensure(prior and days(prior["due"], snapshot["day"]) in (1, 3), "invalid_query", 422)
+        book = Book(db, reader, data.revision)
+        book.compact = True
+        await book.load()
+        row = assess(prior, observed(book.live_orders(), actor.timezone), actor.business_date)
+        result = classify(row)
+        ensure(result in ("miss", "falseAlarm", "missing"), "decision_changed")
+        token = f"review-{source.id}-{prior['id']}"
+        exists = await db.scalar(
+            select(DecisionRecord).where(
+                DecisionRecord.workshop_id == workshop_id, DecisionRecord.token == token
+            )
+        )
+        if exists:
+            ensure(exists.evidence["reason"] == data.reason, "decision_recorded")
+            return {"id": exists.id, "replay": True}
+        record = DecisionRecord(
+            workshop_id=workshop_id,
+            actor_id=actor.person_id,
+            revision=data.revision,
+            token=token,
+            kind="review",
+            profile_version=source.profile_version,
+            evidence=dict(
+                recordId=source.id,
+                orderId=prior["id"],
+                reason=data.reason,
+                by=actor.name,
+                outcome=row["outcome"],
+                result=result,
+                actual=row.get("actual"),
+            ),
+        )
+        db.add(record)
+        audit(db, request, actor, "review")
+        await db.flush()
+        return {"id": record.id, "replay": False}
+
+
 @router.post("/review")
-async def outcomes(request: Request, actor: Principal, workshop_id: str, data: BaseQuery):
+async def outcomes(request: Request, actor: Principal, workshop_id: str, data: ReviewQuery):
     reader = rights(request, actor, workshop_id)
     async with request.app.state.database.sessions() as db:
         book = await load(db, reader, data.revision)
@@ -326,12 +448,16 @@ async def outcomes(request: Request, actor: Principal, workshop_id: str, data: B
         ensure(cfg.pilot or is_admin(actor), "decision_disabled")
         items = await records(db, workshop_id, cfg.keepDays)
         source = book.live_orders()
-    result = await asyncio.to_thread(review, items, source, actor)
+    result = await asyncio.to_thread(
+        review, items, source, actor, period=data.daysAhead, category=data.category, offset=data.offset
+    )
     await verified(request, actor, data.revision, version)
     return dict(
         day=actor.business_date,
         revision=data.revision,
         version=version,
+        canReview=cfg.pilot and privileges(request, actor)["decide"],
+        reasons=REASONS,
         shadow=cfg.shadow,
         captureAt=cfg.captureAt,
         keepDays=cfg.keepDays,

@@ -48,11 +48,12 @@ export function prepRows(d,t){
     (r.resourceId?bar(link('open-resource','查看规格',r.resourceId)):'')
   )).join('');
 }
-export function batchReadiness(d,versionId,quantity){
+export function batchReadiness(d,versionId,quantity,entryId){
   const version=lookup(d.versions,versionId);
   if(!version||!Number.isInteger(quantity)||quantity<=0)return hint('请先选择工艺并填写有效数量。');
   const balances=new Map();
-  const rows=version.operations.flatMap(step=>{
+  const start=entryId?Math.max(0,version.operations.findIndex(s=>s.id===entryId)):0;
+  const rows=version.operations.slice(start).flatMap(step=>{
     const station=lookup(d.stations,step.stationId);
     return preparation(d,{...step,areaId:station?.areaId},quantity,balances).map(r=>
       group(step.name+' · '+r.code,station?.code||'未配置',tag(r.label,r.short?'warn':'ok'),

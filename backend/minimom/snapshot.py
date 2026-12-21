@@ -25,6 +25,7 @@ V0999 = "0009_appearances"
 V09919 = "0010_product_catalog"
 V09934 = "0011_production"
 V09939 = "0012_assistant"
+V09955 = "0013_decisions"
 DECISION_TABLES = {"decision_profiles", "decision_records"}
 ASSISTANT_TABLES = {
     "assistant_preferences",
@@ -44,6 +45,10 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head < "0016_commission":
+        expected_tables.discard("point_checks")
+    if head in (V080, V086, V090, V099, V0991, V0999, V09919, V09934, V09939, V09955, "0014_inspection"):
+        expected_tables.discard("shift_reports")
     if head in (V080, V086, V090, V099, V0991, V0999, V09919, V09934, V09939):
         expected_tables -= DECISION_TABLES
         if tables & DECISION_TABLES:
@@ -84,6 +89,19 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         raise SnapshotError("Missing MiniMOM tables.")
     if copy.execute("SELECT version_num FROM alembic_version").fetchall() != [(head,)]:
         raise SnapshotError("Use the MiniMOM release that created this database.")
+    if head not in (
+        V080,
+        V086,
+        V090,
+        V099,
+        V0991,
+        V0999,
+        V09919,
+        V09934,
+        V09939,
+        V09955,
+    ) and "inspection" not in {row[1] for row in copy.execute("PRAGMA table_info(process_versions)")}:
+        raise SnapshotError("Missing version inspection column.")
     if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise SnapshotError("SQLite integrity check failed.")
     if copy.execute("PRAGMA foreign_key_check").fetchone():
@@ -93,7 +111,7 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         if len(content) != size or hashlib.sha256(content).hexdigest() != expected:
             raise SnapshotError("File verification failed.")
         count += 1
-    if head in (V09934, V09939, "0013_decisions"):
+    if head in (V09934, V09939, V09955, "0014_inspection", "0015_shift", "0016_commission"):
         from .release import GATES
 
         for check, statement in GATES.items():
@@ -116,6 +134,7 @@ def snapshot(
     from_v09919: bool = False,
     from_v09934: bool = False,
     from_v09939: bool = False,
+    from_v09955: bool = False,
 ) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
@@ -154,6 +173,8 @@ def snapshot(
                 if from_v09934
                 else V09939
                 if from_v09939
+                else V09955
+                if from_v09955
                 else db.head
             )
             verified = validate(copy, revision)
@@ -162,7 +183,7 @@ def snapshot(
             with copy:
                 copy.execute("DELETE FROM login_sessions")
                 copy.execute("DELETE FROM login_tickets")
-                if revision in (V09939, "0013_decisions"):
+                if revision in (V09939, V09955, "0014_inspection", "0015_shift", "0016_commission"):
                     copy.execute(
                         "DELETE FROM assistant_credentials WHERE service_id IN "
                         "(SELECT id FROM assistant_services WHERE slot='tested')"
