@@ -1,6 +1,7 @@
 import {request,sitePath} from './api.js';
 import {lookup,when} from './ui.js';
-import {timeLabel} from './measurements.js';
+import {observationTime,timeLabel} from './measurements.js';
+import {pending} from './guard-policy.js';
 import {labReady,paintStations} from './collection.js';
 import {watchingBoard,paintBoard,closeBoard} from './machine-board.js';
 
@@ -34,6 +35,16 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
       else{st.state='unknown';st.quality='stale';dirty=true;}
     }
     const history=d.observations;
+    if(history&&s.view==='monitor'){
+      const before=observationTime(history);
+      history.observedNow=now;
+      // Do not keep a confirmation request live while the next poll is delayed.
+      for(const run of history.guard?.runs||[]){
+        if(!pending(run))continue;
+        if(run.deadline>now)delay=Math.min(delay,run.deadline-now);
+        else if(run.deadline>before)dirty=true;
+      }
+    }
     if(history?.channel)for(const {feedback:f} of history.incidents||[]){
       if(!f?.fresh)continue;
       const ms=remaining(f.capturedAt,history.channel);
@@ -118,10 +129,13 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     if(!sid)paintBoard(d,next);
     if(sid){
       const signature=payload=>JSON.stringify([payload?.channel,payload?.incidents,payload?.issues,
-        payload?.trials,payload?.health?.connected,payload?.health?.disabled,labReady(payload)]);
+        payload?.trials,payload?.health?.connected,payload?.health?.disabled,labReady(payload),
+        ['guard','archive'].includes(context().s.monitor.tab)?payload?.guard:
+          [payload?.guard?.ready,payload?.guard?.runs?.filter(pending)]]);
       const tab=context().s.monitor.tab;
       const a=previous?.samples.at(-1),b=next.samples.at(-1);
       if(signature(next)!==signature(previous)||a?.tool!==b?.tool||a?.program!==b?.program||
+        a?.alarm!==b?.alarm||a?.incident?.ref!==b?.incident?.ref||
         (tab==='program'||tab==='trend'&&context().s.monitor.analysis==='joint')&&a?.block!==b?.block)layout=true;
     }
     if(expire()||layout)render();
@@ -141,7 +155,10 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     try{
       if(!current(feed)||document.hidden||blocked())return;
       const start=performance.now();
-      const range=context().s.monitor?.range||180;
+      const options=context().s.monitor;
+      // Keep the full two-minute trace available even when inspection shows only 30 seconds.
+      const range=options?.view==='analysis'&&options.tab==='trend'&&options.analysis!=='efficiency'?
+        120:options?.range||180;
       const query=sid?new URLSearchParams({stationId:sid,window:range}):new URLSearchParams();
       if(sid&&d.channels?.length>1)query.set('fleet','1');
       if(!sid&&watchingBoard())query.set('board','1');
@@ -160,8 +177,13 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
         st.state='unknown';st.quality='stale';dirty=true;
       }
       for(const {feedback:f} of d.observations?.incidents||[])if(f?.fresh){f.fresh=false;dirty=true;}
+      if(d.observations?.guard?.ready){d.observations.guard.ready=false;dirty=true;}
       if(!sid)paintBoard(d,null,true);
       if(dirty)render();
+      else if(sid&&d.observations){
+        if(expire())render();
+        else paint();
+      }
     }finally{
       if(current(feed))feed.timeout=setTimeout(()=>read(feed),sid?1000:2000);
     }

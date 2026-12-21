@@ -1,6 +1,7 @@
-import {guardPanel,handoffPanel,programEvidence,runStats} from './device-records.js';
+import {guardPanel,handoffPanel,programEvidence,runStats,incident} from './device-records.js';
+import {guardArchive,guardWorkspace} from './guard-workspace.js';
 import {analytics} from './collection.js';
-import {signalLabel,sampleText} from './measurements.js';
+import {monitorProtocol,signalLabel,sampleText} from './measurements.js';
 import {cell,head as section,facts,link as gotoTab} from '../monitor/sections.js';
 import {areaName} from './areas.js';
 import {appearanceSource,assignmentLabel,families,modelLabel} from './appearance-data.js';
@@ -71,7 +72,7 @@ function archive(ctx,{manual,station,asset,spec,model,pose,channel}){
     ['已安装设备',asset?.code??(access?'未安装设备':'—'),asset?.location||area],
     [manual?'工位类型':'设备类型',station.name,manual?'人工检验':families[station.type]],
     [manual?'检验仪器':'控制系统',channel?.controller||'待登记',manual?'型号与校准信息':channel?.serial||'型号与序列号'],
-    ['数据来源',manual?'人工记录':channel?.source||'未采集',manual?'现场报工':signalLabel(station)]
+    ['数据来源',manual?'人工记录':monitorProtocol(channel),manual?'现场报工':signalLabel(station)]
   ])+(channel?`<p class="monitor-note">只读采集 · ${channel.staleSeconds} 秒过期 · 最近采样 <time data-read-time>—</time>
     ${ctx.can('devices.configure')?link('mc-check','采集诊断',channel.id):''}</p>`:
       note(manual?'检验结果以现场报工记录为准。':'可在资源库的机床实物档案配置只读采集。'))+
@@ -148,7 +149,7 @@ function quality(ctx,info,options){
   else if(filter==='pending'){
     const sorted=issues.includes(task)?[task,...issues.filter(t=>task!==t)]:issues;
     const guard=waiting?`<article class="monitor-case-row"><div><b data-tone="warn">加工监护</b></div>
-      <div>${waiting} 项待核查</div><div>${gotoTab('guard','查看监护')}</div></article>`:'';
+      <div>${waiting} 项未归档</div><div>${gotoTab('guard','查看监护')}</div></article>`:'';
     rows=guard+sorted.map(t=>`<article class="monitor-case-row"><div><b data-tone="warn">${esc(workStatus(t))}</b><small>${esc(t.batchNo)}</small></div>
       <div><b>${esc(t.name)}</b><small>${esc(pauseReason(t)||'请核对检验记录。')}</small></div>
       <div>${link('open-task','查看任务',t.id)}</div></article>`).join('')||empty('暂无待处理事件');
@@ -171,6 +172,10 @@ export function analysis(ctx,info,options){
   const {tab}=options;
   const canRead=ctx.can('tasks.read');
   let html;
+  if(!info.manual&&info.observations?.guard&&canRead){
+    if(tab==='archive')return guardArchive(ctx,info,archive(ctx,info));
+    if(tab==='guard')return guardWorkspace(ctx,info,incident);
+  }
   if(tab==='archive')html=archive(ctx,info);
   else if(tab==='guard'&&!info.manual)html=guardPanel(ctx,info);
   else if(!canRead)html=empty('当前账号无任务查看权限。');

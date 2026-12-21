@@ -13,7 +13,8 @@ const scope=(d,p)=>p.assignments.length?p.assignments.map(g=>areaName(d,g.areaId
 const status=p=>tag(p.active?'启用':'已停用',p.active?'ok':'neutral');
 const grants={...rights,'wallboard.read':'只读生产大屏','workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录',
   'devices.configure':'管理只读采集','programs.issue':'签发、取件与复核程序','programs.receive':'程序签收与回传',
-  'guard.report':'上报监护事件','guard.review':'复核监护事件'};
+  'guard.report':'上报监护事件','guard.review':'复核监护事件','guard.configure':'配置监护模板',
+  'guard.operate':'确认监护请求与启停自适应演练','guard.authorize':'管理单机控制许可'};
 export function previewRights(d,roles,byArea){
   const assigned=new Set(d.roles.filter(r=>roles.includes(r.id)).flatMap(r=>r.grants));
   return [...assigned].filter(k=>!byArea||!d.factoryRights.includes(k)).sort();

@@ -3,14 +3,24 @@
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 Scenario = Literal[
-    "production", "reference", "chipping", "breakage", "reject", "timeout", "missing", "offline"
+    "production",
+    "reference",
+    "chipping",
+    "breakage",
+    "overload",
+    "wear",
+    "reject",
+    "timeout",
+    "missing",
+    "offline",
 ]
-FAULTS = ("chipping", "breakage", "reject", "timeout")
+FAULTS = ("chipping", "breakage", "overload", "wear", "reject", "timeout")
 
 
 def millis():
@@ -41,6 +51,18 @@ def prepare(path: Path):
             decision TEXT, finished INTEGER, UNIQUE(channel,nonce)
           );
           CREATE INDEX IF NOT EXISTS recent_experiments ON experiments(channel,created);
+          CREATE TABLE IF NOT EXISTS lab_policy(
+            binding TEXT PRIMARY KEY, data TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS lab_trials(
+            id TEXT PRIMARY KEY, binding TEXT NOT NULL, data TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS lab_log(
+            binding TEXT NOT NULL, nonce TEXT NOT NULL, actor TEXT NOT NULL,
+            at INTEGER NOT NULL, change TEXT NOT NULL, result TEXT NOT NULL,
+            PRIMARY KEY(binding,nonce)
+          );
+          CREATE INDEX IF NOT EXISTS recent_lab_changes ON lab_log(binding,at);
         """)
         # Each installation gets a stable epoch. Older installed labs used the first UTC day.
         db.execute(
@@ -60,6 +82,15 @@ class Runtime:
 
     def close(self):
         self.db.close()
+
+    @contextmanager
+    def atomic(self):
+        if self.db.in_transaction:
+            yield
+            return
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            yield
 
     @property
     def epoch(self):
@@ -89,15 +120,13 @@ class Runtime:
         return [{k: r[k] for k in r.keys() if k not in ("nonce", "channel", "actor")} for r in rows]
 
     def schedule(self, channel, scenario, actor, nonce):
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
+        with self.atomic():
             previous = self.db.execute(
                 "SELECT * FROM experiments WHERE channel=? AND nonce=?", (channel, nonce)
             ).fetchone()
             if previous:
                 if previous["scenario"] != scenario or previous["actor"] != actor:
                     raise ValueError("idempotency_conflict")
-                self.db.commit()
                 return previous["id"]
             now = millis()
             active = self.last(channel)
@@ -112,11 +141,7 @@ class Runtime:
                 VALUES(?,?,?,?,?,?)""",
                 (token, channel, scenario, actor, nonce, now),
             )
-            self.db.commit()
             return token
-        except Exception:
-            self.db.rollback()
-            raise
 
     def mark(self, token, **times):
         allowed = {"detected", "acknowledged", "started", "moving", "stopped", "finished", "decision"}

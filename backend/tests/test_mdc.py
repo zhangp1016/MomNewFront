@@ -13,6 +13,7 @@ from test_factory import site as _site
 from minimom.factory.machine_stats import Summary
 from minimom.mdc.commission import commission
 from minimom.mdc.guard import LabObserver
+from minimom.mdc.guard_store import Lab
 from minimom.mdc.outbox import WINDOW, Outbox
 from minimom.mdc.profiles import Source, normalize, registry, sim_source
 from minimom.mdc.runtime import Runtime, millis, prepare
@@ -77,19 +78,34 @@ def test_stats_preserve_missing_values_and_exclude_unknown_periods_and_resets():
 
 
 @pytest.mark.parametrize(
-    "scenario,expected",
-    [("breakage", "accepted"), ("chipping", "accepted"), ("timeout", "timeout"), ("reject", "rejected")],
+    "scenario,response,expected",
+    [
+        ("breakage", "normal", "accepted"),
+        ("chipping", "normal", "accepted"),
+        ("chipping", "timeout", "timeout"),
+        ("chipping", "reject", "rejected"),
+    ],
 )
-def test_detector_request_and_independent_feedback_are_not_conflated(tmp_path, scenario, expected):
+def test_detector_request_and_independent_feedback_are_not_conflated(tmp_path, scenario, response, expected):
     prepare(tmp_path)
     site = virtual()
     with closing(Runtime(tmp_path)) as rt:
-        task = rt.schedule(site.channel, scenario, "admin", "start")
+        lab = Lab(rt, site)
+        rt.health(site.channel, dict(lastSource=millis(), mapping=site.mapping))
+        lab.apply("admin", "管理员", "permit", 0, dict(type="permit", action="stop", level="auto"))
+        rule = dict(
+            enabled=True, threshold=65 if scenario == "breakage" else 30, count=3, mode="auto", action="stop"
+        )
+        lab.apply("admin", "管理员", "save", 1, dict(type="template", key=scenario, rule=rule))
+        task = lab.apply(
+            "admin", "管理员", "start", 2, dict(type="exercise", key=scenario, response=response)
+        )["id"]
         watch = LabObserver(rt, site)
         start = millis()
         events, feedback = [], []
         for i in range(21):
             at = start + i * 1000
+            rt.health(site.channel, dict(lastSource=at, mapping=site.mapping))
             raw = signal(site, rt, at)
             row = normalize(site, raw)
             if scenario == "chipping":
@@ -104,13 +120,13 @@ def test_detector_request_and_independent_feedback_are_not_conflated(tmp_path, s
         run = rt.last(site.channel)[0]
         assert len(events) == 1 and events[0]["ref"] == task
         assert events[0]["category"] == ("breakage" if scenario == "breakage" else "chipping")
-        assert run["decision"] == expected and run["detected"] == start + 5000 and run["finished"]
+        assert run["decision"] == expected and run["detected"] == start + 6000 and run["finished"]
         if expected == "accepted":
             assert run["detected"] < run["acknowledged"] < run["moving"] < run["stopped"]
             assert feedback == ["moving", "stopped"]
         else:
             assert not (run["moving"] or run["stopped"] or feedback)
-            assert bool(run["acknowledged"]) == (scenario == "reject")
+            assert bool(run["acknowledged"]) == (response == "reject")
 
 
 def test_reference_is_80_seconds_with_gaps_and_does_not_create_fake_zeroes(tmp_path):
@@ -273,6 +289,20 @@ async def test_commission_reentry_real_ingestion_permissions_and_nonce(tmp_path,
         assert "program" not in b["stations"][0]["readings"]
         current = await panel(op, sid)
         assert "trials" not in current and "health" not in current
+        assert not any(current["guard"]["rights"].values())
+        assert "history" not in current["guard"]
+        await checked(
+            op.post(
+                SHOP + "/device-guard",
+                json={
+                    **fields,
+                    "nonce": uuid4().hex,
+                    "revision": 0,
+                    "command": dict(type="permit", action="hold", level="manual"),
+                },
+            ),
+            403,
+        )
 
 
 async def test_commission_records_are_bound_to_samples_and_mapping(pilot):

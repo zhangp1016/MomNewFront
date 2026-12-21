@@ -4,13 +4,17 @@ import {modelLabel,usesWholeModel} from './appearance-data.js';
 import {analysisDock,monitorTabs,stationTabs} from '../monitor/dock.js';
 import {trendPanel} from '../monitor/trend.js';
 import {areaName} from './areas.js';
+import {monitorProtocol} from './measurements.js';
 import {eventName} from './orders.js';
 import {stationInfo,stateOf,workStatus,pauseReason} from './station-data.js';
 import {orderAction,operationOf,runtime,stationSource,taskOptions,missingTask,occupation} from './station-detail.js';
 import {bar,btn,esc,hint,icon,link,lookup,when} from './ui.js';
 import {analysis,counts,programPosition,recordsOf} from './monitor-records.js';
+import {runPanel} from './run-panel.js';
+import {sampleOf,sampleTarget} from './run-trace.js';
+import {inspectionTrend,livePanel} from './inspection-panel.js';
 
-export const monitorDefaults=()=>({view:'inspection',tab:'trend',analysis:'trend',metrics:[3,1],range:180,filter:'pending',history:false});
+export const monitorDefaults=()=>({view:'inspection',tab:'trend',analysis:'trend',metrics:[3,1],inspectionMetrics:[3,2],range:180,filter:'pending',history:false});
 const machine=st=>({value:st.id,id:st.code,name:st.name,kind:st.type,runtime:runtime(st.type==='qc',st)});
 const qcTabs=[stationTabs[0],['program','drawing','随工资料'],['tools','wrench','量具与资源'],stationTabs[1]];
 const taskButton=t=>btn('open-task','查看现场任务',t.id,'external','');
@@ -23,7 +27,7 @@ function jobOptions(ctx,info,options){
   const noTasks=!ctx.can('tasks.read');
   const operation=operationOf(info);
   const impact=orderImpact(order,task);
-  const sampling=sampleBoundary(station,task,info.channel);
+  const sampling=sampleBoundary(station,task,info.channel,{alertsOnly:true});
   const route=task?ctx.d.tasks.filter(t=>t.batchId===task.batchId).sort((a,b)=>a.step-b.step)
     .map(t=>t.id===task.id?operation:{name:t.name,state:workStatus(t),done:t.done}):[];
   const batchPicker=work.length+(task?.state==='completed'?1:0)<2?'':`<dt><label for="monitor-batch">生产批次</label></dt>
@@ -32,14 +36,12 @@ function jobOptions(ctx,info,options){
   return {business:true,manual,noTasks,order,operation,route,operator:task?.operator||'待分配',
     batchQuantity:task?.quantity,batchId:task?.batchNo,batchPicker,
     remainingCount:task?Math.max(0,task.quantity-task.done):0,fault:stateOf(task)==='blocked',
-    simulated:!!info.channel?.adapter?.simulated,
-    source:manual?areaName(ctx.d,station.areaId):info.channel?.adapter?.simulated?
-      [info.channel.adapter.protocol,info.asset?.code].filter(Boolean).join(' · '):stationSource(ctx,info),
+    source:manual?areaName(ctx.d,station.areaId):info.channel?
+      [monitorProtocol(info.channel),info.asset?.code].filter(Boolean).join(' · '):stationSource(ctx,info),
     jobLabel:manual?'检验任务':'生产任务',routeLabel:order?'工序路线':'可见工序',
     orderLink:orderAction(info,true)||(task?`<small>${esc(task.orderNo)}</small>`:''),
     taskLinks:task?occupation(info)+(impact?hint(impact):'')+(sampling?hint(sampling):'')+bar(!manual&&taskButton(task),transfer&&link('open-transfer','查看交接',transfer.id)):'',
     idle:idleLabel(ctx),idleHint:noTasks?'仅显示授权范围内的工位资料。':'任务下达后显示工序与订单进度',
-    selected:options.tab==='trend'&&options.analysis!=='efficiency'?options.metrics:[],
     reports:manual?recordsOf(info).filter(r=>r.kind==='report'):[],
     taskAction:task?taskButton(task):btn('view','查看现场任务','tasks','tasks','')};
 }
@@ -49,11 +51,13 @@ function pending({issues,task,station,observations}){
   const issue=issues.includes(task)?task:issues[0];
   const title=`<div class="monitor-pending-title"><h3>待处理事件</h3><small class="monitor-count">${issues.length+waiting}</small>
     <button data-action="monitor-link" data-id="events">全部记录${icon('arrow')}</button></div>`;
+  const trace=incident&&sampleOf(incident);
   if(waiting)return title+`<button class="monitor-pending-card" data-action="monitor-link" data-id="guard">
     <span class="monitor-pending-name">${icon('shield')}<b>监护待核查 · ${waiting} 项</b></span>
     <span>${esc(incident?.evidence?.sample?.incident.detail||incident?.events?.[0]?.note||'请核对现场和采集信号')}</span>
     <span>${issues.length?'另有 '+issues.length+' 项工序异常或待检':''}</span>
-    <span class="monitor-case-open">查看监护 ${icon('forward')}</span></button>`;
+    <span class="monitor-case-open">查看监护 ${icon('forward')}</span></button>`+
+    (trace?link('eq-trace','定位事发时刻',sampleTarget(trace)):'');
   return title+(issue?`<button class="monitor-pending-card" data-do="eq-issue" data-id="${esc(issue.id)}">
     <span class="monitor-pending-name">${icon('warning')}<b>${issueTitle(issue)}</b></span>
     <span>${esc(issue.batchNo)} · ${esc(issue.name)}</span>
@@ -107,12 +111,13 @@ function offlinePanel(ctx,info){
 }
 
 function trend(ctx,info,options){
+  if(info.channel&&!options.expanded&&options.analysis==='trend')return inspectionTrend(ctx,info,options);
   const {task}=info;
   const canRead=ctx.can('tasks.read');
   const restricted='<div class="monitor-empty">当前账号无任务查看权限</div>';
   const focus=[task?.orderNo,task?.batchNo,task?.name,task?info.stage:idleLabel(ctx),info.channel?'机床观测 · 不归属批次':'未接入采集']
     .filter(Boolean).map(s=>`<span>${esc(s)}</span>`).join('');
-  return trendPanel({...options,observed:true},{offline:true,focus,pending:canRead?pending(info):restricted,
+  return trendPanel({...options,observed:true,unified:options.expanded&&!!info.channel},{offline:true,focus,pending:canRead?pending(info):restricted,
     program:options.analysis==='joint'?(canRead?programPosition(task,info):restricted):'',
     stats:options.analysis==='efficiency'?(canRead?counts(info,options):restricted):''});
 }
@@ -128,20 +133,23 @@ export function monitor(ctx){
   const tabs=(manual?qcTabs:monitorTabs).filter(([id])=>can('tasks.read')||['trend','archive','guard'].includes(id));
   const tab=tabs.some(([id])=>id===s.monitor.tab)?s.monitor.tab:tabs[0][0];
   const expanded=s.monitor.view==='analysis';
+  const timeline=expanded&&!manual&&info.channel&&tab==='trend'&&s.monitor.analysis!=='efficiency';
   const options={...s.monitor,expanded,tab};
   const device=machine(station);
   const status=jobOptions(ctx,info,options);
   const overview=expanded?'':`<div class="monitor-overview">
     ${taskPanel(status)}
     ${modelPanel(device,{readOnly:true,custom:usesWholeModel(model),phase:model?modelLabel(model):'结构示意'})}
-    ${!manual&&!info.channel?offlinePanel(ctx,info):telemetryPanel(status)}</div>`;
-  const content=tab==='trend'&&!manual&&!info.channel&&!expanded&&!can('tasks.read')?
+    ${manual?telemetryPanel(status):info.channel?livePanel(ctx,info,options):offlinePanel(ctx,info)}</div>`;
+  const content=timeline?runPanel(ctx):
+    tab==='trend'&&!manual&&!info.channel&&!expanded&&!can('tasks.read')?
     '<div class="monitor-empty">当前账号无任务查看权限</div>':
     tab==='trend'&&options.analysis==='trend'&&!manual&&!info.channel&&!expanded?
     '<div class="fx-unlinked-log"><section id="monitor-pending">'+pending(info)+'</section><section><div class="monitor-pending-title"><h3>最近作业</h3>'+btn('open-playback','回放联调','','history','ui-link')+'</div>'+
     (recordsOf(info).slice(0,4).map(r=>'<p>'+esc(eventName(r.kind)+' · '+r.actor+' · '+when(r.at))+'</p>').join('')||hint('暂无作业记录。'))+'</section></div>':
     tab==='trend'?trend(ctx,info,options):analysis(ctx,info,options);
-  const dock=analysisDock(tabs,options,{content,count:info.issues.length+(station.openCases||0),investigation:expanded?investigation(ctx,info):null});
+  const policies=info.observations?.guard&&['guard','archive'].includes(tab);
+  const dock=analysisDock(tabs,options,{content,count:info.issues.length+(station.openCases||0),investigation:expanded&&!timeline&&!policies?investigation(ctx,info):null});
   return {body:`<section id="monitor" class="eq-page" data-view="${s.monitor.view}" data-guard="${station.openCases?'review':'offline'}"
     aria-label="${manual?'检验工位全景':'设备全景监控'}" data-manual="${manual}" data-expanded="${expanded}">
     ${heading(device,status,false,stations.map(machine),options)}${overview}${dock}</section>`,info};

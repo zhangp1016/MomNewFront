@@ -5,6 +5,7 @@ import math
 from functools import lru_cache
 
 from ..config import BACKEND
+from .guard_store import Lab, connected, permitted
 from .lab import MACHINES
 
 CYCLES = {name: spec.cycle for name, spec in MACHINES.items()}
@@ -63,6 +64,13 @@ def signal(source, runtime, at):
     elapsed = max(0, (at - run["started"]) // 1000)
     scenario = run["scenario"]
     token = run["id"]
+    if scenario not in ("production", "missing", "offline", "reference"):
+        lab = Lab(runtime, source)
+        with runtime.atomic():
+            current, trial = lab.active()
+            if not current or current["id"] != token:
+                return row
+            return exercise(lab, current, trial, row, seconds, elapsed, at)
     limit = {"production": 0, "missing": 9, "offline": 9, "reference": 81}.get(scenario, 19)
     if elapsed >= limit:
         runtime.mark(
@@ -87,35 +95,113 @@ def signal(source, runtime, at):
     if scenario == "missing":
         row.pop("loadPct", None)
         return row
-    # Drive a stable cutting phase. Only the physical signals carry the anomaly;
-    # the detection rule is not given the selected scenario or the injection time.
-    piece = production(machine, seconds - elapsed)["counter"]
+    return row
+
+
+def exercise(lab, run, trial, normal, seconds, elapsed, at):
+    """Emit only virtual signals. A fault selection itself is never a control request."""
+    token, kind = run["id"], run["scenario"]
+    if trial and trial["action"]:
+        if not trial.get("disarmed") and not permitted(lab.policy(at), trial["action"], trial["mode"], at):
+            lab.disarm(run, trial, at, "revoked")
+            if not trial.get("disarmed"):
+                return normal
+        if not connected(lab.rt, lab.site, at):
+            lab.finish(token, trial, at, "gap")
+            return normal
+    machine = lab.site.name
     duration, shift, *_ = CYCLES[machine]
     row = production(machine, duration + duration // 4 - shift)
-    row.update(counter=piece, experiment=token)
-    if 4 <= elapsed < 8:
-        row["loadPct"] = 2 if scenario == "breakage" else 92 + elapsed % 3
-        row["powerKw"] = round(row["loadPct"] * 0.105, 2)
-    if run["detected"] and at > run["detected"]:
-        if scenario == "timeout":
-            if at - run["detected"] >= 8000:
-                runtime.mark(token, decision="timeout")
-        elif scenario == "reject":
-            runtime.mark(token, decision="rejected", acknowledged=at)
+    row.update(counter=production(machine, seconds - elapsed)["counter"], experiment=token)
+    if kind == "adaptive":
+        if not trial:
+            lab.rt.mark(token, decision="cancelled", finished=at)
+            return normal
+        return adaptive_frame(lab, run, trial, row, normal, elapsed, at)
+
+    # Separate lab-only feature points from the normal 1 Hz spindle load.
+    row["loadPct"] = (40, 42, 38, 40)[elapsed % 4]
+    if kind == "wear":
+        piece = elapsed // 3
+        row.update(event=f"piece{piece}", loadPct=40 if not piece else 53 + piece)
+    elif kind in ("chipping", "reject", "timeout"):
+        row["event"] = f"impact{45 + elapsed % 4 if elapsed >= 4 else 6}"
+    elif elapsed >= 4:
+        row["loadPct"] = (12, 7, 5, 6)[elapsed % 4] if kind == "breakage" else 91 + elapsed % 5
+    row["powerKw"] = round(row["loadPct"] * 0.105, 2)
+    if not run["detected"]:
+        if elapsed >= (25 if kind == "wear" else 15):
+            lab.rt.mark(token, finished=at, decision="not_detected")
+            return normal
+        return row
+    if not trial or not trial["action"]:
+        if at - run["detected"] >= 2000:
+            lab.rt.mark(token, finished=at, decision="alert")
+            return normal
+        return row
+    if not trial.get("requested"):
+        if at >= trial["deadline"]:
+            lab.finish(token, trial, at, "expired")
+            return normal
+        return row
+    age = at - trial["requested"]
+    if age <= 0:
+        return row
+    if trial["response"] == "timeout":
+        if age >= 8000:
+            lab.finish(token, trial, at, "timeout")
+            return normal
+        return row
+    if trial["response"] == "reject":
+        lab.rt.mark(token, acknowledged=at)
+        lab.finish(token, trial, at, "rejected")
+        return normal
+    if not run["acknowledged"]:
+        lab.rt.mark(token, acknowledged=at, decision="accepted")
+        return row
+    if age >= 10000:
+        lab.finish(token, trial, at, "verified" if trial.get("verified") else "unconfirmed")
+        return normal
+    if trial["response"] != "ack":
+        hold = trial["action"] == "hold"
+        moving = hold or at - run["acknowledged"] < 4000
+        row.update(
+            state="alarm",
+            alarm="模拟进给保持" if hold else "模拟受控停止",
+            rpm=row["rpm"] if hold else 320 if moving else 0,
+            feedMmMin=0,
+            loadPct=7 if moving else 0,
+            powerKw=0.8 if moving else 0,
+            event="held" if hold else "moving" if moving else "stopped",
+            eventRef=token,
+        )
+    return row
+
+
+def adaptive_frame(lab, run, trial, row, normal, elapsed, at):
+    settings = trial["adaptive"]
+    condition = settings["condition"]
+    if elapsed >= 20:
+        lab.finish(run["id"], trial, at, "complete")
+        return normal
+    if elapsed >= 8 and condition in ("alarm", "gap"):
+        if condition == "alarm":
+            row.update(state="alarm", alarm="联调报警", feedMmMin=0)
         else:
-            if not run["acknowledged"]:
-                runtime.mark(token, acknowledged=at, decision="accepted")
-            lag = at - (run["acknowledged"] or at)
-            if lag >= 1000:
-                moving = lag < 4000
-                row.update(
-                    state="alarm",
-                    alarm="模拟监护 · 等待复核",
-                    rpm=320 if moving else 0,
-                    feedMmMin=0,
-                    loadPct=7 if moving else 0,
-                    powerKw=0.8 if moving else 0,
-                    event="moving" if moving else "stopped",
-                    eventRef=token,
-                )
+            row.pop("loadPct", None)
+        lab.finish(run["id"], trial, at, condition)
+        return row
+    if at - trial.get("observed", run["started"]) > 3200:
+        lab.finish(run["id"], trial, at, "gap")
+        return normal
+    ratio = trial.get("next", 100)
+    if condition == "timeout" and elapsed >= 7:
+        # Keep sending observations but withhold the feedback point.
+        row.pop("feedMmMin", None)
+    else:
+        row["feedMmMin"] = round(row["feedMmMin"] * ratio / 100, 2)
+    peak = 84 if condition == "high" else 66
+    demand = 44 if condition == "stable" else min(peak, 42 + 4 * elapsed)
+    load = round(demand * ratio / 100 + 2 * math.sin(elapsed), 1)
+    row.update(loadPct=load, powerKw=round(load * 0.105, 2))
     return row

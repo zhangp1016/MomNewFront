@@ -7,6 +7,8 @@ import {metrics,metricOrder} from './telemetry.js';
 export function heading(machine,status,paused,machines,options={}){
   const choices=machines.some(m=>(m.value??m.id)===(machine.value??machine.id))?machines:[machine,...machines];
   const business=!!status.business;
+  const source=business&&!status.manual?esc(status.source):
+    `${status.manual?'人工记录':'模拟数据'}<span> · ${business?esc(status.source):'未连接实机'}</span>`;
   return `<header class="monitor-heading monitor-card">
     <div class="monitor-identity">
       <h1 tabindex="-1"><label>
@@ -21,7 +23,7 @@ export function heading(machine,status,paused,machines,options={}){
     </div>`}
     <div class="monitor-head-actions">
       <button id="monitor-history" data-action="monitor-live" hidden>${icon('history')}<span id="monitor-review-time"></span>返回实时</button>
-      <span class="monitor-source" title="${esc(status.source)}">${status.manual?'人工记录':status.simulated?'模拟采集':business?'业务数据':'模拟数据'}<span> · ${business?esc(status.source):'未连接实机'}</span></span>
+      <span class="monitor-source" title="${esc(status.source)}">${source}</span>
       ${status.manual||business?'':`<time id="monitor-time"></time><button data-action="monitor-stop" ${!status.running?'disabled':''} title="暂停模拟数据" aria-label="暂停模拟数据">${icon(paused?'play':'pause')}</button>`}
       <button data-action="monitor-back" ${business?'data-do="return-workshop" data-id="'+esc(machine.value)+'"':''}>${icon('arrow')}返回车间</button>
     </div>

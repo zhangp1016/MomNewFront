@@ -61,6 +61,36 @@ test('同号订单不能代替授权记录，缺少整单权限时不显示入�
   assert.doesNotMatch(analyze(ctx,'archive'),/EQ-01|L-850|查看资源档案/);
 });
 
+test('设备全景按协议和授权实物标识通道，两种来源的巡检展示一致',()=>{
+  const ctx=setup([task('A','running')]);
+  ctx.d.stations=[{...station,quality:'valid',state:'running'}];
+  const channel={stationId:station.id,source:'模拟采集 · OPC UA',adapter:{protocol:'OPC UA',simulated:true}};
+  ctx.d.channels=[channel];
+  const preview=monitor(ctx).body;
+  assert.match(preview,/title="OPC UA · EQ-01">OPC UA · EQ-01</);
+  assert.doesNotMatch(preview,/模拟采[样集]|不作为本批加工凭据|业务数据/);
+  channel.adapter.simulated=false;
+  channel.source='厂内网关';
+  assert.equal(monitor(ctx).body,preview);
+  ctx.can=r=>r!=='resources.read';
+  channel.adapter.protocol='MTConnect';
+  assert.match(analyze(ctx,'trend'),/title="MTConnect">MTConnect</);
+  assert.doesNotMatch(monitor(ctx).body,/EQ-01|厂内网关/);
+  delete channel.adapter;
+  assert.match(monitor(ctx).body,/title="设备采集">设备采集</);
+});
+
+test('全景隐藏常规采样说明，过期、离线及运行与暂停冲突的提醒仍保留',()=>{
+  const ctx=setup([task('B','blocked')]);
+  ctx.d.channels=[{stationId:station.id,source:'模拟采集',adapter:{protocol:'OPC UA',simulated:true}}];
+  for(const [quality,warning] of [['valid',/设备采样显示运行，本批仍暂停/],['stale',/设备采样已过期/],['offline',/暂无有效设备采样/]]){
+    ctx.d.stations=[{...station,quality,state:'running'}];
+    const view=monitor(ctx).body;
+    assert.match(view,warning);
+    assert.doesNotMatch(view,/模拟采[样集]|不作为本批加工凭据/);
+  }
+});
+
 test('未采集和未安装设备都可以看全景，不能把工序当作机床运行信号',()=>{
   const ctx=setup();
   ctx.d.resources=[];

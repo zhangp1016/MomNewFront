@@ -6,8 +6,10 @@ const rangeChoices=[30,60,120,180,360];
 export function trendPanel(options,{pending='',offline=false,focus='',program='',stats=''}={}){
   const observed=options.observed;
   const mode=options.analysis??'trend',joint=mode==='joint',efficiency=mode==='efficiency';
+  const modes=options.unified?[['trend','运行时间轴'],['efficiency','运行效率']]:
+    [['trend','趋势'],['joint','联合分析'],['efficiency','运行效率']];
   const controls=`<div class="monitor-analysis-modes" role="group" aria-label="运行分析视图">
-    ${[['trend','趋势'],['joint','联合分析'],['efficiency','运行效率']].map(([id,label])=>`<button data-action="monitor-analysis" data-id="${id}" aria-pressed="${mode===id}">${label}</button>`).join('')}
+    ${modes.map(([id,label])=>`<button data-action="monitor-analysis" data-id="${id}" aria-pressed="${mode===id}">${label}</button>`).join('')}
     </div>`;
   if(efficiency)return `<div class="monitor-section"><div class="monitor-section-head">${controls}
     ${offline?'':`<label>统计范围 <select id="monitor-efficiency-range">${options.selectedTick!=null?'<option value="window">回放窗口</option>':''}<option value="shift">当前模拟班次</option><option value="session">本次会话</option></select></label>`}

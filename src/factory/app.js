@@ -14,8 +14,12 @@ import '../styles/monitor.css';
 import '../styles/monitor-analysis.css';
 import '../styles/monitor-records.css';
 import './monitor.css';
+import './guard.css';
+import {guardAction,guardInput,guardChange} from './guard-actions.js';
+import './run-analysis.css';
 import './workbench.css';
 import './devices.css';
+import './inspection.css';
 import './collection.css';
 import {diagnostics,pointForm,startTrial} from './collection.js';
 import {openBoard} from './machine-board.js';
@@ -140,7 +144,7 @@ export async function mountFactory(){
     const allowed=local?right=>canInArea({d,can},sceneArea,right):can;
     return {d,p,s,can:allowed,sceneArea,prefs:display.current};
   };
-  const panorama=createMonitor(s,render);
+  const panorama=createMonitor(s,render,handle);
   const visualPreview=drawerPreview();
   let stopPreviews,stopSignals;
   let busy=false,loading=false,polling=false,toastTimer,editor,requestId,editorRevision,changed=false,offline=false;
@@ -830,6 +834,11 @@ export async function mountFactory(){
     if(!el||busy)return;
     const {do:action,id='',extra=''}=el.dataset;
     try{
+      if(s.view==='monitor'&&action?.startsWith('mg-')&&el.closest('#monitor')){
+        busy=true;
+        try{await guardAction(deviceCtx(),el,{render,toast,feed});}finally{busy=false;}
+        return;
+      }
       if(s.view==='monitor'&&el.closest('#monitor')&&(action?.startsWith('eq-')||!action&&el.dataset.action?.startsWith('monitor-'))){
         menus.close();return panorama.click(el);
       }
@@ -964,7 +973,7 @@ export async function mountFactory(){
         return;
       }
       if(action==='monitor-incidents'&&s.view==='workshop'){
-        return go('monitor',id,'',{monitor:{...monitorDefaults(),tab:'guard'},taskId:s.taskId,origin:s.origin});
+        return go('monitor',id,'',{monitor:{...monitorDefaults(),tab:'guard',guardReview:true,view:'analysis'},taskId:s.taskId,origin:s.origin});
       }
       if(action==='monitor'&&s.view==='workshop'&&s.id===id&&can('stations.read')){
         return go('monitor',id,'',{monitor:monitorDefaults(),taskId:s.taskId,origin:s.origin,routeBatch:s.routeBatch});
@@ -1109,6 +1118,7 @@ export async function mountFactory(){
       if(!display.current.route)s.routeBatch='';
       render();bottom.querySelector('[data-layer="'+el.dataset.layer+'"]')?.focus({preventScroll:true});return;
     }
+    if(s.view==='monitor'&&el.matches('[data-mg]'))return guardChange(deviceCtx(),el,render);
     if(s.view==='monitor'&&panorama.change(el))return;
     if(el.matches('[data-category]')){s.category=el.value;s.id='';render();return;}
     if(el.matches('[data-catalog]')){s[el.dataset.catalog]=el.value;s.id='';keepFilters();render();return;}
@@ -1170,6 +1180,9 @@ export async function mountFactory(){
     const el=main.querySelector('[data-search]');el.focus();el.setSelectionRange(cursor,cursor);
   }
   app.addEventListener('input',search);
+  app.addEventListener('input',e=>{
+    if(s.view==='monitor'&&e.target.matches('input[data-mg]'))guardInput(deviceCtx(),e.target);
+  });
   app.addEventListener('compositionend',search);
   document.addEventListener('keydown',e=>{
     if(studio.active)return;

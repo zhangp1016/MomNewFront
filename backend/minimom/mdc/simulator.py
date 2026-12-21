@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from asyncua import Server, ua
 
+from .guard_store import Lab
 from .profiles import AUX, FIELDS, MEASUREMENTS
 from .runtime import Runtime, millis
 from .signals import signal
@@ -125,6 +126,7 @@ async def run(sources, directory, shdr_port=7872):
         async with asyncio.TaskGroup() as group:
             for site in sources.values():
                 if site.simulated:
+                    Lab(runtime, site).restart()
                     if site.protocol == "opcua":
                         group.create_task(opcua(site, runtime))
                     else:

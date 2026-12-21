@@ -36,7 +36,6 @@
   padding:6px 9px; background:var(--status-danger-bg); color:var(--status-danger-text);
   font-size:13px; line-height:1.5; overflow-wrap:anywhere; border-radius:8px;
 }
-#monitor :is(#monitor-tool,#monitor-program-state) { overflow-wrap:anywhere; text-align:right; max-width:62%; }
 #monitor .fx-device-record header { flex-wrap:wrap; }
 #monitor .fx-device-record .fx-actions { flex-wrap:wrap; }
 #monitor .fx-device-record .fx-device-trail p { margin:6px 0; line-height:1.6; }

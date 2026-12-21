@@ -1,11 +1,14 @@
-import {metrics,formatReading} from '../monitor/telemetry.js';
-import {drawTimeline,palette} from '../monitor/timeline.js';
+import {drawTimeline} from '../monitor/timeline.js';
 import {esc} from './ui.js';
 
 const names={running:'运行',idle:'待机',alarm:'告警',offline:'离线',manual:'人工工位',unknown:'未采集'};
+// The panorama uses the protocol for both kinds of feed. Diagnostics and event evidence keep the original source.
+export const monitorProtocol=channel=>channel?(channel.adapter?.protocol||'设备采集'):'未采集';
+export const findings={breakage:'确认断刀',chipping:'确认崩刃',other:'其他原因',false_alarm:'误报'};
 export const signalLabel=st=>st?.type==='qc'?'人工工位':st?.quality==='stale'?'采集过期':
   st?.quality==='offline'?'离线':st?.quality==='valid'?names[st.state]||'未采集':'未采集';
 export const timeLabel=stamp=>stamp?new Date(stamp).toLocaleTimeString('zh-CN',{hour12:false}):'—';
+export const observationTime=data=>data?.observedNow??Date.parse(data?.asOf);
 export const metricFields=['rpm','powerKw','feedMmMin','loadPct'];
 export const valuesOf=sample=>metricFields.map(key=>sample?.state!=='offline'&&sample?.state!=='unknown'&&
   Number.isFinite(sample?.[key])?sample[key]:null);
@@ -58,43 +61,9 @@ export function coverage(rows,staleSeconds){
 
 export function updateTelemetry(panel,info){
   if(!panel||!info||info.manual)return;
-  const {station,observations}=info;
-  const {samples=[],channel}=observations||{};
-  const sample=station.quality==='valid'?samples.at(-1):null;
-  const last=valuesOf(sample),colors=palette().ink;
-  const set=(selector,value)=>{
-    const node=panel.querySelector(selector);
-    if(node)node.textContent=value;
-  };
-  set('#monitor-updated',sample?timeLabel(sample.capturedAt):
-    station.quality==='stale'?'过期 · '+timeLabel(station.capturedAt):channel&&station.quality==='missing'?'待采样':signalLabel(station));
-  set('[data-read-mode]',operatingMode(sample?.mode));
+  const {station,sample}=info;
+  for(const el of panel.querySelectorAll('[data-read-mode]'))el.textContent=operatingMode(sample?.mode);
   for(const el of panel.querySelectorAll('[data-read-time]'))el.textContent=timeLabel(station.capturedAt);
-  set('#monitor-tool',sample?.tool||'未采集');
-  set('#monitor-program-state',sample?.program||'未采集');
-  set('#monitor-guard-mode',station.openCases?station.openCases+' 项待核查':channel?'事件记录':'未接入');
-  const frames=plotFrames(samples.slice(-36),channel?.staleSeconds);
-  for(const button of panel.querySelectorAll('#monitor-readings button')){
-    const i=Number(button.dataset.id);
-    const value=formatReading(last[i],i);
-    button.querySelector('strong').textContent=value;
-    button.setAttribute('aria-label',metrics[i].label+' '+value+' '+metrics[i].unit+'，查看趋势');
-    const svg=button.querySelector('svg');
-    const max=Math.max(metrics[i].max,...frames.map(r=>r.values[i]||0));
-    const start=frames[0]?.time,span=Math.max(1,(frames.at(-1)?.time||0)-start);
-    let path='',move=true;
-    for(const row of frames){
-      if(row.values[i]===null){move=true;continue;}
-      path+=(move?'M':'L')+(108*(row.time-start)/span+1).toFixed(2)+' '+(29-25*row.values[i]/max).toFixed(2)+' ';
-      move=false;
-    }
-    svg.innerHTML=sample&&path?`<path d="${path}" fill="none" stroke="${colors[i]}" stroke-width="1.7"/>`:'';
-  }
-  const alert=panel.querySelector('[data-live-alarm]');
-  if(alert){
-    alert.hidden=!sample?.alarm;
-    alert.textContent=sample?.alarm||'';
-  }
   for(const el of panel.querySelectorAll('[data-observed]')){
     el.textContent=sample?.[el.dataset.observed]??'—';
   }

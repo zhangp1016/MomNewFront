@@ -19,13 +19,13 @@ export function orderImpact(o,t){
   const next=batch.tasks[index+1];
   return [balanceLine(o)&&'整单'+balanceLine(o),next?'后续 '+next.stationCode+' '+next.name:'终序后核对质检与放行'].filter(Boolean).join(' · ');
 }
-export function sampleBoundary(station,task,channel){
+export function sampleBoundary(station,task,channel,{alertsOnly=false}={}){
   if(!channel||!task||station?.type==='qc')return '';
-  const source=channel.adapter?.simulated?'模拟采样':'设备采样';
+  const source=!alertsOnly&&channel.adapter?.simulated?'模拟采样':'设备采样';
   if(station?.quality==='stale')return source+'已过期，请核实现场状态，工序按实际记录跟进。';
   if(station?.quality!=='valid')return '暂无有效'+source+'，无法据此判断加工进度。';
   if(task.technicalHold||task.state==='blocked')return source+(station.state==='running'?'显示运行':'有效')+'，本批仍暂停，需现场确认恢复条件。';
-  return source+'属于当前设备，不作为本批加工凭据。';
+  return alertsOnly?'':source+'属于当前设备，不作为本批加工凭据。';
 }
 
 export const stationQuestion=q=>/(?:这台|本机|设备|机床|工位|[a-z]+[-_]\w+).*(?:影响.*订单|哪些单子|卡.*订单|卡.*几单|还要检|待检.*多少|积压|订单影响|对应.*订单)|哪些订单.*(?:受.*影响|受阻.*工位)/i.test(q);

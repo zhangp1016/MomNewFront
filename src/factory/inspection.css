@@ -1,0 +1,149 @@
+/* The latest observation and the historical cursor have separate surfaces. */
+#monitor .ip-live {
+  container:live / inline-size;
+  --ip-gap:clamp(8px,1.35vh,20px);
+  --ip-body:clamp(13px,.96vw,17px);
+  font-size:var(--ip-body);
+  gap:var(--ip-gap);
+}
+#monitor .ip-live>* { flex-shrink:0; }
+#monitor .ip-live h2 { gap:7px; }
+#monitor .ip-live h2 small,#monitor .ip-caption small { color:var(--muted); font-size:clamp(12px,.84vw,14px); }
+#monitor .ip-alerts:empty { display:none; }
+#monitor .ip-alerts { display:grid; gap:5px; }
+#monitor .ip-warning {
+  display:flex; align-items:center; gap:6px; padding:8px 9px; border-radius:8px;
+  color:var(--status-warn-text); background:var(--status-warn-bg); overflow-wrap:anywhere; font-size:var(--ip-body);
+}
+#monitor .ip-warning[data-kind=missing] { background:var(--panel-inset); color:var(--muted); }
+#monitor .ip-warning[data-live-alarm] { background:var(--status-danger-bg); color:var(--status-danger-text); }
+#monitor .ip-warning time:not([data-mg-remaining]) { margin-left:auto; flex:none; font-size:.9em; }
+#monitor .ip-warning>.ui-icon { width:17px; height:17px; flex:none; }
+.fx #monitor .ip-warning small { display:block; color:inherit; }
+#monitor .ip-warning button,#monitor .ip-context button,#monitor .ip-record [data-record] {
+  background:none; border:0; padding:0; gap:2px; color:var(--ma); min-height:24px; font-size:inherit;
+}
+#monitor .ip-warning button { margin-left:auto; flex-shrink:0; font-size:13px; font-weight:600; }
+#monitor .ip-context {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ip-gap) 6%;
+  padding:3px 0 calc(var(--ip-gap) + 3px); border-bottom:1px solid var(--panel-rule);
+}
+#monitor .ip-context>div,#monitor .ip-caption {
+  display:flex; justify-content:space-between; align-items:center; gap:4px; min-width:0;
+}
+#monitor .ip-context span { color:var(--muted); flex:none; }
+#monitor .ip-context button { min-width:0; text-align:right; }
+#monitor .ip-context b { overflow-wrap:anywhere; min-width:0; max-width:none; text-align:right; }
+#monitor .ip-context button .ui-icon { width:13px; height:13px; }
+#monitor .ip-live #monitor-readings {
+  grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(min-content,1fr));
+  gap:clamp(7px,2.7cqi,15px); flex:1 0 auto;
+}
+#monitor .ip-live .rt-signal-0 { --ip-ink:var(--rpm); }
+#monitor .ip-live .rt-signal-1 { --ip-ink:var(--power); }
+#monitor .ip-live .rt-signal-2 { --ip-ink:var(--mg); }
+#monitor .ip-live .rt-signal-3 { --ip-ink:var(--ma); }
+#monitor .ip-live #monitor-readings button {
+  display:flex; flex-direction:column; justify-content:center; align-items:stretch;
+  min-width:0; padding:clamp(10px,4cqi,23px); gap:clamp(6px,1vh,15px);
+  color:var(--text-nav); background:var(--panel-surface); border:1px solid var(--mr); border-radius:10px;
+  font-size:var(--ip-body); text-align:left;
+}
+#monitor .ip-live #monitor-readings button:is(:hover,[aria-pressed=true]) {
+  border-color:color-mix(in srgb,var(--ip-ink) 63%,var(--panel-surface));
+  background:color-mix(in srgb,var(--ip-ink) 6%,var(--panel-surface));
+}
+#monitor .ip-live #monitor-readings button[aria-pressed=true] span:first-child { color:var(--ip-ink); }
+#monitor .ip-live #monitor-readings span { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+#monitor .ip-live #monitor-readings i {
+  width:16px; height:16px; border-radius:4px; border:1px solid var(--mr); display:grid; place-items:center;
+}
+#monitor .ip-live #monitor-readings i .ui-icon { width:13px; height:13px; visibility:hidden; }
+#monitor .ip-live #monitor-readings [aria-pressed=true] i { color:var(--panel-surface); background:var(--ip-ink); border-color:transparent; }
+#monitor .ip-live #monitor-readings [aria-pressed=true] .ui-icon { visibility:visible; }
+#monitor .ip-live #monitor-readings span:last-child {
+  align-items:baseline; justify-content:flex-start; flex-wrap:wrap; gap:0 5px; white-space:normal; text-align:left;
+}
+#monitor .ip-live #monitor-readings strong { font-size:clamp(21px,8.6cqi,38px); line-height:1.2; overflow-wrap:anywhere; }
+#monitor .ip-live #monitor-readings em { min-width:0; font-size:clamp(11px,3.9cqi,15px); }
+@container live (max-width:345px) {
+  #monitor .ip-context { row-gap:8px; }
+  #monitor .ip-context>div { align-items:flex-start; flex-direction:column; gap:1px; }
+  #monitor .ip-context span { font-size:12px; }
+  #monitor .ip-context b,#monitor .ip-context button { text-align:left; max-width:100%; min-height:20px; }
+  #monitor .ip-live #monitor-readings button { padding:10px; }
+}
+@container live (max-width:255px) {
+  #monitor .ip-caption small { font-size:11px; }
+  #monitor .ip-live #monitor-readings button { padding:7px; font-size:12px; }
+  #monitor .ip-live #monitor-readings strong { font-size:19px; }
+  #monitor .ip-live #monitor-readings em { font-size:10px; }
+  #monitor .ip-warning>.ui-icon { display:none; }
+}
+
+#monitor .ip-summary:not(:has(#monitor-pending)) { grid-template-columns:minmax(0,1fr); }
+#monitor .ip-trend {
+  --rt-mark:var(--power); --rt-warn:var(--status-warn-text);
+  display:grid; grid-template-rows:auto minmax(117px,1fr) auto; min-width:0; min-height:0;
+  padding:clamp(5px,.9vh,14px) 0; gap:clamp(3px,.55vh,9px);
+}
+#monitor .ip-toolbar { display:flex; gap:9px; align-items:center; flex-wrap:wrap; }
+#monitor .ip-toolbar h3 { margin-right:auto; }
+#monitor .ip-toolbar :is(select,button) { min-height:28px; padding:2px 8px; width:auto; }
+#monitor .ip-toolbar #monitor-range { max-width:6.5em; }
+#monitor .ip-toolbar button { background:none; color:var(--ma); }
+#monitor .ip-toolbar [data-ip-latest] { border-color:transparent; }
+#monitor .ip-chart { position:relative; min-height:0; }
+#monitor .ip-chart #monitor-chart { position:absolute; inset:0; cursor:crosshair; touch-action:pan-y; }
+#monitor .ip-chart #monitor-chart:focus-visible { outline-offset:-1px; }
+#monitor .ip-chart .rt-signal-0 { color:var(--rpm); }
+#monitor .ip-chart .rt-signal-1 { color:var(--power); }
+#monitor .ip-chart .rt-signal-2 { color:var(--mg); }
+#monitor .ip-chart .rt-gap { color:var(--muted); }
+#monitor .ip-chart [data-marker] { color:var(--rt-warn); }
+#monitor .ip-chart .ip-name { font-size:clamp(12px,.93vw,16px); font-weight:600; }
+#monitor .ip-chart .ip-unit,#monitor .ip-chart .rt-tick { font-size:clamp(11px,.8vw,14px); fill:var(--muted); }
+#monitor .ip-empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); }
+#monitor .ip-snapshot {
+  display:flex; gap:4px 14px; align-items:center; flex-wrap:wrap; padding-top:clamp(3px,.6vh,10px);
+  border-top:1px solid var(--panel-rule); font-size:clamp(12px,.9vw,15px); min-height:23px;
+  color:var(--muted); overflow-wrap:anywhere;
+}
+#monitor .ip-snapshot b { color:var(--text); }
+#monitor .ip-summary #monitor-pending { min-height:0; overflow:auto; scrollbar-width:thin; }
+#monitor .ip-record,#monitor .ip-none {
+  display:grid; gap:clamp(5px,.8vh,12px); padding:clamp(8px,1.15vh,16px);
+  border-radius:9px; background:var(--panel-inset); font-size:clamp(13px,.95vw,16px);
+  overflow-wrap:anywhere;
+}
+#monitor .ip-none,#monitor .ip-record span { color:var(--muted); }
+#monitor .ip-record span { font-size:clamp(12px,.84vw,14px); }
+#monitor .ip-record>div { display:flex; gap:6px; justify-content:space-between; align-items:center; }
+#monitor .ip-record [data-status] {
+  border-radius:5px; padding:2px 6px; font-size:clamp(12px,.85vw,14px);
+  color:var(--status-warn-text); background:var(--status-warn-bg);
+}
+#monitor .ip-record [data-status=verified] { color:var(--muted); background:var(--panel-surface); }
+#monitor .ip-record [data-do=eq-trace] { background:var(--panel-surface); color:var(--ma); width:100%; }
+#monitor .ip-record [data-do=eq-trace]:hover { border-color:var(--accent-line); }
+@media(min-width:921px) and (max-height:850px) {
+  #monitor .ip-live { --ip-gap:7px; }
+  #monitor .ip-live #monitor-readings button { padding-block:7px; gap:4px; }
+  #monitor .ip-live .ip-warning { padding-block:5px; }
+  #monitor .ip-trend { padding-block:4px; gap:2px; grid-template-rows:auto minmax(105px,1fr) auto; }
+  #monitor .ip-record { padding:7px 9px; gap:4px; }
+  #monitor .ip-record [data-do=eq-trace] { min-height:27px; padding:2px; }
+}
+@media(max-width:920px) {
+  #monitor .ip-trend { grid-template-rows:auto 210px auto; }
+  #monitor .ip-summary #monitor-pending { overflow:visible; }
+  #monitor .ip-summary { height:auto; gap:4px; }
+}
+@media(max-width:700px) {
+  #monitor .ip-toolbar { gap:5px; }
+  #monitor .ip-toolbar h3 { font-size:14px; }
+  #monitor .ip-toolbar :is(select,button) { min-height:34px; padding-inline:6px; font-size:12px; }
+  #monitor .ip-snapshot { gap:3px 10px; }
+  #monitor .ip-live { min-height:0; }
+  #monitor .ip-live #monitor-readings button { min-height:85px; }
+}

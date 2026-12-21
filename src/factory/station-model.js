@@ -82,6 +82,11 @@ export function createStationModel(onPart){
   }
   function place(item){
     const {host,panel,view,expanded}=item;
+    if(panel.querySelector('.rt-panel')){
+      view?.visible(false);
+      host.remove();
+      return;
+    }
     const slot=panel.querySelector(expanded?'#monitor-zoom':'.monitor-stage-slot');
     if(host.parentElement!==slot)slot.replaceChildren(host);
     if(view){
@@ -156,6 +161,7 @@ export function createStationModel(onPart){
       active.station=station;active.reading=info.sample;active.panel=panel;active.expanded=expanded;place(active);return;
     }
     clear();
+    if(panel.querySelector('.rt-panel'))return;
     const host=document.createElement('div');
     host.id='monitor-model';host.className='eq-model';
     active={key,host,station,reading:info.sample,person:ctx.p,model,panel,expanded,mode:'outside',part:null};

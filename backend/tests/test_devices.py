@@ -196,8 +196,9 @@ async def test_incident_evidence_human_actions_and_feedback_do_not_drive_machine
         assert attested["state"] == "requested" and attested["feedback"]["fresh"]
         assert attested["evidence"]["conflict"]["seq"] == 4
         assert attested["canReplay"]
-        for action in ["verify", "close"]:
-            await write(a, "guard.act", id=case["id"], action=action, note="线下复核")
+        await write(a, "guard.act", id=case["id"], action="verify", finding="false_alarm", note="线下复核")
+        await write(a, "guard.act", id=case["id"], action="close", note="线下复核")
+        assert (await panel(a, sid))["incidents"][0]["events"][-2]["finding"] == "false_alarm"
         assert (await panel(a, sid))["stations"][0]["openCases"] == 0
         await write(a, "guard.report", stationId=sid, category="sensor", note="现场记录")
         assert len((await panel(a, sid))["incidents"]) == 2

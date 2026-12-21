@@ -15,7 +15,7 @@ TECH = {
 STOCK = {"resources.read", "models.read"}
 DOCS = {"documents.read", "documents.download"}
 ISSUE = {"programs.issue", "programs.receive", "guard.review", "guard.report"}
-PILOT = ISSUE | {"devices.configure"}
+PILOT = ISSUE | {"devices.configure", "guard.configure", "guard.authorize", "guard.operate"}
 ROLES = {
     "owner": ("经营负责人", FLOOR | ORDERS | TECH | STOCK | {"audit.read"}),
     "reviewer": (
@@ -26,7 +26,7 @@ ROLES = {
         | DOCS
         | ISSUE
         | ORDERS
-        | {"versions.review", "versions.publish", "changes.manage"},
+        | {"versions.review", "versions.publish", "changes.manage", "guard.configure"},
     ),
     "technician": (
         "工艺员",
@@ -35,7 +35,7 @@ ROLES = {
         | STOCK
         | DOCS
         | ISSUE
-        | {"products.edit", "drawings.receive", "resources.edit", "assets.edit"},
+        | {"products.edit", "drawings.receive", "resources.edit", "assets.edit", "guard.configure"},
     ),
     "planner": (
         "计划员",
@@ -57,6 +57,7 @@ ROLES = {
         "操作工",
         FLOOR | {"tasks.report", "resources.read", "documents.read", "guard.report", "programs.receive"},
     ),
+    "controller": ("机床控制员", FLOOR | {"guard.operate"}),
     "quality": ("质检员", FLOOR | TECH | ORDERS | STOCK | DOCS | {"quality.decide", "guard.report"}),
     "metrology": ("计量员", STOCK | {"stations.read", "gauges.calibrate"}),
     "keeper": ("库管员", STOCK | {"stations.read", "assets.edit"}),

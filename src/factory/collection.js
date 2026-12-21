@@ -3,7 +3,7 @@ import {btn,esc,icon,input,link,lookup,select,tag} from './ui.js';
 import {monitorKinds,operatingMode,signalLabel,timeLabel} from './measurements.js';
 
 export const windows=[[900,'15 分钟'],[3600,'1 小时'],[28800,'8 小时'],[86400,'24 小时']];
-const scenarios={chipping:'疑似崩刃',breakage:'疑似断刀',reject:'请求被拒',timeout:'响应超时',
+const scenarios={chipping:'疑似崩刃',breakage:'疑似断刀',reject:'请求被拒',timeout:'响应超时',overload:'持续过载',wear:'磨损趋势',adaptive:'自适应进给',
   missing:'负载缺失',offline:'设备离线',reference:'80 秒样例',production:'正常生产'};
 const time=ms=>ms?timeLabel(ms):'—';
 const percent=value=>value==null?'—':value.toFixed(1)+'%';
@@ -202,6 +202,8 @@ function outcome(run){
   if(run.decision==='cancelled')return '场景已结束';
   if(run.decision==='not_detected')return '未检出异常';
   if(run.decision==='expired')return '联调已过期';
+  if(run.decision==='alert')return '仅报警';
+  if(run.decision==='declined')return '仅记录';
   if(run.moving)return '仍在运动';
   if(run.acknowledged)return '已受理，等待反馈';
   if(run.detected)return '已检出，等待响应';
@@ -219,23 +221,18 @@ export function labPanel(ctx,info){
   if(!adapter?.simulated||adapter.remote||!ctx.can('devices.configure')||!ctx.can('guard.review'))return '';
   const run=trials?.[0],busy=run&&!run.finished;
   const enabled=labReady(info.observations);
-  const fault=run&&['chipping','breakage','reject','timeout'].includes(run.scenario);
+  const drill=info.observations.guard?.runs.find(r=>r.id===run?.id);
   const replayAt=run?.started?Math.min(Date.parse(info.observations.asOf),run.started+(run.scenario==='reference'?53000:5000)):0;
-  const stage=(label,when,text)=>`<div data-done="${!!when}"><small>${label}</small><b>${esc(text)}</b><time>${time(when)}</time></div>`;
   return `<section class="mc-lab" aria-label="虚拟监护联调"><div class="mc-heading">
     <strong>虚拟监护联调</strong>${tag(enabled||busy?'仅模拟设备':'模拟采集未就绪',enabled||busy?'info':'warn')}
     <span>${busy?'正在运行 '+esc(scenarios[run.scenario]):enabled?'正常生产':'请检查采集诊断'}</span></div>
-    <div class="mc-choices">${Object.entries(scenarios).filter(([k])=>k!=='production'&&
+    <div class="mc-choices">${Object.entries(scenarios).filter(([k])=>['missing','offline','reference'].includes(k)&&
       (k!=='reference'||info.station.type==='lathe')).map(([key,label])=>
       `<button type="button" data-do="mc-start" data-id="${key}" aria-pressed="${!!busy&&run.scenario===key}" ${!enabled||busy?'disabled':''}>${label}</button>`).join('')}
-      ${busy?link('mc-start','结束场景','production'):''}</div>
-    ${run&&run.scenario!=='production'?`<div class="mc-result"><b>${esc(scenarios[run.scenario])}</b> · ${esc(outcome(run))}
+      ${busy&&!drill?link('mc-start','结束场景','production'):''}</div>
+    ${run&&run.scenario!=='production'&&!drill?`<div class="mc-result"><b>${esc(scenarios[run.scenario])}</b> · ${esc(outcome(run))}
        ${replayAt?link('mc-replay','回看本次信号',String(replayAt)):''}</div>`:''}
-    ${fault?`<div class="mc-steps">${stage('01 · 信号分析',run.detected,run.detected?'连续负载异常':busy?'等待信号':'未检出异常')}
-      ${stage('02 · 虚拟请求',run.detected,run.detected?'已提出暂停请求':'未触发')}
-      ${stage('03 · 设备响应',run.acknowledged,run.decision==='rejected'?'已拒绝':run.decision==='timeout'?'响应超时':run.acknowledged?'已受理':run.detected?'待响应':'无请求')}
-      ${stage('04 · 运动反馈',run.stopped||run.moving,run.stopped?'反馈停止':run.moving?'仍在运动':'结果未知')}</div>`:''}
-    <p>${fault?'仅用合成负载验证异常判断。':'选择场景后自动恢复正常生产。'}采集通道只读，联调仅作用于这台虚拟机床。</p>
+    <p>诊断场景只影响当前模拟器，结束后恢复常规采样。样例中的运动反馈仅作回放。</p>
     ${trials?.length>1?`<details data-evidence="lab-history"><summary>最近联调记录</summary>${trials.slice(1).map(item=>
       `<div class="mc-result"><time>${time(item.created)}</time> ${esc(scenarios[item.scenario])} · ${esc(outcome(item))}
       ${item.started?link('mc-replay','查看采样',String(item.started)):''}</div>`).join('')}</details>`:''}
@@ -263,5 +260,5 @@ export function analytics(info,options){
       <span>峰值 ${c.peak}%</span><span>参考 ${c.baseline}%</span><span>${c.delta>0?'+':''}${c.delta} 个百分点</span></div>`).join('')}</div>`:''}
     ${data.events?.length?`<div class="mc-compare"><h4>近期异常 <small>监护事件 ${data.incidents??'—'} 项 · 机床告警 ${data.alarms} 次</small></h4>
     ${data.events.map(event=>`<div class="mc-result"><time>${time(event.at)}</time>${esc([monitorKinds[event.kind],event.alarm].filter(Boolean).join(' · '))}
-      ${link('mc-replay','回看前后采样',String(event.at))}</div>`).join('')}</div>`:''}`;
+      ${link('eq-trace','回看前后采样',String(event.at))}</div>`).join('')}</div>`:''}`;
 }

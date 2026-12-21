@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from typing import Annotated
 
 from fastapi import APIRouter, Request
@@ -13,15 +13,17 @@ from ..config import API
 from ..errors import Problem
 from ..identity.api import Principal
 from ..identity.service import current
+from ..mdc.guard_store import Lab
 from ..mdc.profiles import FIELDS, LABELS, PROTOCOLS, UNITS, starter
 from ..mdc.runtime import Runtime, Scenario, millis
 from .context import Job
 from .fields import Id, Input, ensure
+from .guard_commands import Decision, GuardChange, Template
 from .machine_stats import analyze
-from .monitoring import visible_sample
+from .monitoring import installed, visible_sample
 from .observations import status, timestamp
 from .point_checks import CHECKS, provenance, recent
-from .tables import MachineChannel
+from .tables import MachineChannel, MonitorCase
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["devices"])
 
@@ -51,15 +53,22 @@ def adapter_info(state, channel):
     return None
 
 
-def local_status(state, source, can_test):
+def local_status(state, source, grants):
+    diagnostics = "devices.configure" in grants
     try:
         with closing(Runtime(state.mdc_directory)) as runtime:
-            data = {"health": runtime.summary(source.channel)}
-            if source.simulated and can_test:
+            data = {"health": runtime.summary(source.channel)} if diagnostics else {}
+            if source.simulated and diagnostics and "guard.review" in grants:
                 data["trials"] = runtime.last(source.channel, 6)
+            if source.simulated and state.settings.environment == "local" and "tasks.read" in grants:
+                with runtime.db:
+                    runtime.db.execute("BEGIN")
+                    rights = {k: "guard." + k in grants for k in ("authorize", "configure", "operate")}
+                    data["guard"] = Lab(runtime, source).snapshot(rights["authorize"])
+                    data["guard"]["rights"] = rights
             return data
     except sqlite3.Error:
-        return {"health": {"connected": False}}
+        return {"health": {"connected": False}} if diagnostics else {}
 
 
 async def live_context(request, actor, channel):
@@ -67,8 +76,8 @@ async def live_context(request, actor, channel):
     source = bound_source(state, channel)
     adapter = adapter_info(state, channel)
     result = {"adapter": adapter} if adapter else {}
-    if source and "devices.configure" in actor.grants:
-        result.update(await asyncio.to_thread(local_status, state, source, "guard.review" in actor.grants))
+    if source and ("devices.configure" in actor.grants or source.simulated):
+        result.update(await asyncio.to_thread(local_status, state, source, actor.grants))
     return result
 
 
@@ -192,9 +201,9 @@ def enqueue(directory, channel, data, operator):
         raise Problem(409, str(error)) from None
 
 
-@router.post("/device-simulation")
-async def exercise(request: Request, actor: Principal, workshop_id: str, data: Exercise):
-    for right in ("stations.read", "devices.configure", "guard.review"):
+@asynccontextmanager
+async def simulation_target(request, actor, workshop_id, data, rights):
+    for right in ("stations.read", *rights):
         actor.at_station(data.stationId).require(right, workshop_id)
     ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
     ensure(not request.query_params, "invalid_query", 422)
@@ -220,6 +229,57 @@ async def exercise(request: Request, actor: Principal, workshop_id: str, data: E
         )
         source = bound_source(state, channel)
         ensure(source and source.simulated, "simulation_only", 403)
+        machine = await installed(db, actor_station)
+        ensure(machine and machine.id == source.asset, "channel_closed")
+        if isinstance(data, GuardChange) and isinstance(data.command, Decision) and data.command.accept:
+            case = await db.scalar(
+                select(MonitorCase)
+                .where(
+                    MonitorCase.channel_id == channel.id,
+                    MonitorCase.event_ref == data.command.id,
+                    MonitorCase.asset_id == machine.id,
+                )
+                .with_for_update()
+            )
+            ensure(
+                case
+                and case.state in ("open", "requested")
+                and not any(e["action"] == "verify" for e in case.events),
+                "guard_ended",
+            )
+        yield state.mdc_directory, source
+
+
+@router.post("/device-simulation")
+async def exercise(request: Request, actor: Principal, workshop_id: str, data: Exercise):
+    # Legacy diagnostics may inject signals but never arm a response.
+    async with simulation_target(
+        request, actor, workshop_id, data, ["devices.configure", "guard.review"]
+    ) as (directory, source):
         ensure(data.scenario != "reference" or source.simulated_lathe, "lathe_only", 422)
-        token = await asyncio.to_thread(enqueue, state.mdc_directory, channel.id, data, actor.person_id)
+        token = await asyncio.to_thread(enqueue, directory, source.channel, data, actor.person_id)
     return {"id": token, "scenario": data.scenario}
+
+
+def change_lab(directory, source, data, actor):
+    try:
+        with closing(Runtime(directory)) as runtime, runtime.atomic():
+            lab = Lab(runtime, source)
+            if (
+                isinstance(data.command, Template)
+                and lab.policy(millis())["templates"][data.command.key]["action"]
+            ):
+                actor.at_station(data.stationId).require("guard.operate", actor.workshop_id)
+            return lab.apply(
+                actor.person_id, actor.name, data.nonce, data.revision, data.command.model_dump()
+            )
+    except sqlite3.Error:
+        raise Problem(503, "simulator_offline") from None
+    except ValueError as error:
+        raise Problem(409, str(error)) from None
+
+
+@router.post("/device-guard")
+async def device_guard(request: Request, actor: Principal, workshop_id: str, data: GuardChange):
+    async with simulation_target(request, actor, workshop_id, data, data.rights()) as (directory, source):
+        return await asyncio.to_thread(change_lab, directory, source, data, actor)

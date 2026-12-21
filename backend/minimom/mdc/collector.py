@@ -88,7 +88,13 @@ class Collector:
         self.runtime = runtime
         self.destination = destination
         self.changed = asyncio.Event()
-        self.state = {"period": site.period, "started": millis(), "reconnects": 0, "read": 0}
+        self.state = {
+            "period": site.period,
+            "started": millis(),
+            "reconnects": 0,
+            "read": 0,
+            "mapping": self.mapping,
+        }
         self.guard = LabObserver(runtime, site)
         self.disabled = False
 

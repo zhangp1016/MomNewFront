@@ -151,6 +151,7 @@ class ReviewCase(Action):
     id: Id
     action: Literal["request", "verify", "close", "reopen"]
     note: Name
+    finding: Literal["breakage", "chipping", "other", "false_alarm"] | None = None
     taskId: Id | None = None
 
     async def execute(self, job: Job):
@@ -181,7 +182,11 @@ class ReviewCase(Action):
             )
             row.task_id = task.id
         row.state = target
-        row.events = [*row.events, entry(job, self.action, self.note)]
+        result = entry(job, self.action, self.note)
+        if self.finding:
+            ensure(self.action == "verify", "invalid_state")
+            result["finding"] = self.finding
+        row.events = [*row.events, result]
         return row.id, f"{station.code} · 监护事件 · " + {
             "request": "请求现场核验",
             "verify": "登记人工结论",

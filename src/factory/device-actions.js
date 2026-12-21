@@ -1,7 +1,7 @@
 import {bar,btn,confirm,data,esc,fields,fileInput,hint,icon,input,link,lookup,row,select,when} from './ui.js';
 import {channelFor,installedAt} from './installation.js';
 import {binding,stationInfo} from './station-data.js';
-import {monitorKinds} from './measurements.js';
+import {findings,monitorKinds} from './measurements.js';
 
 export function captureSetting(d,can,asset,station){
   if(!installedAt(asset,station)||station.type==='qc')return '';
@@ -54,8 +54,11 @@ export function deviceForm(ctx,kind,id,extra){
     const choose=!item.taskId&&['request','verify'].includes(extra);
     return fields(actions[extra],kind,hint(monitorKinds[item.category]+' · '+(item.ref||'现场上报')+
       '。只保留处置记录，设备反馈独立采集。质量冻结和任务暂停需在原业务流程核对。')+
-      (choose?taskSelect():'')+description(({request:'需现场核验的项目',verify:'现场核验结果与影响范围',close:'归档结论',reopen:'重新核查原因'})[extra]),
-      id,actions[extra],form=>({...data(form),action:extra,taskId:data(form).taskId||null}));
+      (choose?taskSelect():'')+(extra==='verify'?select('finding','核验分类',
+        [['','仅记录文字结论'],...Object.entries(findings)],'',true,false):'')+
+      description(({request:'需现场核验的项目',verify:'现场核验结果与影响范围',close:'归档结论',reopen:'重新核查原因'})[extra]),
+      id,actions[extra],form=>({...data(form),action:extra,taskId:data(form).taskId||null,
+        ...(extra==='verify'?{finding:data(form).finding||null}:{})}));
   }
   if(kind==='program.issue'){
     const file=lookup(task.files,id);

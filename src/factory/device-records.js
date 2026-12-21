@@ -1,7 +1,7 @@
 import {issued} from './program-history.js';
 import {cell,head,facts,link as gotoTab} from '../monitor/sections.js';
 import {bar,btn,esc,icon,link,lookup,tag,when} from './ui.js';
-import {coverage,monitorKinds,signalLabel,sampleText,timeLabel} from './measurements.js';
+import {coverage,findings,monitorKinds,monitorProtocol,signalLabel,sampleText,timeLabel} from './measurements.js';
 import {labPanel} from './collection.js';
 
 const details=rows=>facts(rows.map(args=>cell(...args)));
@@ -9,7 +9,7 @@ const labels={report:'现场上报',request:'请求核验',verify:'人工核验'
   prepare:'建立交接',take:'授权取件',receive:'人工签收',return:'人工回传',review:'差异复核',revoke:'撤销'};
 const trail=(events,id)=>events.length?`<details class="fx-device-trail" data-evidence="trail-${esc(id)}">
   <summary>${icon('history')}处置记录 · ${events.length}${icon('chevron')}</summary>
-  ${events.map(e=>`<p><time>${esc(when(e.at))}</time> <b>${esc(e.who)} · ${labels[e.action]}</b> ${esc(e.note)}</p>`).join('')}
+  ${events.map(e=>`<p><time>${esc(when(e.at))}</time> <b>${esc(e.who)} · ${labels[e.action]}${e.finding?' · '+findings[e.finding]:''}</b> ${esc(e.note)}</p>`).join('')}
 </details>`:'';
 
 export function runStats({channel,observations}){
@@ -26,20 +26,23 @@ export function runStats({channel,observations}){
 
 const caseState={open:'待核查',requested:'待现场核验',verified:'已登记结论',closed:'已归档'};
 const feedbackText={stopped:'反馈停止',moving:'反馈运动',unknown:'反馈未知'};
-function incident(ctx,info,item){
+export function incident(ctx,info,item){
   const {state,id,feedback:f,evidence:e}=item;
   const signal=e.sample||e.atReport,task=lookup(ctx.d.tasks,item.taskId);
   const old=item.assetId&&info.asset?.id!==item.assetId;
   const action=({open:'request',requested:'verify',verified:'close',closed:'reopen'})[state];
   const decision=({open:'请求现场核验',requested:'登记核验结果',verified:'归档事件',closed:'重新核查'})[state];
+  const finding=['verified','closed'].includes(state)&&item.events.findLast(event=>event.action==='verify')?.finding;
   const mismatch=f&&(f.contradiction||!old&&f.fresh&&f.state==='stopped'&&info.sample&&(
     info.sample.state==='running'||info.sample.rpm>0||info.sample.feedMmMin>0));
-  const assessment=!f?'尚无设备反馈':mismatch?'信号矛盾，待核实':!f.fresh?'反馈已过期':feedbackText[f.state];
-  return `<article class="fx-device-record">
+  const held=f?.state==='moving'&&info.observations?.guard?.runs.some(r=>r.id===item.ref&&r.action==='hold'&&r.verified);
+  const assessment=!f?'尚无设备反馈':mismatch?'信号矛盾，待核实':!f.fresh?'反馈已过期':held?'进给已保持，主轴仍在转动':feedbackText[f.state];
+  return `<article class="fx-device-record" data-case-id="${esc(item.ref||item.id)}">
     <header>${tag(caseState[state],state==='closed'?'neutral':'warn')}<strong>${monitorKinds[item.category]}</strong>
       <span>${esc(item.ref||'现场上报')} · ${esc(when(signal?.capturedAt||item.openedAt))}</span>
     </header>
     <p>${esc(signal?.incident?.detail||item.events[0]?.note)}${old?' · 原安装设备':''}</p>
+    ${finding?`<p>现场核验 · <b>${findings[finding]}</b></p>`:''}
     <div class="fx-evidence-line"><span>${icon('sliders')}${esc(signal?.incident?.source||e.source)}
       ${signal?' · '+esc(signal.incident?.policy||'上报时最近采样')+' · #'+signal.seq+' '+sampleText(signal):''}</span>
       <span>${icon('tasks')}${task?esc(task.batchNo+' · '+task.name):'影响范围待核实'}</span>
@@ -60,19 +63,19 @@ export function guardPanel(ctx,info){
   const rows=info.observations?.incidents||[];
   const open=rows.filter(r=>r.state!=='closed'),archived=rows.filter(r=>r.state==='closed');
   const can=ctx.can('tasks.read');
-  const source=info.channel?info.channel.source+' · '+signalLabel(info.station):'未开通采集';
+  const source=info.channel?monitorProtocol(info.channel)+' · '+signalLabel(info.station):'未开通采集';
   return head('shield','加工监护','只读 · 不能下发控制指令',ctx.can('guard.report')?
     btn('guard.report','上报事件',info.station.id,'plus','ui-secondary'):'')+
     labPanel(ctx,info)+
     `<div class="fx-monitor-banner">${icon('machine')}<span>${esc(source)}</span>
-      <span>${can?'待核查 '+(info.station.openCases||0)+' 项':'无处置记录查看权限'}</span>
+      <span>${can?'未归档 '+(info.station.openCases||0)+' 项':'无处置记录查看权限'}</span>
       ${can?gotoTab('events','异常与质量'):''}</div>
       <p class="monitor-note">仅记录监护来源、现场核验与设备反馈。工序暂停、人工结论和停止信号均不能证明设备已安全停机。</p>`+
     (info.station.openCases>open.length?'<p class="monitor-note">先显示最近 50 项，核查归档后可查看更早的待办。</p>':'')+
     open.map(r=>incident(ctx,info,r)).join('')+
     (can&&!open.length?'<p class="monitor-note">暂无待核查记录。没有事件记录不能作为加工正常的依据。</p>':'')+
     `<details class="monitor-attachment" data-evidence="guard"><summary>${icon('sliders')}监护与自适应调节 <small>控制未启用</small>${icon('chevron')}</summary>
-      ${details([['01　信号来源',info.channel?.source||'未采集','网关上报或现场记录'],
+      ${details([['01　信号来源',monitorProtocol(info.channel),'网关上报或现场记录'],
         ['02　策略动作','未启用','不发送控制指令'],['03　独立反馈',rows.some(r=>r.feedback)?'按事件核对':'无停机回执','不推断停机'],
         ['04　现场复核',can?(info.station.openCases||0)+' 项待办':'—','保留处置记录']])}
     </details>`+
