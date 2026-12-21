@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,btn,esc,icon,title,listOptions} from './ui.js';
 
 export const panel=(symbol,heading,body,controls='')=>
@@ -15,4 +16,10 @@ export function book(s,symbol,label,subtitle,actions,sections){
       <label class="fx-mobile-section">查看板块<select data-book-page>${listOptions(sections,tab[0])}</select></label>`:''}
     <div class="fx-book-page" data-section="${tab[0]}">${tab[2]()}</div>
   </div>`};
+}
+
+export function pagedPanels(ctx,records,card,empty='',toolbar=''){
+  const page=pageOf(ctx,records,item=>item.id,{layout:'cards'});
+  return (toolbar?'<div class="lp-head">'+toolbar+'</div>':'')+
+    '<div class="lp-items">'+(page.items.length?grid(...page.items.map(card)):empty)+'</div>'+page.bar;
 }

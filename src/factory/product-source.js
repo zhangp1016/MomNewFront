@@ -26,7 +26,7 @@ export async function loadProduct({d,p},id,signal){
 }
 export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
   let source,catalog,query,focus,listing,detail,timer,lastOpen='',composing=false;
-  let painted,position={};
+  let painted,position={},recentOpen='';
   const selecting=new Set();
   const auth=e=>{if(e.status===401||['scope_changed','revision_conflict'].includes(e.code))handle(e);};
   function stopList(){
@@ -117,9 +117,10 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
         if(signal.aborted||ctx().d!==d)return;
         if(lastOpen!==id){
           lastOpen=id;
-          mark(p,id,'open').then(()=>{
-            if(ctx().d===d&&s.view==='products'&&c.view==='recent'&&!s.full){stopList();reload();}
-          }).catch(auth);
+          // Reordering "recent" after every step would move the opened row
+          // to the top, making Next alternate between the first two products.
+          if(c.view==='recent')recentOpen=id;
+          else mark(p,id,'open').catch(auth);
         }
       }
     }catch(e){
@@ -131,6 +132,10 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
   function sync(){
     const context=ctx(),{d,s}=context,c=s.catalog;
     if(painted)preserve(c);
+    if(recentOpen&&(s.view!=='products'||c.view!=='recent')){
+      mark(context.p,recentOpen,'open').catch(auth);
+      recentOpen='';
+    }
     if(s.view!=='products'){
       stopList();stopDetail();lastOpen='';composing=false;
       return;

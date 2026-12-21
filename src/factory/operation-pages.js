@@ -1,4 +1,4 @@
-import {btn} from './ui.js';
+export {pageOf} from './list-pages.js';
 
 // A workspace revision owns its index and its detail cache. No data survives
 // changing the account, the authorised area or the revision.
@@ -20,22 +20,6 @@ export function prepareIndex(data){
   }
   indexes.set(data,{owners,loaded:new Set(),loading:false});
   return data;
-}
-
-export function pageOf({d,s},rows){
-  const size=d.productionIndex?.pageSize||36;
-  const signature=JSON.stringify([s.view,s.full,s.q,s.filter,s.taskStation,s.areaFilter,s.view==='orders'?s.orders:null]);
-  if(s.paging?.signature!==signature)s.paging={signature,page:1};
-  const pages=Math.max(1,Math.ceil(rows.length/size));
-  const n=s.paging.page=Math.min(pages,Math.max(1,s.paging.page));
-  const start=(n-1)*size,items=rows.slice(start,start+size);
-  const bar=pages===1?'':`<nav class="fx-page-nav" aria-label="记录分页">
-    <span>${start+1}–${start+items.length} / ${rows.length}</span>
-    ${btn('ops-page','上一页',n-1,'','ui-link').replace('<button',n===1?'<button disabled':'<button')}
-    <b>${n} / ${pages}</b>
-    ${btn('ops-page','下一页',n+1,'','ui-link').replace('<button',n===pages?'<button disabled':'<button')}
-  </nav>`;
-  return {items,bar};
 }
 
 function mergePage(d,page){

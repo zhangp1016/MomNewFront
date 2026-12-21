@@ -534,7 +534,7 @@ wheels = [
 
 [[package]]
 name = "minimom-service"
-version = "0.99.62"
+version = "0.99.68"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },

@@ -86,7 +86,7 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
 
     app = FastAPI(
         title="MiniMOM API",
-        version="0.99.62",
+        version="0.99.68",
         lifespan=lifespan,
         openapi_url="/openapi.json" if settings.environment == "local" else None,
         docs_url=None,

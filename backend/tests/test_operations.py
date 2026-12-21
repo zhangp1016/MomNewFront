@@ -34,10 +34,10 @@ async def test_receipt_recovery_is_private_and_never_reexecutes(site):
 
 def test_release_checks_originals_and_unlisted_payloads(tmp_path):
     files = {
-        "backend/pyproject.toml": '[project]\nversion="0.99.62"',
+        "backend/pyproject.toml": '[project]\nversion="0.99.68"',
         "backend/uv.lock": "locked",
         "backend/minimom/app.py": "# application",
-        "dist-api/index.html": '<meta name="minimom-client" content="api"><meta content="0.99.62">',
+        "dist-api/index.html": '<meta name="minimom-client" content="api"><meta content="0.99.68">',
     }
     hashes = {}
     for name, content in files.items():
@@ -45,7 +45,7 @@ def test_release_checks_originals_and_unlisted_payloads(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
         hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-    (tmp_path / "pilot-release.json").write_text(json.dumps({"version": "0.99.62", "files": hashes}))
+    (tmp_path / "pilot-release.json").write_text(json.dumps({"version": "0.99.68", "files": hashes}))
     assert verify_release(tmp_path)
     compiled = tmp_path / "backend/minimom/__pycache__/app.cpython-312.pyc"
     compiled.parent.mkdir()

@@ -510,6 +510,48 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
         return production_response(request, data, book.index_rows)
 
 
+class AuditPage(Input):
+    revision: Annotated[int, Field(ge=0)]
+    page: Annotated[int, Field(ge=1, le=10_000_000)]
+    size: Annotated[int, Field(ge=1, le=100)]
+    q: Annotated[str, Field(max_length=120, pattern=r"^[^\x00]*$")] = ""
+
+
+@router.post("/audit/page")
+async def audit_page(request: Request, actor: Principal, workshop_id: str, page: AuditPage) -> dict:
+    # Same factory-wide access as the recent changes in the workspace. Never
+    # return the command receipt, request identifier or idempotency fields.
+    actor.require("audit.read", workshop_id)
+    ensure(actor.stations is None, "access_denied", 403)
+    ensure(not request.query_params, "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        revision = await begin(db, workshop_id)
+        ensure(revision == page.revision, "revision_conflict")
+        where = [Change.workshop_id == workshop_id]
+        if term := page.q.strip().lower():
+            text_value = Change.actor_name + " " + Change.description
+            where.append(func.lower(text_value).contains(term, autoescape=True))
+        total = await db.scalar(select(func.count()).select_from(Change).where(*where))
+        number = min(page.page, max(1, (total + page.size - 1) // page.size))
+        results = await db.execute(
+            select(Change.revision, Change.recorded_at, Change.actor_name, Change.description)
+            .where(*where)
+            .order_by(Change.revision.desc())
+            .offset((number - 1) * page.size)
+            .limit(page.size)
+        )
+        return {
+            "revision": revision,
+            "total": total,
+            "page": number,
+            "size": page.size,
+            "items": [
+                {"revision": rev, "at": iso(at), "actor": name, "description": description}
+                for rev, at, name, description in results
+            ],
+        }
+
+
 class ProductionPage(Input):
     revision: Annotated[int, Field(ge=0)]
     orderIds: Annotated[list[Id], Field(min_length=1, max_length=36)]

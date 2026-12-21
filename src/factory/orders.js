@@ -1,7 +1,7 @@
 import {shiftForm} from './shift.js';
 import {bindChecks,checkForm,firstRequired,gaugeOptions,planSummary,readMeasurements} from './inspection.js';
 import {balanceLine,focusLine,orderImpact,sampleBoundary} from './fulfillment-focus.js';
-import {pageOf} from './operation-pages.js';
+import {pageOf,quickFilters} from './list-pages.js';
 import {adjustmentForm,cancellations,firstPending,firstTag,lotLabel,orderChanges} from './adjustments.js';
 import {balance,batchStarted,batchFiles,effectiveVersions,orderBook,draftBook,orderEntry,nextStep} from './order-book.js';
 export {orderLine} from './order-book.js';
@@ -14,10 +14,10 @@ import {factoryTotals} from './overview.js';
 import {stateOf} from './station-data.js';
 import {orderRow,taskStates} from '../services/contracts.js';
 import {orderStates,metrics,matchesMetric} from '../services/order-query.js';
-import {dateIndex} from '../order-timeline.js';
+import {dateIndex,stages} from '../order-timeline.js';
 import {bar,btn,check,count,data,esc,fields,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,removeRow,row,section,select,table,tag,text,title,tools,when,filesHtml,fileTypes,previewable} from './ui.js';
 
-export const orderDefaults=()=>({stageFilter:'all',filter:'全部',customer:'',area:'',metric:'all',orderSort:'due',orderView:matchMedia('(max-width:760px)').matches?'table':'board',offset:0,filtersOpen:false});
+export const orderDefaults=()=>({query:'',stageFilter:'all',filter:'全部',customer:'',area:'',metric:'all',orderSort:'due',orderView:matchMedia('(max-width:760px)').matches?'table':'board',offset:0,filtersOpen:false});
 const traces={opening:'期初在制接入',scrap:'确认报废',redirect:'返工批下达',replacement:'报废补投','replace.issue':'已补投',
   'report.correct':'更正报工','delivery.correct':'出厂前冲销','delivery.return':'客户退回待复检',
   'first.accept':'首件通过','first.reject':'首件退修','stock.return':'退回余料',dispatch:'批次下达',change:'工艺换版',claim:'领取',assign:'分派',handover:'转派任务',use:'领用',report:'报工',block:'暂停',resume:'恢复',pass:'检验合格',rework:'返工',freeze:'冻结',unfreeze:'解除冻结',release:'放行',ship:'登记交付',
@@ -182,15 +182,19 @@ export function orders(ctx){
     entry.dates.shipments=[...new Set((o.deliveries||[]).map(doc=>dateIndex(doc.shippedOn)))];
     return entry;
   });
-  const scope=rows.filter(r=>(!opt.area||(opt.area==='unplanned'?!r.order.stationCodes.length:r.areas.includes(opt.area)))&&(opt.stageFilter==='all'||r.stage===opt.stageFilter)&&
+  const query=opt.query?.trim();
+  const scope=rows.filter((r,i)=>(!query||match(query,r.order.number,r.order.name,r.order.customer,...(d.orders[i].items||[]).map(line=>line.productName)))&&
+    (!opt.area||(opt.area==='unplanned'?!r.order.stationCodes.length:r.areas.includes(opt.area)))&&(opt.stageFilter==='all'||r.stage===opt.stageFilter)&&
     (opt.filter==='全部'||(opt.filter==='异常订单'?matchesMetric(r,'exception'):r.order.state===opt.filter))&&(!opt.customer||r.order.customerId===opt.customer));
   const visible=scope.filter(r=>matchesMetric(r,opt.metric)).sort((a,b)=>opt.orderSort==='due'?
     a.order.due.localeCompare(b.order.due)||a.order.number.localeCompare(b.order.number):b.order.number.localeCompare(a.order.number));
-  const page=pageOf(ctx,visible,r=>r.order.id);
+  const board=opt.orderView==='board';
+  const sorted=board?stages.flatMap(stage=>visible.filter(r=>r.stage===stage.id)):visible;
+  const page=pageOf(ctx,sorted,r=>r.order.id,{layout:board?'lanes':opt.orderView});
   const model={today:dateIndex(p.workshop.businessDate),visible:page.items,counts:Object.fromEntries(metrics.map(m=>[m,scope.filter(r=>matchesMetric(r,m)).length])),
     total:rows.length,matched:visible.length,scopeCount:scope.length,customers:[...new Map(d.orders.map(o=>[o.customer.id,o.customer])).values()]};
   const quality=batchList(d).filter(pending).length;
-  const body=renderCockpit(null,{...opt,model,readOnly:true},{paging:page.bar,selected:s.id,progress,badge:orderTag,orderLabel:o=>o.good+' / '+o.quantity+' 件',
+  const body=renderCockpit(null,{...opt,model,readOnly:true},{list:page,search:find(opt.query||'','搜索订单号、产品或客户'),selected:s.id,progress,badge:orderTag,orderLabel:o=>o.good+' / '+o.quantity+' 件',
     scopeLabel:opt.area?(opt.area==='unplanned'?'尚未派工':'涉及'+areaName(d,opt.area)):p.stationIds===null?'全厂订单':'授权订单',
     extraFilters:areas.length>1?`<label>涉及车间<select id="cockpit-area"><option value="">全部车间</option>${areas.map(a=>`<option value="${esc(a.id)}" ${a.id===opt.area?'selected':''}>${esc(a.name)}</option>`).join('')}${p.stationIds===null?`<option value="unplanned" ${opt.area==='unplanned'?'selected':''}>尚未派工</option>`:''}</select></label>`:'',
     locate:o=>{const focus=orderFocus(d,lookup(d.orders,o.id));return focus&&can('stations.read')?link('locate','车间定位',focus.id,focus.taskId):'';},
@@ -209,8 +213,8 @@ export function quality(ctx){
   const rows=[];
   let drawer;
   for(const o of qualityOrders(d))for(const l of o.items||[])for(const b of l.batches){
-    const waiting=waitingInspection(b,d.asOf);
     if(s.id===b.id){
+      const waiting=waitingInspection(b,d.asOf);
       drawer={title:'批次详情',ref:b.batchNo,symbol:'shield',
         body:section('product',l.productName,o.orderNo,o.customer?row('客户',o.customer.name)+row('要求交期',o.due):hint('按终检工位授权，仅显示本批次的质检信息。'))+
           section('shield','质量与交付',b.quantity+' 件',(waiting?row('最早待检报工',waiting.actor+' · '+when(waiting.at)):'')+batchPanel(ctx,b,l)),
@@ -218,13 +222,17 @@ export function quality(ctx){
     }
     if(!match(s.q,o.orderNo,b.batchNo,l.productName))continue;
     if(!s.filter&&!pending(b)||s.filter==='hold'&&!b.hold||s.filter==='frozen'&&!b.frozen||s.filter==='technical'&&!b.technicalHold||s.filter==='release'&&!releaseQty(b)||s.filter==='ship'&&!b.available)continue;
-    rows.push([b.id,text(b.batchNo,o.orderNo),esc(l.productName)+(b.technicalHold?tag('技术暂停','danger'):''),
-      tag(b.hold,b.hold?'warn':'neutral'),waiting?text(waiting.actor,waiting.elapsed||when(waiting.at)):'—',tag(b.frozen,b.frozen?'danger':'neutral'),releaseQty(b),b.available]);
+    rows.push({o,l,b});
   }
-  const page=pageOf(ctx,rows,r=>r[0]);
-  return {body:title('shield','质量与交付',`${batches.filter(pending).length} 个待处理批次 · ${batches.reduce((n,b)=>n+b.available,0)} 件可交付`)+
-    tools(find(s.q,'搜索订单、批次或产品'),filter('处理状态',[['','质量待办'],['hold','待检验'],['frozen','冻结中'],['technical','技术暂停'],['release','待放行'],['ship','可交付'],['all','全部批次']],s.filter))+
-    page.bar+table(['批次 / 订单','产品','待检','报工人 / 已等候','冻结','待放行','可交付'],page.items,s.id,'当前没有符合条件的批次'),
+  const page=pageOf(ctx,rows,r=>r.b.id);
+  const lines=page.items.map(({o,l,b})=>{
+    const waiting=waitingInspection(b,d.asOf);
+    return [b.id,text(b.batchNo,o.orderNo),esc(l.productName)+(b.technicalHold?tag('技术暂停','danger'):''),
+      tag(b.hold,b.hold?'warn':'neutral'),waiting?text(waiting.actor,waiting.elapsed||when(waiting.at)):'—',tag(b.frozen,b.frozen?'danger':'neutral'),releaseQty(b),b.available];
+  });
+  return {body:page.wrap(title('shield','质量与交付',`${batches.filter(pending).length} 个待处理批次 · ${batches.reduce((n,b)=>n+b.available,0)} 件可交付`)+
+    tools(find(s.q,'搜索订单、批次或产品'),filter('处理状态',[['','质量待办'],['hold','待检验'],['frozen','冻结中'],['technical','技术暂停'],['release','待放行'],['ship','可交付'],['all','全部批次']],s.filter)),
+    table(['批次 / 订单','产品','待检','报工人 / 已等候','冻结','待放行','可交付'],lines,s.id,'当前没有符合条件的批次')),
     drawer};
 }
 
@@ -233,11 +241,17 @@ export function taskDefault(d){
   if(roles.length!==1)return '';
   return ({operator:'work',quality:'inspect'})[roles[0]]||'';
 }
-export function taskMatches(ctx,t,wip){
-  const {s,p,d}=ctx;
+function inScope({s,d},t){
   if(s.taskStation&&s.taskStation!==t.stationId||s.areaFilter&&s.areaFilter!==t.areaId||
     !match(s.q,t.name,t.orderNo,t.product,t.stationCode,t.batchNo,t.operator,areaName(d,t.areaId)))return false;
-  switch(s.filter){
+  return true;
+}
+export function taskMatches(ctx,t,wip){
+  return inScope(ctx,t)&&inGroup(ctx,t,wip,ctx.s.filter);
+}
+function inGroup(ctx,t,wip,key){
+  const {p,d}=ctx;
+  switch(key){
     case 'all':return true;
     case 'mine':return t.operatorId===p.id;
     case 'claimable':return claimable(ctx,t);
@@ -246,27 +260,31 @@ export function taskMatches(ctx,t,wip){
       (firstPending(t)||stateOf(t)==='pendingInspection'||lookup(d.stations,t.stationId)?.type==='qc');
     case 'attention':return firstPending(t)||['blocked','pendingInspection'].includes(stateOf(t));
     case 'wip':return wip.has(t.batchId)&&t.state!=='completed';
-    default:return s.filter?stateOf(t)===s.filter:t.state!=='completed';
+    default:return key?stateOf(t)===key:t.state!=='completed';
   }
 }
 export function tasks(ctx){
   const {d,s,can,p}=ctx;
   const cards=s.taskCards??(globalThis.matchMedia?.('(max-width:760px)').matches&&p.stationIds!==null);
   const wip=s.filter==='wip'?factoryTotals(d).wipIds:null;
-  const visible=d.tasks.filter(t=>taskMatches(ctx,t,wip));
-  const page=pageOf(ctx,visible,t=>t.id);
+  const pool=d.tasks.filter(t=>inScope(ctx,t));
+  const visible=pool.filter(t=>inGroup(ctx,t,wip,s.filter));
   const mine=visible.filter(t=>t.operatorId===p.id&&stateOf(t)==='running').length;
   const count=pendingCount(d,s.areaFilter);
   const personal=can('tasks.report')||can('quality.decide')?[['work','我的待办'],['mine','我的任务'],['claimable','可领取']]:[];
   if(can('quality.decide'))personal.push(['inspect','检验任务']);
-  const body=title('tasks','现场任务',`${p.name} · 共 ${visible.length} 道工序 · 我的执行中 ${mine} 项`,bar(
+  const chips=[['','未完成'],...personal.filter(([id])=>id!=='mine'),['attention','暂停与待检'],['all','全部任务']]
+    .map(([id,label])=>[id,label,id===s.filter?visible.length:pool.filter(t=>inGroup(ctx,t,wip,id)).length]);
+  const head=title('tasks','现场任务',`${p.name} · 共 ${visible.length} 道工序 · 我的执行中 ${mine} 项`,bar(
       can('orders.plan')&&can('orders.detail')&&p.stationIds===null&&btn('shift.confirm','班次核对','','clipboard'),
       btn('task-layout',cards?'任务列表':'分组工作台','',cards?'list':'layers'),
       (d.factory?.multi||d.transfers?.length>0)&&btn('area-transfers','车间交接 · '+count,s.areaFilter||'','process',count?'ui-primary':'ui-secondary')))+
     tools(find(s.q,'搜索工位、订单、批次或产品'),taskAreaFilter(ctx),
       filter('工位',[['','全部工位'],...items((d.stations||[]).filter(st=>(!s.areaFilter||st.areaId===s.areaFilter)&&canAt(ctx,st.id,'tasks.read')),st=>st.code)],s.taskStation||'').replace('data-filter','data-station-filter'),
       filter('任务状态',[['','未完成'],...personal,['all','全部任务'],['wip','在制批次'],['attention','暂停与待检'],...Object.entries(taskStates)],s.filter))+
-    page.bar+(cards?fieldCards(ctx,page.items):table(['工序 / 产品','工位','订单 / 批次','操作人','进度','状态'],page.items.map(t=>{
+    quickFilters('常用任务',chips,s.filter);
+  const page=!cards&&pageOf(ctx,visible);
+  const body=cards?fieldCards(ctx,visible,head):page.wrap(head,table(['工序 / 产品','工位','订单 / 批次','操作人','进度','状态'],page.items.map(t=>{
       const arriving=pendingTransfer(d,t.id);
       return [t.id,text(t.name,t.product),d.factory?.multi?text(t.stationCode,areaName(d,t.areaId)):esc(t.stationCode),text(t.orderNo,t.batchNo),
         esc(t.operator||(t.state==='waiting'?'—':'待领')),t.done+' / '+t.quantity,firstTag(t)|| (t.technicalHold&&t.state!=='completed'?tag('技术暂停','danger'):arriving?transferStatus(arriving):taskTag(t))];

@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,btn,data,esc,fields,filter,find,group,hint,input,link,lookup,match,note,primary,row,section,table,tag,text,title,tools,when} from './ui.js';
 import {fact,link as answerLink,mentions} from '../assistant/answers.js';
 import {taskAreaFilter,canAt} from './areas.js';
@@ -93,13 +94,14 @@ export function transfers(ctx){
   const visible=list.filter(x=>match(s.q,x.batchNo,x.orderNo,x.product,x.sourceArea,x.targetArea)&&
     (!s.filter?x.state!=='received':s.filter==='all'||(s.filter==='mine'?canHandle(ctx,x):s.filter===x.state)));
   const pending=open.filter(x=>canHandle(ctx,x)).length;
-  const body=title('process','车间交接',`待交接 ${open.length} 批 · 当前可处理 ${pending} 批 · 数量差异 ${open.filter(x=>x.state==='discrepancy').length} 批`)+
-    tools(find(s.q,'搜索批次、订单、产品或车间'),taskAreaFilter(ctx),filter('交接状态',[['','待交接'],['mine','我可处理'],['all','全部交接'],...Object.entries(labels)],s.filter))+
-    table(['批次 / 订单','产品','转出 → 接收','应交 / 实收','状态','最近操作'],visible.map(x=>{
+  const page=pageOf(ctx,visible);
+  const body=page.wrap(title('process','车间交接',`待交接 ${open.length} 批 · 当前可处理 ${pending} 批 · 数量差异 ${open.filter(x=>x.state==='discrepancy').length} 批`)+
+    tools(find(s.q,'搜索批次、订单、产品或车间'),taskAreaFilter(ctx),filter('交接状态',[['','待交接'],['mine','我可处理'],['all','全部交接'],...Object.entries(labels)],s.filter)),
+    table(['批次 / 订单','产品','转出 → 接收','应交 / 实收','状态','最近操作'],page.items.map(x=>{
       const e=x.events.at(-1);
       return [x.id,text(x.batchNo,x.orderNo),esc(x.product),text(x.sourceArea+' → '+x.targetArea,x.mode==='simple'?'简易交接':'严格交接'),
         x.quantity+' / '+(x.received??'—')+' 件',transferStatus(x),text(e.actor,when(e.at))];
-    }),s.id,'没有符合条件的交接单','跨车间工序整批完工后自动生成交接单。');
+    }),s.id,'没有符合条件的交接单','跨车间工序整批完工后自动生成交接单。'));
   return {body,drawer:drawer(ctx,lookup(d.transfers,s.id))};
 }
 

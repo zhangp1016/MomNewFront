@@ -1,5 +1,5 @@
 import {bindChecks,checkForm,readMeasurements} from './inspection.js';
-import {book,grid,panel} from './book.js';
+import {book,grid,pagedPanels,panel} from './book.js';
 import {bar,btn,count,data,fields,hint,input,link,lookup,row,select,tag,when} from './ui.js';
 
 const reason=label=>input('reason',label,'','text','required maxlength="120"',true);
@@ -8,10 +8,11 @@ export const firstTag=t=>firstPending(t)?tag('首件待验','warn'):t.firstArtic
 export const lotLabel=b=>b.purpose==='rework'?'返工批':b.purpose==='replacement'?'补投批':'';
 export const history=o=>(o.adjustments||[]).map(x=>row(x.description,x.actor+' · '+when(x.at))+hint(x.reason)+
   (x.batches||[]).map(b=>row('撤回 '+b.batchNo,b.quantity+' 件 · '+b.drawing+' / '+b.version)).join('')).join('');
-export function cancellations({s,d}){
+export function cancellations(ctx){
+  const {s,d}=ctx;
   return book(s,'clipboard','已取消订单','保留原订单与撤回记录，不计入待生产及欠交。','',[
-    ['history','取消记录',()=>grid(...d.cancelledOrders.map(o=>panel('history',o.orderNo+' · '+o.customer,
-      row('登记日期 / 原交期',o.registeredOn+' / '+o.due)+o.items.map(l=>row(l.product,l.quantity+' 件')).join('')+history(o),tag('已取消'))))]
+    ['history','取消记录',()=>pagedPanels(ctx,d.cancelledOrders,o=>panel('history',o.orderNo+' · '+o.customer,
+      row('登记日期 / 原交期',o.registeredOn+' / '+o.due)+o.items.map(l=>row(l.product,l.quantity+' 件')).join('')+history(o),tag('已取消')))]
   ]);
 }
 export function orderChanges(o,ctx,plan,started){

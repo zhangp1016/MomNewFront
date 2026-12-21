@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,group,hint,icon,input,items,link,lookup,match,primary,row,section,select,stationTypes,table,tag,text,title,tools,when} from './ui.js';
 import {rights} from '../services/access.js';
 import {areaName,activeAreas} from './areas.js';
@@ -45,15 +46,16 @@ const previewBox=html=>`<div class="fx-effective"><strong>岗位权限预览</st
 export function staff(ctx){
   const {d,s}=ctx;
   const visible=d.people.filter(p=>(!s.filter||roleIds(p).includes(s.filter))&&match(s.q,p.name,p.code,p.login,scope(d,p),...roleList(d,p)));
+  const page=pageOf(ctx,visible);
   const count=d.people.filter(p=>p.active).length;
   const p=lookup(d.people,s.id);
   const changes=p&&d.changes?.filter(e=>e.id===p.id&&e.kind.startsWith('person.'));
   return {
-    body:title('users','人员与权限',`${count} 人启用 · ${d.people.filter(p=>roleIds(p).length>1).length} 人兼岗 · ${d.roles.length} 个预置岗位`,
+    body:page.wrap(title('users','人员与权限',`${count} 人启用 · ${d.people.filter(p=>roleIds(p).length>1).length} 人兼岗 · ${d.roles.length} 个预置岗位`,
       primary('person.save','新增人员'))+
-      tools(find(s.q,'搜索姓名、工号、账号或车间'),filter('岗位',[['','全部岗位'],...items(d.roles,r=>r.label),['admin','管理员']],s.filter))+
-      table(['人员 / 工号','登录账号','岗位','车间及工位','状态'],visible.map(p=>[p.id,text(p.name,p.code),esc(p.login),
-        roleList(d,p).map(n=>tag(n,'info')).join(' '),esc(scope(d,p)),status(p)]),s.id,'没有符合条件的人员'),
+      tools(find(s.q,'搜索姓名、工号、账号或车间'),filter('岗位',[['','全部岗位'],...items(d.roles,r=>r.label),['admin','管理员']],s.filter)),
+      table(['人员 / 工号','登录账号','岗位','车间及工位','状态'],page.items.map(p=>[p.id,text(p.name,p.code),esc(p.login),
+        roleList(d,p).map(n=>tag(n,'info')).join(' '),esc(scope(d,p)),status(p)]),s.id,'没有符合条件的人员')),
     drawer:p&&{title:'人员详情',ref:p.code,symbol:'user',body:section('user',p.name,p.active?'启用':'已停用',row('登录账号',p.login)+
       (p.assignments.length?p.assignments.map(g=>group(areaName(d,g.areaId),range(d,g.stationIds),'',
         bar(...g.roles.map(k=>tag(roleName(d,k),'info'))))).join(''):row('岗位',roleList(d,p).join('、'))+row('授权范围',scope(d,p))))+
@@ -150,13 +152,16 @@ function usageReport(report){
     ${hint('仅统计进入模型流程的尝试，含未成功连接的请求。规则查询和额度拒绝不计入。')}
   </section>`;
 }
-export function audit({d,s}){
-  const items=d.changes.filter(e=>match(s.q,e.actor,e.description));
-  return {body:title('history','操作记录','按提交顺序展示最近 100 笔业务操作',
+export function audit(ctx){
+  const {d,s}=ctx;
+  const page=ctx.auditPage||pageOf(ctx,d.changes.filter(e=>match(s.q,e.actor,e.description)),e=>String(e.revision));
+  const status=page.error?hint(page.error)+link('retry-audit','重新加载'):page.loading?hint('正在查找操作记录…'):
+    page.items.length?'':hint('暂无记录');
+  return {body:page.wrap(title('history','操作记录','按提交顺序展示业务操作，最新记录在前',
       bar(btn('assistant-usage',d.modelUsage?'刷新统计':'助手调用统计','', 'history'),d.modelUsage&&link('assistant-hide','收起统计')))+
-    usageReport(d.modelUsage)+tools(find(s.q,'搜索操作人或记录内容'))+
-    `<div class="table-wrap"><table><thead><tr><th>修订</th><th>时间</th><th>操作人</th><th>业务记录</th></tr></thead><tbody>${items.map(e=>
-      `<tr><td>#${e.revision}</td><td>${when(e.at)}</td><td>${esc(e.actor)}</td><td>${esc(e.description)}</td></tr>`).join('')}</tbody></table>${items.length?'':hint('暂无记录')}</div>`};
+    usageReport(d.modelUsage)+tools(find(s.q,'搜索操作人或记录内容').replace('data-search','data-search maxlength="120"')),
+    `<div class="table-wrap"><table><thead><tr><th>修订</th><th>时间</th><th>操作人</th><th>业务记录</th></tr></thead><tbody>${page.items.map(e=>
+      `<tr data-id="${e.revision}"><td>#${e.revision}</td><td>${when(e.at)}</td><td>${esc(e.actor)}</td><td>${esc(e.description)}</td></tr>`).join('')}</tbody></table>${status}</div>`)};
 }
 export function directoryForm({d,p},kind,id){
   if(kind==='password')return fields('修改密码',kind,

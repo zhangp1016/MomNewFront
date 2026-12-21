@@ -6,7 +6,7 @@ import {shippingPage} from './shipping.js';
 import {taskStates} from '../services/contracts.js';
 import {areaName,canForOrder,canForSteps} from './areas.js';
 import {bar,btn,confirm,count,data,fields,group,hint,input,lines,link,lookup,note,primary,removeRow,row,tag,when} from './ui.js';
-import {book,grid,panel,strip} from './book.js';
+import {book,grid,pagedPanels,panel,strip} from './book.js';
 
 export const effectiveVersions=(d,productId)=>{
   const product=lookup(d.products,productId);
@@ -103,9 +103,9 @@ export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
     ['overview','订单概览',summary],['prepare','产品与技术准备',preparation],['plan','生产安排',schedule],['run','生产执行',execution],
     ['quality','质量与异常',quality],['shipping','交付记录',shipping],['records','履约记录',records]]);
 }
-export const draftBook=({d,s})=>book(s,'clipboard','我的订单草稿','仅本人可见，登记后自动移出草稿',bar(primary('order.create','新增订单')),[
-  ['drafts','草稿',()=>grid(...d.drafts.map(draft=>panel('clipboard',draft.number||'未填编号',row('客户',draft.customer)+row('交期',draft.due)+row('明细',draft.items.length+' 行')+
-    bar(btn('order.discard','删除草稿',draft.id),primary('order.create','继续填写',draft.id,'edit','draft')),hint(when(draft.savedAt)))))+(!d.drafts.length?hint('暂无个人草稿。'):'')] ]);
+export const draftBook=ctx=>book(ctx.s,'clipboard','我的订单草稿','仅本人可见，登记后自动移出草稿',bar(primary('order.create','新增订单')),[
+  ['drafts','草稿',()=>pagedPanels(ctx,ctx.d.drafts,draft=>panel('clipboard',draft.number||'未填编号',row('客户',draft.customer)+row('交期',draft.due)+row('明细',draft.items.length+' 行')+
+    bar(btn('order.discard','删除草稿',draft.id),primary('order.create','继续填写',draft.id,'edit','draft')),hint(when(draft.savedAt))),hint('暂无个人草稿。'))] ]);
 export function orderLine(d,line={}){
   const product=lookup(d.products,line.productId);
   return `<div class="fx-line-edit pc-line" data-item><div class="fx-field"><span>产品</span>

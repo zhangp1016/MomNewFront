@@ -155,14 +155,14 @@ export function renderCatalog(ctx){
     ${title('product','产品与工艺',summary,actions)}
     <div class="pc-layout">${dir?directory(ctx,paths):''}
       <section class="pc-list" aria-label="产品列表">
-        <div class="pc-toolbar"><div>${!s.id?btn('pc-collapse',dir?'收起目录':'展开目录','','sidebar','ui-link pc-sidebar'):''}
+        <div class="lp-head"><div class="pc-toolbar"><div>${!s.id?btn('pc-collapse',dir?'收起目录':'展开目录','','sidebar','ui-link pc-sidebar'):''}
         ${canOrganize(ctx)?btn('pc-manage','管理分类','','edit','ui-link pc-mobile-manage'):''}
         ${toggle('view','favorite','我的收藏',c.view==='favorite')}${toggle('view','recent','最近查看',c.view==='recent')}</div>
         ${btn('product-style',s.cards?'列表':'卡片','',s.cards?'list':'layers','ui-link')}</div>
         ${catalogTools(ctx,paths)}${selection}
         ${c.state==='incomplete'?'<small class="pc-help">显示未分类或当前权限下暂无可见图纸的产品。</small>':''}
-        <div class="pc-results" aria-busy="${!!c.loading}">${resultList(ctx,paths)}</div>
-        ${c.error||c.loading?'':pageBar(r)}
+        </div><div class="pc-results" aria-busy="${!!c.loading}">${resultList(ctx,paths)}</div>
+        ${ctx.lists?ctx.lists.product(c,s.cards,s.id):c.error||c.loading?'':pageBar(r)}
       </section>
     </div></div>`;
 }

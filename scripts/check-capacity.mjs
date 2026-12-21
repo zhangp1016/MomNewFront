@@ -38,9 +38,10 @@ async function visit(page,view){
   const isOrder=view==='orders';
   const start=performance.now();
   await page.click('nav [data-do=view][data-id='+view+']');
-  const list=page.locator('.fx-page-nav').filter({hasText:isOrder?' / 1000':' / 3000'});
+  if(isOrder)await page.locator('[data-action=order-view][data-id=table]').click();
+  const list=page.locator('.fx-page-nav').filter({hasText:isOrder?'共 1000 单':'共 3000 道工序'});
   await list.first().waitFor();
-  const item=page.locator(isOrder?'.cockpit-card-main':'.fx-main [data-do=select]').first();
+  const item=page.locator(isOrder?'.cockpit-table tbody tr':'.fx-main [data-do=select]').first();
   await item.waitFor();
   await paint(page);
   const painted=performance.now();
@@ -50,12 +51,64 @@ async function visit(page,view){
   await drawer.getByText('正在读取作业详情…').waitFor({state:'hidden'});
   times[view].push([painted-start,performance.now()-start]);
 }
+// Exercise deep pages outside the timing samples. Browsing summaries must
+// not fetch the details of any order until the user selects a result.
+async function deepPages(page,view,total){
+  const orders=view==='orders';
+  await page.click('nav [data-do=view][data-id='+view+']');
+  const field=page.locator('main [data-list-page]');
+  await field.waitFor();
+  await paint(page);
+  const rows=page.locator('main .lp-window tbody tr[data-id]');
+  const first=await rows.first().getAttribute('data-id');
+  const pages=Number(await field.getAttribute('max'));
+  assert.ok(pages>=100);
+  const requested=[];
+  const capture=r=>{if(r.url().endsWith('/operations/page'))requested.push(r.postDataJSON().orderIds);};
+  page.on('request',capture);
+  await field.fill(String(pages));
+  await field.press('Enter');
+  await paint(page);
+  assert.equal(await field.inputValue(),String(pages));
+  assert.notEqual(await rows.first().getAttribute('data-id'),first);
+  assert.match(await page.locator('main .lp-count').innerText(),new RegExp('–'+total+' / 共 '+total));
+  assert.ok(await page.locator('main [data-list-move="1"]').isDisabled());
+  assert.equal(requested.length,0);
+  await rows.last().click();
+  const drawer=page.locator('.fx-drawer');
+  await drawer.filter({hasText:orders?'打开完整订单':'随工资料'}).waitFor();
+  assert.equal(await drawer.locator('.lp-neighbors span').innerText(),total+' / '+total);
+  assert.ok(await drawer.locator('[data-do=list-record][data-id="1"]').isDisabled());
+  assert.ok(requested.length<=1);
+  await drawer.locator('[data-do=close]').click();
+  await page.locator('main [data-search]').fill('SO-TEST-0999');
+  await paint(page);
+  assert.equal(await field.inputValue(),'1');
+  assert.equal(await rows.count(),orders?1:3);
+  await page.locator('main [data-search]').fill('');
+  if(orders)await page.locator('[data-action=order-view][data-id=board]').click();
+  else await page.locator('[data-do=task-layout]').click();
+  const lane=page.locator('main [data-stage]:has(.lp-more)').first();
+  const cards=lane.locator(orders?'.cockpit-card-main':'.fx-task-card');
+  const ids=()=>cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.id));
+  const before=await ids();
+  assert.equal(before.length,24);
+  await lane.locator('.lp-more').click();
+  const after=await ids();
+  assert.equal(after.length,48);
+  assert.equal(new Set(after).size,48);
+  assert.deepEqual(after.slice(0,24),before);
+  page.off('request',capture);
+  console.log(view,'pages',pages,'last record, full-set search and incremental board checks passed');
+}
 try{
   const pages=[];
   for(let i=0;i<10;i++)pages.push(await login(i));
   for(let pass=0;pass<2;pass++)for(const view of ['orders','tasks']){
     await Promise.all(pages.map(p=>visit(p,view)));
   }
+  await deepPages(pages[0],'orders',1000);
+  await deepPages(pages[0],'tasks',3000);
   console.log('login to first workspace paint, individual sessions',cold.length,'p95 ms:',p95(cold));
   for(let pass=0;pass<2;pass++)await Promise.all(pages.map(async p=>{
     const start=performance.now();

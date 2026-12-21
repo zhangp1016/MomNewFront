@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,esc,group,hint,link,lookup,row,tag} from './ui.js';
 import {firstPending,firstTag} from './adjustments.js';
 import {taskStates} from '../services/contracts.js';
@@ -61,15 +62,19 @@ export function batchReadiness(d,versionId,quantity,entryId){
   });
   return rows.length?hint('按当前可见库存估算，不预占。实际数量以领用为准。')+rows.join(''):hint('当前工艺没有登记资源需求。');
 }
-export function fieldCards(ctx,visible){
+export function fieldCards(ctx,visible,head=''){
   const {d,p}=ctx;
   const buckets=[['mine','我的作业'],['issue','暂停与待判'],['ready','可领取'],['next','等待与协作'],['done','已完成']];
   const key=t=>t.state==='completed'?'done':firstPending(t)||t.technicalHold||['blocked','pendingInspection'].includes(t.state)?'issue':
     t.operatorId===p.id&&t.state==='running'?'mine':claimable(ctx,t)?t.operatorId===p.id?'mine':'ready':'next';
-  return '<div class="fx-field-board">'+buckets.map(([id,label])=>{
-    const rows=visible.filter(t=>key(t)===id);
+  const groups=new Map(buckets.map(([id])=>[id,[]]));
+  for(const t of visible)groups.get(key(t)).push(t);
+  const page=pageOf(ctx,[...groups.values()].flat(),t=>t.id,{layout:'lanes'});
+  const content='<div class="fx-field-board">'+buckets.map(([id,label])=>{
+    const rows=groups.get(id);
     if(!rows.length)return '';
-    return `<section><h2>${label} ${tag(rows.length)}</h2>${rows.map(t=>{
+    return `<section data-stage="${id}"><h2>${label} ${tag(rows.length)}</h2>
+      <div class="lp-track" tabindex="0" aria-label="${label}">${page.lane(id,rows,t=>{
       const lacks=t.state!=='completed'&&preparation(d,t).find(r=>r.short||r.expired);
       const wait=waitingFor(d,t);
       return `<button data-do="select" data-id="${esc(t.id)}" aria-pressed="${ctx.s.id===t.id}" class="fx-task-card">
@@ -80,6 +85,7 @@ export function fieldCards(ctx,visible){
       ${wait?'<span>'+esc(wait)+'</span>':''}
       ${id==='mine'&&t.state==='running'?'<span>当前可报 '+reportLimit(d,t)+' 件</span>':''}
       ${lacks?tag(lacks.code+' · '+lacks.label,'warn'):''}</button>`;
-    }).join('')}</section>`;
+    })}</div></section>`;
   }).join('')+(!visible.length?hint('暂无符合条件的现场任务。'):'')+'</div>';
+  return page.wrap(head,content);
 }

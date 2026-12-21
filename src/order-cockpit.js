@@ -47,13 +47,12 @@ const shippedCount=order=>order.shipped??deliveryStatus(order).reduce((sum,line)
 function moreOrders(total,limit){
   return total>limit?`<button class="more-orders ui-secondary" data-action="more-orders" data-id="${limit}">显示更多 · 还有 ${total-limit} 单</button>`:'';
 }
-function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilter,limit,remote,locate}){
+function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilter,limit,remote,locate,list}){
   return `<div class="cockpit-scroll" tabindex="0" role="region" aria-label="订单阶段"><div class="cockpit-board" aria-label="履约看板">${stages
     .filter(stage=>stageFilter==='all'||stage.id===stageFilter)
     .map(stage=>{
       const stageRows=rows.filter(row=>row.stage===stage.id);
-      return `<section class="cockpit-lane" data-stage="${stage.id}"><h2>${stage.label}<b>${stageRows.length}</b></h2>
-        <div class="cockpit-cards">${stageRows.slice(0,limit).map(({order,risks})=>`
+      const card=({order,risks})=>`
           <article class="cockpit-card" data-selected="${selected===order.id}">
             <button class="cockpit-card-main" aria-current="${selected===order.id}" data-action="order" data-id="${esc(order.id)}">
               <span class="cockpit-card-top"><strong>${esc(order.number??order.id)}</strong>${badge(order.state)}</span>
@@ -68,7 +67,10 @@ function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilte
               ${risks.length?`<span class="cockpit-risks">${riskLabels(risks)}</span>`:''}
             </button>
             ${linked(order).length?`<div class="cockpit-card-foot"><small>${esc(linked(order).join(' · '))}</small>${remote?locate?.(order)||'':button(icon('locate')+'车间定位','locate',esc(order.id))}</div>`:''}
-          </article>`).join('')||'<p class="cockpit-no-cards">暂无订单</p>'}${moreOrders(stageRows.length,limit)}</div></section>`;
+          </article>`;
+      const cards=list?list.lane(stage.id,stageRows,card):stageRows.slice(0,limit).map(card).join('')+moreOrders(stageRows.length,limit);
+      return `<section class="cockpit-lane" data-stage="${stage.id}"><h2>${stage.label}<b>${stageRows.length}</b></h2>
+        <div class="cockpit-cards"${list?' tabindex="0" aria-label="'+stage.label+'"':''}>${cards||'<p class="cockpit-no-cards">暂无订单</p>'}</div></section>`;
     }).join('')}</div></div>`;
 }
 
@@ -136,8 +138,8 @@ export function renderCockpit(orders,options,ui){
   const limit=remote?visible.length:options.limit??36;
   const args={...ui,offset,today,stageFilter,limit,remote};
   const chunk=visible.slice(0,limit);
-  const hasFilters=filter!=='全部'||stageFilter!=='all'||metric!=='all'||Boolean(customer||options.area);
-  return `<header class="page-title">
+  const hasFilters=filter!=='全部'||stageFilter!=='all'||metric!=='all'||Boolean(customer||options.area||options.query);
+  const heading=`<header class="page-title">
       <div><h1>订单履约驾驶舱</h1><p>${remote?esc(ui.scopeLabel||'车间授权范围')+' · '+scopeCount+' 单':scopeCount===total?'跟踪生产进度、交期风险与交付情况':'指标按当前筛选统计 · '+scopeCount+' 单'}</p></div>
       ${remote?(ui.actions??`<span class="api-locked">业务日期 ${isoDay(today)}</span>`):`<div class="cockpit-actions">${shortcut('生产摘要','查看今日生产关注')}<button class="ui-secondary" data-action="quality-queue" title="查看全部订单的质量与异常待办">${icon('shield')}质量待办 <b>${model.qualityCount}</b></button>
       <button class="ui-primary cockpit-new" data-action="new-order">${icon('plus')}新增订单</button></div>`}
@@ -147,7 +149,7 @@ export function renderCockpit(orders,options,ui){
         <span class="kpi-symbol">${icon(symbol)}</span>
         <span>${label}</span><strong>${counts[id]}</strong>
       </button>`).join('')}</section>
-    <div class="page-filters cockpit-toolbar">
+    <div class="page-filters cockpit-toolbar">${ui.search||''}
       <button class="order-filter-toggle ui-secondary" data-action="toggle-order-filters" aria-controls="order-filters" aria-expanded="${Boolean(options.filtersOpen)}">${icon('filter')}筛选与排序${hasFilters?' · 已筛选':''}</button>
       <div class="cockpit-filters" id="order-filters" data-open="${Boolean(options.filtersOpen)}">
         <label>阶段<select id="cockpit-stage"><option value="all">全部阶段</option>
@@ -163,13 +165,14 @@ export function renderCockpit(orders,options,ui){
       ${viewSwitch('订单视图','order-view',[['board','履约看板','board'],['timeline','时间线','timeline'],['table','列表','list']],orderView)}
     </div>
     <div class="cockpit-results" aria-live="polite">
-      <span>符合 <b>${matched}</b> / ${total} 单${remote&&matched>visible.length?' · 已载入 '+visible.length+' 单':''}</span>
+      <span>符合 <b>${matched}</b> / ${total} 单${remote&&!ui.list&&matched>visible.length?' · 已载入 '+visible.length+' 单':''}</span>
       ${metric!=='all'?`<span class="mode">${controls.find(([id])=>id===metric)[1]}</span>`:''}
       ${hasFilters?'<button class="ui-link" data-action="clear-order-filters">清除筛选</button>':''}
       ${ui.paging||''}${stepControls('滚动订单视图')}
-    </div>
-    ${visible.length?(orderView==='board'?board(visible,args):(orderView==='timeline'?dateTimeline(chunk,args):orderTable(chunk,args))+moreOrders(visible.length,limit))
+    </div>`;
+  const content=`${visible.length?(orderView==='board'?board(visible,args):(orderView==='timeline'?dateTimeline(chunk,args):orderTable(chunk,args))+moreOrders(visible.length,limit))
     :hasFilters?emptyState('当前筛选下暂无订单','请更换条件或查看全部订单','filter','<button class="ui-secondary" data-action="clear-order-filters">查看全部订单</button>')
     :emptyState('暂无订单',remote?'当前车间没有可查看的订单':'登记订单后即可跟踪履约进度','clipboard')}
     ${remote&&model.nextCursor?'<button class="more-orders ui-secondary" data-action="api-more">加载更多订单</button>':''}`;
+  return ui.list?ui.list.wrap(heading,content):heading+content;
 }

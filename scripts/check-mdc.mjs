@@ -39,7 +39,7 @@ export async function prepareLab({base,cwd,python,temp,env,secret}){
   };
   return {
     async close(){for(const child of children.reverse())await end(child);},
-    async check({page,q,click,fill,snap,secret,service}){
+    async check({page,q,click,fill,edit,snap,secret,service}){
       await fill({login:'admin',password:secret});
       await q('.fx-login [type=submit]').click();
       await q('.fx-heading-title small').filter({hasText:'含模拟采集数据'}).waitFor();
@@ -117,8 +117,8 @@ export async function prepareLab({base,cwd,python,temp,env,secret}){
       await check.locator('select[name=check_rpm]').selectOption('different');
       await check.locator('input[name=note]').fill('模拟面板转速存在偏差，待复查倍率');
       await snap('mc-point-review');
-      await check.locator('[type=submit]').click();
-      await check.waitFor({state:'hidden'});
+      // Wait for the saved revision. The form closes before the workspace refresh finishes.
+      await edit({});
       await click('mc-check','#monitor');
       await q('.mc-commission summary').click();
       await q('.mc-commission article').filter({hasText:'模拟面板转速存在偏差'}).waitFor();

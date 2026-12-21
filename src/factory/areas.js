@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,btn,confirm,data,esc,fields,find,group,hint,icon,input,items,link,listOptions,lookup,match,primary,row,section,select,table,tag,text,title,tools} from './ui.js';
 import {terminal} from './api.js';
 
@@ -76,7 +77,8 @@ function areaPeople(d,area){
   });
 }
 
-export function settings({d,s}){
+export function settings(ctx){
+  const {d,s}=ctx;
   const a=lookup(d.areas,s.id);
   const areas=d.areas.filter(a=>match(s.q,a.code,a.name,areaTypes[a.type]));
   const stations=id=>d.stations.filter(st=>st.areaId===id);
@@ -85,11 +87,12 @@ export function settings({d,s}){
   const current=a&&stations(a.id);
   const assigned=a&&d.people.filter(p=>p.assignments.some(g=>g.areaId===a.id));
   const canRemove=a&&(!a.active||active>1);
-  return {body:title('building','工厂与车间',d.factory.name+' · '+active+' 个启用车间',bar(
+  const page=pageOf(ctx,areas);
+  return {body:page.wrap(title('building','工厂与车间',d.factory.name+' · '+active+' 个启用车间',bar(
     btn('factory.save','工厂设置','','sliders'),primary('area.save','新增车间')))+
-    tools(find(s.q,'搜索车间名称、编号或类型'))+
-    table(['车间 / 编号','类型','启用工位','可访问人员','状态'],areas.map(a=>[a.id,text(a.name,a.code),esc(areaTypes[a.type]),
-      stations(a.id).filter(t=>t.active).length,a.active?people.get(a.id).length:'—',tag(a.active?'启用':'已停用',a.active?'ok':'neutral')]),s.id,'未找到车间'),
+    tools(find(s.q,'搜索车间名称、编号或类型')),
+    table(['车间 / 编号','类型','启用工位','可访问人员','状态'],page.items.map(a=>[a.id,text(a.name,a.code),esc(areaTypes[a.type]),
+      stations(a.id).filter(t=>t.active).length,a.active?people.get(a.id).length:'—',tag(a.active?'启用':'已停用',a.active?'ok':'neutral')]),s.id,'未找到车间')),
     drawer:a&&{title:'车间详情',ref:a.code,symbol:'shop',
       body:section('building',a.name,areaTypes[a.type],row('状态',a.active?'启用':'已停用')+row('交接方式',mode(d)))+
         section('users','可访问人员',people.get(a.id).length+' 人',people.get(a.id).map(({person,roles,scope})=>

@@ -1,3 +1,4 @@
+import {pageOf} from './list-pages.js';
 import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,formatSize,group,hint,input,items,link,lookup,match,primary,purposes,resourceTypes,row,section,select,table,tag,text,title,tools,when} from './ui.js';
 
 export const modelName=m=>[m.version,m.target,purposes[m.purpose]].join(' · ');
@@ -28,7 +29,8 @@ export function catalog(ctx){
     (!s.modelFormat||s.modelFormat===m.format)&&(!s.modelTarget||s.modelTarget===m.target)&&
     (!s.modelState?m.active:s.modelState==='all'||(s.modelState==='preferred'?m.active&&m.preferred:!m.active))&&
     match(s.q,m.fileName,m.r.code,m.r.name,m.r.specification,m.version,m.target,m.notes,m.source,m.sha256,m.format,...m.r.assets.map(a=>a.code)));
-  const rows=visible.map(m=>[m.id,text(m.r.name,m.r.code+' · '+resourceTypes[m.r.type]),text(m.fileName||'原件未授权',m.format+' · '+m.unit+' · '+formatSize(m.size)),
+  const page=pageOf(ctx,visible,m=>m.id,{name:'engineering'});
+  const rows=page.items.map(m=>[m.id,text(m.r.name,m.r.code+' · '+resourceTypes[m.r.type]),text(m.fileName||'原件未授权',m.format+' · '+m.unit+' · '+formatSize(m.size)),
     text(m.version,purposes[m.purpose]),esc(m.target),label(m),toggle(ctx,m)]);
   const actions=bar(btn('resource-tab','返回台账','stock','undo'),can('resources.edit')&&primary('model.upload','上传工程模型'));
   const overview=title('layers','工程文件检索与取件','工程模型 · '+new Set(all.map(m=>m.r.id)).size+' 个规格 · '+all.length+' 份版本',actions);
@@ -42,8 +44,8 @@ export function catalog(ctx){
     ${bar(link('model-clear','清空选择'),size<=134217728&&btn('model-bundle','打包下载','','download','ui-primary'))}</div>
     ${bar(...selected.map(m=>btn('model-select',m.r.code+' · '+m.version,m.id,'close','ui-secondary')))}
     ${size>134217728?hint('总大小超过 128 MB，请移除部分模型后分批下载。'):''}</div>`:'';
-  const body=overview+tray+toolbar+table(['规格 / 分类','模型原件','版本 / 用途','适用环境','状态','取件'],rows,s.id,
-    all.length?'没有匹配的工程模型':'还没有工程模型',all.length?'可切换为全部版本，或清除筛选条件。':'先在资源台账建好规格，再上传机床、夹具、刀具、毛坯或量具的原件。');
+  const body=page.wrap(overview+tray+toolbar,table(['规格 / 分类','模型原件','版本 / 用途','适用环境','状态','取件'],rows,s.id,
+    all.length?'没有匹配的工程模型':'还没有工程模型',all.length?'可切换为全部版本，或清除筛选条件。':'先在资源台账建好规格，再上传机床、夹具、刀具、毛坯或量具的原件。'));
   const m=lookup(all,s.id);
   if(!m)return {body};
   const r=m.r;

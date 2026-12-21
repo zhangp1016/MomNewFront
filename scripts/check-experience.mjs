@@ -4,20 +4,24 @@ import {readFile} from 'node:fs/promises';
 export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   const outside=[];
   const has=part=>page.getByText(part,{exact:false}).filter({visible:true}).first().waitFor();
-  // A wheel event over a row has to reach the page even though the table can pan horizontally.
+  // A long fixed page pans inside the results. The list controls stay put.
   const scrollTable=async()=>{
     const rows=q('.fx-main .table-wrap tbody tr');
+    await q('main [data-list-size]').selectOption('20');
     await rows.first().hover();
-    const height=await q('.fx-main').evaluate(el=>el.scrollHeight);
-    assert.ok(await rows.last().evaluate(el=>el.getBoundingClientRect().bottom>el.closest('main').getBoundingClientRect().bottom));
+    const box=q('main .lp-window');
+    const height=await box.evaluate(el=>el.scrollHeight);
+    const footer=await q('.fx-page-nav').boundingBox();
+    assert.ok(await box.evaluate(el=>el.scrollHeight>el.clientHeight));
     await page.mouse.wheel(0,height);
     await page.waitForFunction(()=>{
-      const main=document.querySelector('.fx-main');
-      return main.querySelector('.table-wrap tbody tr:last-child').getBoundingClientRect().bottom<=main.getBoundingClientRect().bottom+1;
+      const box=document.querySelector('main .lp-window');
+      return box.scrollTop+box.clientHeight>=box.scrollHeight-2;
     });
-    await rows.last().hover();
-    await page.mouse.wheel(0,-height);
-    await page.waitForFunction(()=>document.querySelector('.fx-main').scrollTop===0);
+    assert.deepEqual(await q('.fx-page-nav').boundingBox(),footer);
+    assert.equal(await q('.fx-main').evaluate(el=>el.scrollTop),0);
+    await rows.last().hover();await page.mouse.wheel(0,-height);
+    await page.waitForFunction(()=>document.querySelector('.lp-window').scrollTop===0);
   };
   const preview=async()=>{
     const img=q('dialog.fx-preview[open] img');
@@ -196,7 +200,7 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await q('select[aria-label=任务状态]').selectOption('all');
   await scrollTable();
   await click('ops-page','','2');
-  await q('.fx-page-nav').filter({hasText:'37–58 / 58'}).waitFor();
+  await q('.fx-page-nav').filter({hasText:'21–40 / 共 58'}).waitFor();
   await click('select');
   await has('随工资料');
   await leave();

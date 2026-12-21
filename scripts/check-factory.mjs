@@ -132,6 +132,13 @@ async function verify(){
     return;
   }
   if(process.argv.includes('--experience')){
+    if(process.argv.includes('--lists')){
+      const {checkListWindows}=await import('./check-list-windows.mjs');
+      await checkListWindows({page,q,view,click,snap});
+      assert.deepEqual(errors,[]);
+      console.log('PASS: responsive list windows, stable headers, filtered counts, adjacent records and audit pages.');
+      return;
+    }
     const {checkExperience}=await import('./check-experience.mjs');
     await checkExperience({page,q,view,click,fill,edit,base,snap});
     assert.deepEqual(errors,[]);
@@ -146,7 +153,7 @@ async function verify(){
     return;
   }
   if(process.argv.includes('--mdc')){
-    await pilot.check({page,q,view,click,fill,snap,secret,service});
+    await pilot.check({page,q,view,click,fill,edit,snap,secret,service});
     assert.deepEqual(errors,[]);
     console.log('PASS: mixed protocol lab, diagnostics, charts, simulated monitoring, playback and recovery.');
     return;

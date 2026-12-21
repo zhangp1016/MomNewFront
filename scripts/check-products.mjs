@@ -67,12 +67,14 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await q('.pc-list').getByText('还没有产品').waitFor();
   await seed(page);
   await page.reload();await view('products');await ready();
+  await q('.pc-list [data-list-size]').selectOption('20');await ready();
   assert.equal(await q('.pc-rows tbody tr').count(),20);
   await row('P-0316').getByText('图 B · V3').waitFor();
   await row('P-0316').getByText('V4 待审核').waitFor();
   await fit('library',1440,900);
   await click('theme');await fit('dark',1280,800);await click('theme');
   await fit('medium',960,720);await fit('phone',390,844);await fit('small',320,640);
+  await q('.lp-compact summary').click();
   await click('pc-more');await fit('short',1366,590);
   assert.ok(await q('.pc-results').evaluate(el=>el.clientHeight>150));
   await click('pc-more');

@@ -1,3 +1,4 @@
+import {pageOf,quickFilters} from './list-pages.js';
 import {card} from '../detail-cards.js';
 import {bar,btn,esc,filter,find,group,hint,icon,items,link,listOptions,lookup,match,primary,resourceTypes,row,section,table,tag,text,title,tools,when} from './ui.js';
 import {activeAreas,canEditAsset,canInArea,placeLabel} from './areas.js';
@@ -104,14 +105,19 @@ function detail(ctx,r){
       can('assets.edit')&&r.active&&primary('asset.new',bulk(r)?'登记批次':'登记实物',r.id))};
 }
 
-function matches(ctx,r){
-  const {d,s}=ctx;
+function available(d,r,key){
+  switch(key){
+    case 'empty':return !r.assets.some(a=>a.available);
+    case 'pending':return r.type==='machine'&&!intendedModel(d,r);
+    case 'system':return intendedModel(d,r)?.builtin;
+    case 'company':{const m=intendedModel(d,r);return m&&!m.builtin;}
+    case 'engineering':return valid(r).length>0;
+    case 'missing':return !valid(r).length;
+    default:return r.assets.some(a=>a.state===key);
+  }
+}
+function matches({d,s},r){
   const m=intendedModel(d,r);
-  const key=s.availability;
-  const states={empty:!r.assets.some(a=>a.available),pending:r.type==='machine'&&!m,
-    system:m?.builtin,company:m&&!m.builtin,engineering:valid(r).length,missing:!valid(r).length};
-  if(key&&!(key in states?states[key]:r.assets.some(a=>a.state===key)))return false;
-  if(s.filter&&r.type!==s.filter)return false;
   return match(s.q,r.code,r.name,r.brand,r.specification,m?.name,m?.code,
     ...r.models.flatMap(v=>[v.fileName,v.version,v.target,v.source]),
     ...r.assets.flatMap(a=>[a.code,a.source,a.location,placeLabel(d,a),lookup(d.stations,a.stationId)?.code]));
@@ -158,20 +164,27 @@ export function resources(ctx){
   if(s.resourceTab==='engineering'&&can('models.read'))return catalog(ctx);
   if(s.resourceTab==='models'&&can('models.read'))return modelLibrary(ctx);
   const pool=resourcesAt(d,s.areaFilter);
-  const results=pool.filter(r=>matches(ctx,r));
-  const rows=results.map(r=>ledgerRow(ctx,r));
+  const found=s.q.trim()?pool.filter(r=>matches(ctx,r)):pool;
+  const results=found.filter(r=>(!s.filter||r.type===s.filter)&&(!s.availability||available(d,r,s.availability)));
+  const shortcuts=[['','全部',found.length],['machine','制造设备',found.filter(r=>r.type==='machine').length],
+    ['inUse','领用中',found.filter(r=>r.assets.some(a=>a.state==='inUse')).length],
+    ['unconfirmed','待校准',found.filter(r=>r.assets.some(a=>a.state==='unconfirmed')).length],
+    ['empty','无可用',found.filter(r=>!r.assets.some(a=>a.available)).length]];
+  const active=s.filter&&s.availability?null:s.filter||s.availability||'';
+  const page=pageOf(ctx,results,r=>r.id,{name:'resources'});
+  const rows=page.items.map(r=>ledgerRow(ctx,r));
   const assets=results.flatMap(r=>r.assets),read=can('models.read');
   const stats=`${results.length} 个规格 · ${assets.length} 项实物与批次 · ${assets.filter(a=>a.state==='inUse').length} 项领用中`;
   const categories=[['','全部类别'],...Object.entries(resourceTypes)];
   if(read)categories.push(['facilities','辅助设施与外观']);
   const statuses=[['','全部状态'],['available','有可用'],['inUse','领用中'],['unconfirmed','待校准'],['empty','无可用']];
   if(read)statuses.push(['pending','外观待选择'],['system','系统预置'],['company','企业外观'],['engineering','已有工程模型'],['missing','未上传工程模型']);
-  const body=title('layers','制造资源库',stats,bar(can('resources.edit')&&can('assets.edit')&&d.factory.factoryWide&&btn('directory.import','批量登记','resources','layers'),can('resources.edit')&&primary('resource.save','新增规格')))+
+  const body=page.wrap(title('layers','制造资源库',stats,bar(read&&btn('resource-tab','工程文件检索与取件','engineering','download','ui-link'),can('resources.edit')&&can('assets.edit')&&d.factory.factoryWide&&btn('directory.import','批量登记','resources','layers'),can('resources.edit')&&primary('resource.save','新增规格')))+
     tools(find(s.q,'搜索规格、实物编号、工位或文件'),locationFilter(d,s),filter('资源类别',categories,s.filter),
       catalogFilter('availability','可用情况',statuses,s.availability))+
+    quickFilters('按规格筛选',shortcuts,active),
     table(['名称 / 编号','分类','实物 / 位置',...(read?['工程模型','三维外观']:[])],rows,s.id,'暂无符合条件的资源',
-      d.resources.length?'可更换搜索词或筛选条件。':'先建规格，再登记该规格下的实物或材料批次。').replace('fx-records','fx-records rs-ledger')+
-    `<div class="rs-count"><span>共 ${rows.length} 个规格</span>${read?btn('resource-tab','工程文件检索与取件','engineering','download','ui-link'):''}</div>`;
+      d.resources.length?'可更换搜索词或筛选条件。':'先建规格，再登记该规格下的实物或材料批次。').replace('fx-records','fx-records rs-ledger'));
   const r=lookup(pool,s.id);
   return {body,drawer:r?detail(ctx,r):null};
 }

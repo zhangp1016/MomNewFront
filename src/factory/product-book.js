@@ -1,7 +1,8 @@
 import {planSummary,planText} from './inspection.js';
 import {canForSteps} from './areas.js';
 import {bar,btn,data,esc,fields,fileInput,filesHtml,fileTypes,listOptions,filter,find,group,hint,input,items,link,lookup,match,note,primary,row,select,stateTag,tag,tools,when} from './ui.js';
-import {book,grid,panel,strip} from './book.js';
+import {book,grid,pagedPanels,panel,strip} from './book.js';
+import {pageOf} from './list-pages.js';
 import {archiveView} from './archive-view.js';
 import {lockedRoute,opCode,requiredGaps,scopeFiles} from './archive-data.js';
 import {lotProgress,stationPanel} from './program-history.js';
@@ -16,7 +17,7 @@ export function receiptBook(ctx){
   const pending=r=>['pending','conflict'].includes(r.state);
   const receipts=d.receipts.filter(r=>match(s.q,r.customer,r.drawingNo,r.file.version,r.file.name,r.file.sha256)&&
     (!s.filter?pending(r):s.filter==='all'||s.filter===r.state));
-  const cards=receipts.map(r=>{
+  const card=r=>{
     const conflict=r.state==='conflict';
     const choices=matches(d,r);
     const decision=r.events.at(-1);
@@ -34,11 +35,10 @@ export function receiptBook(ctx){
         row('处理记录',decision.actor+' · '+when(decision.at))+hint(decision.note)+
         (decision.productId?row('归档版次',decision.version)+bar(link('product-book','查看产品档案',decision.productId)):'')),
       tag(receiptStates[r.state],conflict?'danger':pending(r)?'warn':'neutral'));
-  });
+  };
   return book(s,'drawing','来图收件箱',d.receipts.filter(pending).length+' 份待处理 · 原件按客户、图号和版次管理',
     bar(can('drawings.receive')&&primary('drawing.upload','接收来图')),[
-      ['receipts','来图',()=>tools(find(s.q,'搜索客户、图号、文件或校验值'),filter('来图状态',[['','待处理'],...Object.entries(receiptStates),['all','全部来图']],s.filter))+
-        (cards.length?grid(...cards):hint('当前范围暂无来图。'))]]);
+      ['receipts','来图',()=>pagedPanels(ctx,receipts,card,hint('当前范围暂无来图。'),tools(find(s.q,'搜索客户、图号、文件或校验值'),filter('来图状态',[['','待处理'],...Object.entries(receiptStates),['all','全部来图']],s.filter)))]]);
 }
 export function drawingForm({d},kind,id,extra){
   if(kind==='drawing.upload')return fields('接收客户来图',kind,
@@ -210,13 +210,14 @@ export function approvalBook(ctx,versions,versionCard){
   const queue=key=>versions.filter(v=>key==='all'||key==='pending'&&['submitted','approved','returned'].includes(v.state)||key===v.state);
   const body=key=>{
     const choices=queue(key).filter(v=>match(s.q,v.productName,lookup(d.products,v.productId)?.code,v.version,v.drawing));
-    const v=lookup(choices,s.reviewId)||choices[0];
-    return tools(find(s.q,'搜索产品、图版或工艺版本'))+(v?`<div class="fx-approval">
-      <div class="fx-queue">${choices.map(item=>`<button data-do="review-version" data-id="${esc(item.id)}" aria-pressed="${v.id===item.id}">
+    const page=pageOf(ctx,choices,item=>item.id,{signature:JSON.stringify([s.q,key])});
+    const v=lookup(page.items,s.reviewId)||page.items[0];
+    return page.wrap(tools(find(s.q,'搜索产品、图版或工艺版本')),v?`<div class="fx-approval">
+      <div class="fx-queue">${page.items.map(item=>`<button data-list-row data-do="review-version" data-id="${esc(item.id)}" aria-pressed="${v.id===item.id}">
         <b>${esc(item.productName)}</b>${stateTag(item.state)}<small>${esc(lookup(d.products,item.productId)?.code)} · 工艺 ${esc(item.version)} · 图版 ${esc(item.drawing)}</small></button>`).join('')}</div>
       <div>${panel('product',v.productName,versionCard(ctx,v),link('product-book','查阅该版资料',v.productId,'version:'+v.id))+
         panel('process','版本差异',comparison(ctx,versions.filter(a=>a.productId===v.productId),v))+
-        panel('layers','未交批次',impact(ctx,lookup(d.products,v.productId)))}</div></div>`:hint('当前队列没有符合条件的工艺版本。'));
+        panel('layers','未交批次',impact(ctx,lookup(d.products,v.productId)))}</div></div>`:'<div class="lp-items">'+hint('当前队列没有符合条件的工艺版本。')+'</div>');
   };
   return book(s,'process','工艺审批工作台','按工艺版次查看图纸、工序、资源和发布影响','',
     [['pending','待处理'],['submitted','待审核'],['approved','待发布'],['returned','已退回'],['all','全部版本']].map(([key,name])=>[key,name+' '+queue(key).length,()=>body(key)]));

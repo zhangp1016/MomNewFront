@@ -46,6 +46,9 @@ import {filterManager,manageCategories,setCategoryOptions} from './product-direc
 import {pickProduct,checkCustomers} from './product-picker.js';
 import './products.css';
 import './archive.css';
+import './list-windows.css';
+import {createAuditBrowser} from './audit-source.js';
+import {createListWindows} from './list-windows.js';
 import {confirmation} from './confirmation.js';
 import {account,readWorkspace as workspace,request,revision,commit,download,logout,ServiceError,terminal,saveTerminal,restoreBusiness} from './api.js';
 import {homeArea,restoreArea,rememberArea,canInArea,areaForm,settings,terminalStations} from './areas.js';
@@ -195,6 +198,8 @@ export async function mountFactory(){
     <dialog class="fx-modal" aria-labelledby="fx-form-title"></dialog>`;
   const main=$('.fx-main'),drawer=$('.fx-drawer'),dialog=$('.fx-modal'),top=$('.fx-top');
   const catalog=createProductBrowser({ctx,main,render,handle,toast,showForm});
+  const lists=createListWindows({ctx,main,drawer,render});
+  const auditBrowser=createAuditBrowser({render,handle});
   const menus=headerMenus(app);
   const frame=$('.fx-workarea'),overview=$('.workshop-info'),bottom=$('.bottom');
   const studio=createStudio({ctx,scene,toast,onStart:()=>{feed.expire();feed.sync();},onExit:()=>{
@@ -326,8 +331,10 @@ export async function mountFactory(){
     const isWorld=s.view==='workshop';
     document.body.dataset.page=isWorld?'workshop':s.view==='monitor'?'monitor':'factory';
     header();
+    lists.preserveFocus();lists.begin();
     catalog.sync();
-    const view=views[s.view](deviceCtx());
+    const context={...deviceCtx(),lists};
+    const view=views[s.view]({...context,auditPage:auditBrowser.sync(context)});
     const source=d;
     const pending=loadPage(ctx(),view.info?.task?.id||s.taskId,
       body=>request(sitePath(p)+'/operations/page',{method:'POST',person:p,body,signal:lifetime.signal}),
@@ -392,10 +399,10 @@ export async function mountFactory(){
     bottom.innerHTML=view.toolbar||'';
     main.scrollTop=reset?0:previous;
     catalog.restore();
+    lists.bind();
     const scroller=main.querySelector('.cockpit-scroll');
     if(scroller){
-      scroller.scrollLeft=reset?0:left;
-      scroller.querySelector('.cockpit-card[data-selected=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(!scroller.classList.contains('lp-window'))scroller.scrollLeft=reset?0:left;
       scroller.onscroll=()=>updateSteps(main,scroller);updateSteps(main,scroller);
     }
     scene.sync(ctx());
@@ -412,7 +419,10 @@ export async function mountFactory(){
   }
   function openTab(id){
     const saved=pageFilters.get(id)||{};
-    if(id==='products')return go(id,'','',{catalog:{...s.catalog,selected:[]}});
+    if(id==='products'){
+      s.catalog.selected=[];
+      return go(id,'','',{catalog:s.catalog});
+    }
     return go(id,'',id==='tasks'?taskDefault(d):'',saved);
   }
   function go(view,id='',filter='',extra={}){
@@ -441,6 +451,10 @@ export async function mountFactory(){
     const collection=({workshop:'stations',monitor:'stations',quality:'orders',staff:'people',audit:'changes',settings:'areas'})[view]||view;
     if(!Object.hasOwn(views,view)||!d[collection]||(view==='settings'&&!can('workshop.edit')))return toast('当前账号没有该页面的查看权限。',true);
     if(id&&!(view==='products'&&d.productCatalog?.compact)&&!lookup(viewRecords(view,collection,extra),id))return toast('当前记录超出授权范围或已发生变更。',true);
+    if(view==='orders'&&id&&!extra.orders){
+      // A linked order may be outside the current search or KPI filter.
+      s.orders={...orderDefaults(),orderView:s.orders.orderView,orderSort:s.orders.orderSort};
+    }
     if(view==='products'&&!extra.catalog)s.catalog={...catalogDefaults(),state:filter||'all'};
     Object.assign(s,{view,id,q:'',areaFilter:'',taskStation:'',taskId:'',returnTo:null,origin:null,displayOpen:false,resourceTab:'stock',full:'',sub:'',routeBatch:'',workFilter:'',bookBack:null,
       category:'',archive:null,reviewId:'',compareTo:'',compareFrom:'',availability:'',selection:[],reveal:'',filter:id&&['tasks','transfers','quality'].includes(view)?'all':filter,...extra});
@@ -470,7 +484,7 @@ export async function mountFactory(){
     }
     go(view,id,'',back.state);
     main.scrollTop=back.top;
-    main.querySelector('.cockpit-scroll')?.scrollTo(back.left||0,0);
+    main.querySelector('.cockpit-scroll:not(.lp-window)')?.scrollTo(back.left||0,0);
     drawer.querySelector('.fx-scroll')?.scrollTo(0,back.scroll||0);
   }
   function openRecord(target,id,extra={}){
@@ -497,7 +511,7 @@ export async function mountFactory(){
     const before=s.bookBack||{full:'',sub:'',bookBack:null};
     Object.assign(s,before);
     render(true);main.scrollTop=before.top||0;
-    main.querySelector('.cockpit-scroll')?.scrollTo(before.left||0,0);
+    main.querySelector('.cockpit-scroll:not(.lp-window)')?.scrollTo(before.left||0,0);
   }
   async function fromEquipment(target,id){
     if(!['workshop','monitor'].includes(s.view)||!s.id)return openRecord(target,id);
@@ -526,7 +540,7 @@ export async function mountFactory(){
   }
   function loseSession(){
     if(lifetime.signal.aborted)return;
-    lifetime.abort();
+    lifetime.abort();lists.destroy();auditBrowser.cancel();
     feed.stop();
     stopPreviews?.();stopSignals?.();
     document.querySelectorAll('dialog.ai-settings,dialog.fx-preview,dialog.pc-picker,dialog.fx-key,dialog.fx-playback,dialog.rs-editor,dialog.mc-diagnostics,dialog.mc-board').forEach(el=>el.close());
@@ -800,6 +814,7 @@ export async function mountFactory(){
   function cockpit(action,id){
     const opts=s.orders;
     if(action==='order'){s.id=id;render();drawer.querySelector('.fx-scroll').scrollTop=0;return;}
+    if(['order-metric','clear-order-filters'].includes(action))s.id='';
     if(action==='order-metric')opts.metric=opts.metric===id?'all':id;
     if(action==='order-view')opts.orderView=id;
     if(action==='order-date')opts.offset=id==='today'?0:opts.offset+(id==='prev'?-7:7);
@@ -828,9 +843,21 @@ export async function mountFactory(){
       if(action==='work-area'||action==='account')return menus.toggle(el);
       menus.close();
       if(action==='assistant-settings'&&!training)return assistantSettings({context:assistantContext,capabilities,resetSession:loseSession,toast});
-      if(action==='ops-page'&&s.paging){s.paging.page=Number(id);s.id='';render(true);return;}
+      if(el.hasAttribute('data-list-move'))return lists.turn(id,el);
+      if(action==='list-lane')return lists.more(id);
+      if(action==='list-record')return lists.step(Number(id));
+      if(action==='list-filter'){
+        if(s.view==='resources'){
+          s.filter=id==='machine'?id:'';
+          s.availability=['unconfirmed','inUse','empty'].includes(id)?id:'';
+        }else s.filter=id;
+        s.id='';keepFilters();render();
+        main.querySelector('.lp-chips [aria-pressed=true]')?.focus({preventScroll:true});
+        return;
+      }
       if(action.startsWith('pc-'))return catalog.click(action,id);
       if(action==='pick-product')return pickProduct(ctx(),el,handle);
+      if(action==='retry-audit'){auditBrowser.cancel();render();return;}
       if(s.view==='audit'&&action==='assistant-hide'){delete d.modelUsage;render();return;}
       if(s.view==='audit'&&action==='assistant-usage'&&can('audit.read')){
         const source=d;
@@ -895,6 +922,7 @@ export async function mountFactory(){
       if(action==='book-close')return closeBook();
       if(action==='book-tab'){
         if(s.full==='product'&&id==='production'&&s.archive?.mode==='all')s.archive=newArchive(s.id,s.archive.basis);
+        if(s.full==='approval')s.reviewId=s.compareFrom='';
         s.sub=id;render(true);
         const tab=main.querySelector('.fx-book-tabs [aria-pressed=true]');
         tab?.focus({preventScroll:true});tab?.scrollIntoView({block:'nearest',inline:'nearest'});return;
@@ -1001,7 +1029,9 @@ export async function mountFactory(){
         return;
       }
       if(action==='resource-tab'){
-        Object.assign(s,{resourceTab:id,id:'',q:'',filter:'',areaFilter:'',modelTarget:'',modelPurpose:'',modelFormat:'',modelState:'',availability:'',selection:[]});
+        if(id!=='stock')keepFilters();
+        Object.assign(s,{resourceTab:id,id:'',q:'',filter:'',areaFilter:'',modelTarget:'',modelPurpose:'',modelFormat:'',modelState:'',availability:'',selection:[]},
+          id==='stock'?pageFilters.get('resources'):null);
         render(true);return;
       }
       if(action==='model-select'){
@@ -1067,8 +1097,11 @@ export async function mountFactory(){
       if(editor.install)updateInstallation(d,el.form,editor.install);
       return;
     }
+    if(el.matches('[data-list-size]'))return lists.setSize(el.value);
+    if(el.matches('[data-list-page]'))return lists.turn(el.value,el);
     if(el.matches('[data-pc-filter],[data-pc-check],[data-pc-page]'))return catalog.change(el);
     if(el.matches('[data-book-page]')){
+      if(s.full==='approval')s.reviewId=s.compareFrom='';
       s.sub=el.value;render(true);main.querySelector('[data-book-page]')?.focus({preventScroll:true});return;
     }
     if(el.matches('[data-layer]')){
@@ -1099,7 +1132,10 @@ export async function mountFactory(){
     else if(el.matches('[data-area-filter]')){s.areaFilter=el.value;s.taskStation='';}
     else if(el.matches('[data-station-filter]'))s.taskStation=el.value;
     else if(el.matches('[data-filter]')){
-      if(s.view==='resources'&&el.value==='facilities')return go('resources','','fixtures',{resourceTab:'models'});
+      if(s.view==='resources'&&el.value==='facilities'){
+        keepFilters();
+        return go('resources','','fixtures',{resourceTab:'models'});
+      }
       s.filter=el.value;
     }
     else return;
@@ -1124,7 +1160,10 @@ export async function mountFactory(){
       return;
     }
     if(!event.target.matches('[data-search]')||event.isComposing)return;
-    s.q=event.target.value;
+    if(s.view==='orders'&&!s.full)s.orders.query=event.target.value;
+    else s.q=event.target.value;
+    if(!s.full)s.id='';
+    if(s.full==='approval')s.reviewId=s.compareFrom='';
     keepFilters();
     const cursor=event.target.selectionStart;
     render();
@@ -1134,6 +1173,9 @@ export async function mountFactory(){
   app.addEventListener('compositionend',search);
   document.addEventListener('keydown',e=>{
     if(studio.active)return;
+    if(e.target.matches?.('[data-list-page]')&&e.key==='Enter'){
+      e.preventDefault();lists.turn(e.target.value,e.target);return;
+    }
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!e.isComposing&&!busy&&!$('dialog[open]')){
       e.preventDefault();
       menus.close();
@@ -1141,7 +1183,7 @@ export async function mountFactory(){
       return;
     }
     if(e.key==='Escape'&&!$('dialog[open]')){
-      if(menus.escape())return;
+      if(menus.escape()||lists.dismissTools())return;
       if(s.full)return closeBook();
       if(s.view==='monitor'&&panorama.escape())return;
       if(s.view==='monitor')return go('workshop',s.id,'',{taskId:s.taskId,monitor:null,origin:s.origin,routeBatch:s.routeBatch});

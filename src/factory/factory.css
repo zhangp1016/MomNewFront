@@ -231,15 +231,6 @@
   .fx-drawer>header { padding:12px; }
   .fx-drawer .fx-tag { font-size:11px; }
   .fx #orders .page-title { flex-wrap:wrap; }
-  .fx-main>.fx-records { padding:0 12px 12px!important; }
-  .fx-main .fx-records table,.fx-records tbody { display:block; width:100%; min-width:0; }
-  .fx-records thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  .fx-records tr[data-do] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); position:relative;
-    border:1px solid var(--panel-rule); border-radius:10px; margin-bottom:10px; padding:12px; gap:10px 12px; }
-  .fx-main .fx-records table td { padding:0; border:none; min-width:0; width:auto; white-space:normal; overflow-wrap:anywhere; font-size:13px; }
-  .fx-main .fx-records td:first-child { grid-column:1/-1; padding:0 65px 10px 0; border-bottom:1px solid var(--panel-rule); font-size:15px; }
-  .fx-records td[data-label]:not(:first-child)::before { content:attr(data-label); display:block; color:var(--muted); font-size:12px; margin-bottom:3px; }
-  .fx-main .fx-records td:last-child { position:absolute; right:10px; top:10px; }
   .fx-tools { flex-wrap:wrap; }
   .fx-tools .fx-find { flex-basis:100%; }
   .fx-tools select { max-width:100%; }
@@ -272,12 +263,6 @@
   .fx-due { padding:12px; }
 }
 
-.fx-page-nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:13px;padding:3px 0}
-.fx-page-nav button{min-height:32px;padding-inline:6px}
-.fx-page-nav button:disabled{opacity:.45;cursor:default}
-.fx-page-nav b{font-variant-numeric:tabular-nums}
-.cockpit-results .fx-page-nav{margin-left:auto}
-@media (max-width:760px){.fx-page-nav{gap:6px;justify-content:center}.cockpit-results:has(.fx-page-nav){flex-wrap:wrap;height:auto}}
 
 .fx-login .fx-trial-entry{justify-self:center;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 .fx-trial-tag{display:inline-block;letter-spacing:0;line-height:1.45;font-weight:650;font-size:12px;color:#795112;background:#fff0cd;border-radius:5px;padding:2px 6px}
