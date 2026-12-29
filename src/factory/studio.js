@@ -1,16 +1,20 @@
-import {esc,icon,lookup} from './ui.js';
+import {newUuid} from './uuid.js';
+import {esc,icon,lookup,listOptions} from './ui.js';
 import {activeAreas,canInArea} from './areas.js';
 import {buildPlan,canDesign,deviceKind,draftPlan,freePosition,modelOf,newElement,planCommand,point,problems,restorePlan,roomPlan,round} from './floor-plan.js';
 import {inspector,palette,tool,toolbar,viewportTools} from './studio-panels.js';
-import {binding} from './station-data.js';
+import {binding,machines} from './station-data.js';
+import {cardPreviews} from './appearance-preview.js';
+import {cancelPlacement,dropStation,equipmentRows,placementAreas,setDraftProfile,stationModels,stationTemplates,targetKey,targetPlacement,vacantStations} from './layout-resources.js';
+import {allowsShape,confirmation,equipmentOptions,machineType,manualStation,matchingProfiles,presetOf,suggestedType} from './type-data.js';
 import {installationStatus} from './installation.js';
 import {planMap} from './workshop.js';
 
 const narrow=()=>matchMedia('(max-width: 960px)').matches;
-const transferType='application/x-minimom-model';
+const transferType='application/x-minimom-resource';
 
 // Keep the panel containers stable so Three.js can frame the usable viewport.
-export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,onMaintain,toast}){
+export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,onResources,onMaintain,toast}){
   const root=document.createElement('section');
   root.className='fx-studio';root.hidden=true;
   root.setAttribute('aria-label','车间布局');
@@ -28,6 +32,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
   const $=sel=>root.querySelector(sel);
   const head=$('.st-bar'),library=$('#model-library'),side=$('#layout-editor'),map=$('.st-map'),footer=$('.st-footer');
   const world=document.querySelector('#world'),dialog=$('dialog');
+  const previewCards=cardPreviews();
   let state=null,saving=false,retry,drag;
   const d=()=>ctx().d;
   const selected=()=>state.plan.items.find(i=>i.key===state.selected)||state.inactive.find(i=>i.key===state.selected);
@@ -59,7 +64,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     state={areaId,revision:d().revision,draft,get plan(){return draft.value;},inactive,editable,editing,can:right=>canInArea(ctx(),areaId,right),
       selected:[...items,...inactive].find(i=>i.key===focus)?.key||'',tab:editing&&!items.length&&!inactive.length?'models':'items',
       camera:scene.failed()?'plan':camera||'angle',reset:1,pan:false,snap:state?.snap??true,
-      search:'',historyOpen:false,move,select,fallback};
+      category:'machine',allMachines:false,search:'',historyOpen:false,move,select,fallback};
     document.body.dataset.editing='true';
     document.body.dataset.page='workshop';
     root.hidden=false;root.dataset.pane=narrow()&&state.selected&&!editing?'inspect':'';
@@ -79,7 +84,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     // The scene controller reuses unchanged layout geometry and camera position.
     if(state.camera!=='plan')scene.sync(ctx(),state);
     const target=side.querySelector('[data-install-status]'),item=selected();
-    if(!target||!item?.stationId)return;
+    if(!target||item?.installAssetId||!item?.stationId)return;
     const station=lookup(d().stations,item.stationId);
     target.outerHTML=installationStatus(d(),station,binding(d(),station.id).asset,item.placed);
   }
@@ -93,6 +98,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     state=null;retry=null;drag=null;
     root.hidden=true;delete document.body.dataset.editing;
     head.replaceChildren();side.replaceChildren();library.replaceChildren();map.replaceChildren();
+    previewCards(null);
     onExit(area);
   }
   function discard(fn,target=''){
@@ -148,6 +154,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     side.dataset.key=state.selected;
     head.innerHTML=toolbar(state,activeAreas(payload));
     library.innerHTML=palette(payload,state);
+    previewCards(library,ctx());
     library.querySelector('.st-list').scrollTop=prev;
     if(!keepFields){
       side.innerHTML=inspector(payload,state);
@@ -158,6 +165,8 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
       scratch.innerHTML=inspector(payload,state);
       side.querySelector('.st-validation').replaceWith(scratch.querySelector('.st-validation'));
       side.querySelector('.st-preview b').textContent=selected().code||selected().name;
+      const destination=side.querySelector('[data-install-summary]');
+      if(destination)destination.replaceChildren(...scratch.querySelector('[data-install-summary]').childNodes);
       side.querySelectorAll('.st-maintain button,.st-install button').forEach(b=>{b.disabled=draft.dirty;});
       const locked=side.querySelector('[data-install-locked]');
       if(locked)locked.hidden=!draft.dirty;
@@ -174,6 +183,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     note.dataset.invalid=!!first;
     note.innerHTML=first?`<button type="button" data-pick="${first}">${icon('warning')}${esc(item.code||item.name)} · ${esc(state.errors.get(first))} (${state.errors.size})</button>`:
       `<span>${plan.room.width} × ${plan.room.depth} m</span> <span>${state.snap?'0.5 m 吸附':'0.1 m 微调'}</span>`+
+      (plan.items.some(i=>i.installAssetId)?'<span>待安装 '+plan.items.filter(i=>i.installAssetId).length+' 台</span>':'')+
       (selected()?.placed?`<span>${esc(selected().code||selected().name)} · ${selected().x}, ${selected().z} · ${selected().angle}°</span>`:'');
     root.dataset.modified=draft.dirty;
     scene.sync(ctx(),state);
@@ -190,13 +200,100 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     root.dataset.pane='';
     if(reuse){state.tab='items';draw();}
   }
+  function atLimit(device){
+    return state.plan.items.filter(i=>i.device===device).length>=(device?200:150);
+  }
   function add(modelId,where,source){
     const model=modelOf(d(),modelId);
-    if(!model?.active)return;
-    const device=deviceKind(model.type);
-    if(state.plan.items.filter(i=>i.device===device).length>=(device?200:150))
-      return toast('已达当前车间元素数量上限。',true);
-    place(newElement(d(),state.plan,model,crypto.randomUUID(),source,state.areaId),where);
+    if(!model?.active||deviceKind(model.type))return;
+    if(atLimit(false))return toast('已达当前车间设施数量上限。',true);
+    place(newElement(d(),state.plan,model,newUuid(),source,state.areaId),where);
+  }
+  function addStation(key,where,source){
+    const {model,slot,label}=stationTemplates(d()).find(t=>t.key===key)||{};
+    if(!model)return toast('工位类型不可用，请刷新后重试。',true);
+    if(atLimit(true))return toast('已达当前车间工位数量上限。',true);
+    const item=newElement(d(),state.plan,model,newUuid(),source,state.areaId,slot);
+    if(!slot)item.name=label.replace(/^预留/,'');
+    if(!manualStation(model))item.reserved=true;
+    place(item,where);
+  }
+  function confirmType(row,where){
+    const prompt=document.createElement('dialog');
+    const options=equipmentOptions(d()).filter(([key])=>{
+      const family=machineType(d(),key)?.family||key;
+      return (!row.intended||row.intended.type===family&&allowsShape(key,row.intended))&&
+        (!d().typeCatalog||matchingProfiles(d(),key).length);
+    });
+    if(!options.length)return toast('请先到资源库核对设备外观和匹配规则。',true);
+    const suggested=suggestedType(d(),row.spec,row.model?.type);
+    prompt.className='st-dialog fx-modal';
+    prompt.setAttribute('aria-label','确认设备类型');
+    prompt.innerHTML=`<form method="dialog"><header>${icon('machine')}<h2>确认设备类型</h2></header>
+      <p>${esc(row.spec.name)} · ${esc(row.spec.code)} 尚未确认设备类型。保存布局后，所选类型会写入设备规格，供同规格设备共用。${row.intended?'':'未配置外观时沿用类型推荐。'}</p>
+      <label class="fx-field"><span>设备类型</span><select required>${listOptions([['','请选择设备类型'],...options],suggested||'')}</select></label>
+      <footer><button class="ui-secondary" value="cancel" formnovalidate>取消</button>
+      <button class="ui-primary" value="add">确认摆放</button></footer></form>`;
+    root.append(prompt);
+    const active=state;
+    prompt.onclose=()=>{
+      const model=prompt.querySelector('select').value;
+      prompt.remove();
+      if(state===active&&prompt.returnValue==='add')action(()=>addEquipment(row.asset.id,where,model));
+    };
+    prompt.showModal();
+  }
+  function addEquipment(assetId,where,chosen){
+    const row=equipmentRows(d(),state).find(r=>r.asset.id===assetId);
+    if(!row?.action)return toast(row?.status||'此设备已不可用，请刷新后重试。',true);
+    if(row.action==='locate'||row.action==='place'){
+      pick(row.item.key,row.action==='place'?where:null);
+      if(narrow()&&row.action==='locate')root.dataset.pane='inspect';
+      return;
+    }
+    if(!row.key&&!chosen)return confirmType(row,where);
+    const key=row.key||chosen;
+    const type=machineType(d(),key)?.family||key;
+    const model=row.intended||presetOf(d(),key,{assigned:true})||stationModels(d()).find(m=>m.type===type);
+    if(!model?.active||!deviceKind(model.type)||model.type!==type||chosen&&chosen!==key||!allowsShape(key,model))
+      return toast('请先到设备规格核对设备类型与外观。',true);
+    const slot=matchingProfiles(d(),key)[0];
+    if(d().typeCatalog&&!slot)return toast('当前设备没有匹配的工位类型，请先在资源库配置。',true);
+    const target=where&&dropStation(d(),state.plan,model.id,where,key);
+    if(!target&&atLimit(true))return toast('工位数量已达上限，请拖到同类型的空工位。',true);
+    const item=newElement(d(),state.plan,model,newUuid(),null,state.areaId,slot);
+    Object.assign(item,{installAssetId:assetId,equipmentTypeId:key,autoCode:item.code,autoName:item.name});
+    if(!row.spec.stationType)Object.assign(item,confirmation(d(),key));
+    const pos=where&&!target?point(state.plan,...where,state.snap):freePosition(d(),state.plan,item);
+    const vacant=!pos&&(target||vacantStations(d(),state.plan,model.id,key).find(i=>i.placed));
+    if(!pos&&!vacant)return toast('没有足够的空位，请调整车间尺寸或手动拖放。',true);
+    Object.assign(item,pos||{x:vacant.x,z:vacant.z});
+    const destination=target||vacant;
+    root.dataset.right='';
+    root.dataset.pane=narrow()?'inspect':'';
+    change(next=>{
+      next.items.push(item);
+      state.selected=destination?targetPlacement(d(),next,item.key,targetKey(destination)):item.key;
+    });
+    if(destination)toast('已选中空工位 '+destination.code+'，保存布局后安装。');
+  }
+  function openAsset(assetId,areaId,confirmedType){
+    const entry=machines(d()).find(({asset})=>asset.id===assetId);
+    const rooms=entry&&placementAreas(ctx(),entry.asset);
+    const area=rooms?.find(a=>a.id===areaId)||(!areaId&&rooms?.length===1&&rooms[0]);
+    if(!area)return toast('请核对可摆放的车间或设备状态。',true);
+    start(area.id,'','',true);
+    state.tab='models';
+    state.category='machine';
+    draw();
+    addEquipment(assetId,null,confirmedType);
+  }
+  function insert({assetKey,stationKey,modelKey,pick:id},where){
+    if(id)return pick(id,where);
+    if(!state.editing||state.preview)return;
+    if(assetKey)return addEquipment(assetKey,where);
+    if(stationKey)return addStation(stationKey,where);
+    if(modelKey)return add(modelKey,where);
   }
   function pick(key,where){
     if(!state.editing||state.inactive.some(i=>i.key===key))return select(key);
@@ -218,8 +315,9 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     if(!state||saving||!state.draft.dirty)return;
     if(state.errors.size)return toast('请先处理标红的布局问题。',true);
     const command=planCommand(state.areaId,state.plan);
+    const count=command.stations.filter(p=>p.installAssetId).length;
     const token=JSON.stringify(command);
-    if(retry?.token!==token)retry={token,id:crypto.randomUUID()};
+    if(retry?.token!==token)retry={token,id:newUuid()};
     saving=true;root.inert=true;world.inert=true;
     const saveButton=head.querySelector('[data-tool=save]');
     saveButton.disabled=true;saveButton.textContent='保存中…';
@@ -229,11 +327,11 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
       const item=selected();
       const focus=item?.device?d().stations.find(s=>s.code===item.code&&s.areaId===state.areaId)?.id:item?.key;
       start(state.areaId,focus,state.camera);
-      toast('布局已保存 · 修订 '+saved.revision);
+      toast('布局已保存 · 修订 '+saved.revision+(count?' · 已安装 '+count+' 台设备':''));
       return true;
     }catch(error){
       draw();
-      toast(error.code==='revision_conflict'?'工位、布局或模型已变更。草稿仍在，取消编辑后可刷新数据。':error.message,true);
+      toast(error.code==='revision_conflict'?'工位、布局或设备资料已变更。草稿仍在，取消编辑后可刷新数据。':error.message,true);
     }finally{
       saving=false;root.inert=false;world.inert=false;
     }
@@ -288,18 +386,29 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
       }
       state.selected='';state.historyOpen=false;
     }
-    if(key==='models'||key==='items'){state.tab=key;state.search='';root.dataset.right='';}
+    if(key==='stock')return discard(()=>{exit();onResources();},'资源库');
+    if(['models','items','machine','facilities','stations','available','all-machines'].includes(key)){
+      library.querySelector('.st-list').scrollTop=0;
+      if(key==='models'||key==='items'){state.tab=key;state.search='';root.dataset.right='';}
+      else if(key==='available'||key==='all-machines')state.allMachines=key==='all-machines';
+      else{state.category=key;state.search='';}
+    }
     if(key==='history'){state.historyOpen=!state.historyOpen;root.dataset.right='';if(narrow())root.dataset.pane='inspect';}
     if(key==='restore')return restore(el.dataset.revision);
     if(key==='remove'&&item?.placed){
       change(plan=>{
-        if(item.stationId)plan.items.find(i=>i.key===item.key).placed=false;
+        if(item.installAssetId)cancelPlacement(plan,plan.items.find(i=>i.key===item.key));
+        else if(item.stationId)plan.items.find(i=>i.key===item.key).placed=false;
         else plan.items=plan.items.filter(i=>i.key!==item.key);
       },'');
       root.dataset.pane='';
       return;
     }
-    if(key==='copy'&&item?.placed)return add(item.modelId,null,item);
+    if(key==='copy'&&item?.placed){
+      if(!item.device)return add(item.modelId,null,item);
+      const model=stationModels(d()).find(m=>m.type===modelOf(d(),item.modelId)?.type);
+      return addStation(item.stationProfileId||model?.id,null,item);
+    }
     if(key==='left'||key==='right')return modify(i=>{i.angle=(i.angle+(key==='left'?15:-15))%360;});
     if(key==='free'&&item)return place(item,null,true);
     if(key==='wall')return change(({room})=>{
@@ -310,16 +419,23 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     if(key==='reset'){state.pan=false;state.reset++;if(!state.editing)state.selected='';}
     if(key==='pan')state.pan=!state.pan;
     if(key==='snap')state.snap=!state.snap;
-    if(key==='undo'||key==='redo'){state.draft[key]();state.historyOpen=false;}
+    if(key==='undo'||key==='redo'){
+      state.draft[key]();state.historyOpen=false;
+      // The pending machine may have moved from a new station to an existing one.
+      if(item?.installAssetId){
+        const same=state.plan.items.find(i=>i.installAssetId===item.installAssetId);
+        if(same)state.selected=same.key;
+      }
+    }
     draw();
   }
 
   root.addEventListener('click',event=>{
     if(!state||saving)return;
-    const el=event.target.closest('[data-tool],[data-pick],[data-model-key]');
+    const el=event.target.closest('[data-tool],[data-pick],[data-model-key],[data-asset-key],[data-station-key]');
     if(!el)return;
-    const {tool:key,pick:id,modelKey}=el.dataset;
-    action(()=>key?run(key,el):modelKey?add(modelKey):pick(id));
+    const key=el.dataset.tool;
+    action(()=>key?run(key,el):insert(el.dataset));
   });
   function updateField(el,typing=false){
     const key=el.dataset.field;
@@ -345,6 +461,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
     state.search=e.target.value;
     const scratch=document.createElement('div');scratch.innerHTML=palette(d(),state);
     library.querySelector('.st-list').replaceWith(scratch.querySelector('.st-list'));
+    previewCards(library,ctx());
   });
   root.addEventListener('focusout',e=>{
     const el=e.target;
@@ -359,6 +476,12 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
   });
   root.addEventListener('change',e=>{
     const el=e.target;
+    if(el.matches('[data-install-target]')&&state?.editing&&!saving){
+      return action(()=>change(next=>{state.selected=targetPlacement(d(),next,state.selected,el.value);}));
+    }
+    if(el.matches('[data-install-profile]')&&state?.editing&&!saving){
+      return action(()=>change(next=>setDraftProfile(d(),next,next.items.find(i=>i.key===state.selected),state.areaId,el.value)));
+    }
     if(el.matches('[data-studio-area]')){
       const target=el.value;
       el.value=state.areaId;
@@ -392,8 +515,7 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
       const xy=locationFor(e);
       if(!xy)return;
       action(()=>{
-        const payload=JSON.parse(e.dataTransfer.getData(transferType));
-        if(payload.modelKey)add(payload.modelKey,xy);else pick(payload.pick,xy);
+        insert(JSON.parse(e.dataTransfer.getData(transferType)),xy);
       });
     });
   }
@@ -460,7 +582,8 @@ export function createStudio({ctx,scene,onStart,onExit,onCancel,onSave,onArea,on
   function closeSession(){
     state=drag=retry=null;
     if(dialog.open)dialog.close();
+    previewCards(null);
     root.remove();
   }
-  return {open,reload,paintSignals,closeSession,get active(){return !!state;},get dirty(){return !!state?.draft.dirty;}};
+  return {open,openAsset,reload,paintSignals,closeSession,get active(){return !!state;},get dirty(){return !!state?.draft.dirty;}};
 }

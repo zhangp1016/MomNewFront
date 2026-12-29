@@ -1,3 +1,4 @@
+import {canMonitor} from './floor-plan.js';
 import {orderImpact,sampleBoundary} from './fulfillment-focus.js';
 import {heading,modelPanel,taskPanel,telemetryPanel} from '../monitor/overview.js';
 import {modelLabel,usesWholeModel} from './appearance-data.js';
@@ -6,6 +7,7 @@ import {trendPanel} from '../monitor/trend.js';
 import {areaName} from './areas.js';
 import {monitorProtocol} from './measurements.js';
 import {eventName} from './orders.js';
+import {firstHint,firstPending} from './first-article.js';
 import {stationInfo,stateOf,workStatus,pauseReason} from './station-data.js';
 import {orderAction,operationOf,runtime,stationSource,taskOptions,missingTask,occupation} from './station-detail.js';
 import {bar,btn,esc,hint,icon,link,lookup,when} from './ui.js';
@@ -18,8 +20,8 @@ export const monitorDefaults=()=>({view:'inspection',tab:'trend',analysis:'trend
 const machine=st=>({value:st.id,id:st.code,name:st.name,kind:st.type,runtime:runtime(st.type==='qc',st)});
 const qcTabs=[stationTabs[0],['program','drawing','随工资料'],['tools','wrench','量具与资源'],stationTabs[1]];
 const taskButton=t=>btn('open-task','查看现场任务',t.id,'external','');
-const issueTitle=t=>t.technicalHold?'技术暂停':t.state==='blocked'?'工序暂停':'检验待判定';
-const issueNote=t=>pauseReason(t)||(t.state==='blocked'?'请核实暂停原因':'请核对检验记录');
+const issueTitle=t=>t.technicalHold?'技术暂停':t.state==='blocked'?'工序暂停':firstPending(t)?workStatus(t):'检验待判定';
+const issueNote=t=>pauseReason(t)||(t.state==='blocked'?'请核实暂停原因':firstPending(t)?firstHint(t):'请核对检验记录');
 const idleLabel=ctx=>ctx.can('tasks.read')?'暂无在制任务':'当前账号无任务查看权限';
 
 function jobOptions(ctx,info,options){
@@ -102,7 +104,7 @@ function offlinePanel(ctx,info){
   return '<aside class="monitor-card monitor-right monitor-manual fx-unlinked" aria-label="工位与任务">'+
     '<h2>'+icon('clipboard')+'工位与任务<small>未联网</small></h2><dl>'+
     '<dt>所在车间</dt><dd>'+esc(areaName(ctx.d,station.areaId))+'</dd><dt>设备实物</dt><dd>'+
-    esc(asset?asset.code+' · '+spec.name:ctx.can('resources.read')?'尚未安装':'—')+'</dd>'+
+    esc(asset?asset.code+' · '+spec.name:'已安装')+'</dd>'+
     (task?'<dt>锁定图版 / 工艺</dt><dd>'+esc(task.drawing+' / '+task.version)+'</dd>':'')+
     (ctx.can('tasks.read')?'<dt>在制与排队</dt><dd>'+work.length+' 项</dd>':'')+
     '</dl>'+queue.slice(0,3).map(t=>btn('open-task',t.batchNo+' · '+t.name,t.id,'tasks','')).join('')+
@@ -124,9 +126,10 @@ function trend(ctx,info,options){
 
 export function monitor(ctx){
   const {s,d,can}=ctx;
-  const stations=d.stations.filter(a=>a.active&&a.areaId===lookup(d.stations,s.id)?.areaId);
-  const station=lookup(stations,s.id);
-  if(!station)return {body:hint('当前工位已停用或不在授权范围内。')+bar(btn('view','返回车间','workshop','undo'))};
+  const station=lookup(d.stations,s.id);
+  if(!station?.active)return {body:hint('当前工位已停用或不在授权范围内。')+bar(btn('view','返回车间','workshop','undo'))};
+  if(!canMonitor(d,station))return {body:hint(station.type==='manual'?'人工作业工位无需设备监控。':'该工位尚未安装设备。')+bar(btn('locate','查看工位',station.id,'undo'))};
+  const stations=d.stations.filter(a=>a.areaId===station.areaId&&canMonitor(d,a));
   const info=stationInfo(ctx,station,s.taskId);
   if(info.missing)return {body:hint(missingTask)+bar(btn('locate','查看当前工位',station.id))};
   const {manual,model}=info;

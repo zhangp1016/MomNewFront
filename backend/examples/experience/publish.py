@@ -118,6 +118,51 @@ def write(bundle, name, data):
     bundle.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=8)
 
 
+def add_part(bundle, p, manifest, writer=None, *, process_only=False):
+    if not process_only:
+        Drawing(p).draw(p)
+    route(p)
+    step_card(p, 1)
+    step_card(p, 2)
+    inspection(p)
+    parent = writer.add_outline_item(p.key + "   " + p.title, len(writer.pages)) if writer else None
+    for key, (_, name) in entries(p, process_only=process_only).items():
+        path = ROOT / p.key / name
+        if key.startswith("nc"):
+            path.write_bytes(listing(p, int(key[-1])))
+        raw = path.read_bytes()
+        if key in NAMES:
+            page = check_pdf(raw, p, key)
+            if writer:
+                writer.add_outline_item(NAMES[key], len(writer.pages), parent=parent)
+                writer.add_page(page)
+        if key == "image":
+            with Image.open(path) as img:
+                assert img.size == (1350, 900) and img.format == "JPEG"
+                img.verify()
+        if key == "model":
+            assert b"MANIFOLD_SOLID_BREP" in raw
+        fn = p.key + "/" + name
+        write(bundle, fn, raw)
+        manifest[fn] = hashlib.sha256(raw).hexdigest()
+    print(p.key, "verified", flush=True)
+
+
+def build_supplement(*, process_only=False):
+    from .expansion_parts import CHANGEOVER, EXTRA_PARTS, REVISED, SUPPLEMENT
+
+    archive, parts = (CHANGEOVER, REVISED) if process_only else (SUPPLEMENT, EXTRA_PARTS)
+    manifest = {}
+    target = ROOT / archive.name
+    with ZipFile(target, "w") as bundle:
+        for p in parts:
+            add_part(bundle, p, manifest, process_only=process_only)
+        write(bundle, "manifest.json", json.dumps(manifest, sort_keys=True, indent=2).encode())
+    open_kit(target, parts=parts, process_only=process_only)
+    archive.write_bytes(target.read_bytes())
+    print(len(manifest), "documents", archive.stat().st_size)
+
+
 def build():
     front()
     writer = PdfWriter()
@@ -129,31 +174,7 @@ def build():
     target = ROOT / "kit.zip"
     with ZipFile(target, "w") as bundle:
         for p in ORDER:
-            Drawing(p).draw(p)
-            route(p)
-            step_card(p, 1)
-            step_card(p, 2)
-            inspection(p)
-            parent = writer.add_outline_item(p.key + "   " + p.title, len(writer.pages))
-            for key, (_, name) in entries(p).items():
-                path = ROOT / p.key / name
-                if key.startswith("nc"):
-                    path.write_bytes(listing(p, int(key[-1])))
-                raw = path.read_bytes()
-                if key in NAMES:
-                    page = check_pdf(raw, p, key)
-                    writer.add_outline_item(NAMES[key], len(writer.pages), parent=parent)
-                    writer.add_page(page)
-                if key == "image":
-                    with Image.open(path) as img:
-                        assert img.size == (1350, 900) and img.format == "JPEG"
-                        img.verify()
-                if key == "model":
-                    assert b"MANIFOLD_SOLID_BREP" in raw
-                fn = p.key + "/" + name
-                write(bundle, fn, raw)
-                manifest[fn] = hashlib.sha256(raw).hexdigest()
-            print(p.key, "verified", flush=True)
+            add_part(bundle, p, manifest, writer)
         write(bundle, "manifest.json", json.dumps(manifest, sort_keys=True, indent=2).encode())
     assert len(writer.pages) == 67
     writer.compress_identical_objects()

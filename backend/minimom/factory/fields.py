@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from sqlalchemy import select
@@ -45,6 +45,7 @@ Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=240, p
 Day = Annotated[str, AfterValidator(valid_day)]
 Password = Annotated[SecretStr, AfterValidator(password)]
 Count = Annotated[int, Field(ge=1, le=10000000)]
+StationKind = Literal["mill", "lathe", "drill", "qc"]
 
 
 def ensure(condition, code: str, status: int = 409):

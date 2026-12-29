@@ -18,9 +18,16 @@ def pose(data, station):
     return next(s for area in data["layouts"] for s in area["stations"] if s["id"] == station)
 
 
-async def machine(admin):
+async def machine(admin, station_type="lathe"):
     return await write(
-        admin, "resource.save", code="001", name="车床", type="machine", unit="台", brand="红星"
+        admin,
+        "resource.save",
+        code="001",
+        name="车床",
+        type="machine",
+        unit="台",
+        brand="红星",
+        **({"stationType": station_type} if station_type else {}),
     )
 
 
@@ -236,14 +243,17 @@ async def test_publish_and_rollback_footprint_file_and_permissions(site):
 async def test_scoped_sync_and_incompatible_install(site):
     _, admin = site
     a, _, sid, other = await two_shops(admin)
-    rid = await machine(admin)
+    rid = await machine(admin, None)
     data = await workspace(admin)
     gantry = shape(data, "gantry")
     await write(admin, "appearance.save", resourceId=rid, modelId=shape(data, "drill"))
-    assert await write(admin, "asset.save", **device(rid, sid), expected=409) == "appearance_type"
+    assert (
+        await write(admin, "asset.save", **device(rid, sid), confirmStationType="mill", expected=409)
+        == "station_type_appearance"
+    )
     assert not (await workspace(admin))["resources"][0]["assets"]
     await write(admin, "appearance.save", resourceId=rid, modelId=shape(data, "mill"))
-    await write(admin, "asset.save", **device(rid, sid))
+    await write(admin, "asset.save", **device(rid, sid), confirmStationType="mill")
     await write(admin, "asset.save", **device(rid, other, "EQ-002"))
     await choose(admin, a)
     assert (
@@ -262,7 +272,7 @@ async def test_scoped_sync_and_incompatible_install(site):
 async def test_other_area_cannot_place_private_model_but_can_preview_shared_spec(site):
     _, admin = site
     a, b, sid, other = await two_shops(admin)
-    rid = await machine(admin)
+    rid = await machine(admin, "mill")
     await write(admin, "asset.save", **device(rid, sid))
     await choose(admin, a)
     await upload(admin, rid, [sid], type="mill")

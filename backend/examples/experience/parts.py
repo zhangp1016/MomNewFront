@@ -25,6 +25,7 @@ class Part:
     slot: tuple = ()  # capsule overall length, width, list of Y ordinates
     drawing: str = "A"
     state: str = "published"
+    process_revision: int = 1
 
     @property
     def family(self):
@@ -40,7 +41,7 @@ class Part:
 
     @property
     def version(self):
-        return self.drawing + ".1"
+        return f"{self.drawing}.{self.process_revision}"
 
     @property
     def length(self):

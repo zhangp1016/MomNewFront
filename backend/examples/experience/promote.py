@@ -51,21 +51,26 @@ def local_settings(path: Path):
     )
 
 
-def fixtures(area, models):
+def fixtures(area, models, *, expanded=False):
     """Use the same wall clearances and central aisle as the standard 24 × 22 m scene."""
     ids = {m.code: m.id for m in models.values() if m.builtin and m.active}
     turning = area == "A01"
+    # Three rows of machines need the whole front bay. Park both carts along
+    # the side walls and leave the marked crossing between the rear benches.
+    rear, middle, front = (-6, -0.9, 4.2) if expanded else (-3.5, 2.9, 7.8)
+    bench_x, bench_z = (3, -9.8) if expanded else (2.5, -9.3)
+    cart_x, cart_z = (10.5, 9.3) if expanded else (6.9, 9.1)
     positions = [
-        ("RACK", "棒料货架" if turning else "板料货架", -10.5, -3.5, 90),
-        ("RACK", "车削在制品架" if turning else "铣削在制品架", -10.5, 2.9, 90),
-        ("RACK", "待检件货架", 10.5, -3.5, -90),
-        ("RACK", "合格件货架", 10.5, 2.9, -90),
-        ("BENCH", "刀具准备台", -10.5, 7.8, 90),
-        ("BENCH", "去毛刺工作台", 10.5, 7.8, -90),
-        ("BENCH", "卡爪装配台" if turning else "工装准备台", -2.5, -9.3, 0),
-        ("BENCH", "量具工作台", 2.5, -9.3, 0),
-        ("CART", "上料周转车", -6.9, 9.1, 0),
-        ("CART", "下料周转车", 6.9, 9.1, 0),
+        ("RACK", "棒料货架" if turning else "板料货架", -10.5, rear, 90),
+        ("RACK", "车削在制品架" if turning else "铣削在制品架", -10.5, middle, 90),
+        ("RACK", "待检件货架", 10.5, rear, -90),
+        ("RACK", "合格件货架", 10.5, middle, -90),
+        ("BENCH", "刀具准备台", -10.5, front, 90),
+        ("BENCH", "去毛刺工作台", 10.5, front, -90),
+        ("BENCH", "卡爪装配台" if turning else "工装准备台", -bench_x, bench_z, 0),
+        ("BENCH", "量具工作台", bench_x, bench_z, 0),
+        ("CART", "上料周转车", -cart_x, cart_z, 0),
+        ("CART", "下料周转车", cart_x, cart_z, 0),
     ]
     return [
         dict(id=f"{area}-{kind}-{i:02d}", name=name, modelId=ids["SYS-" + kind], x=x, z=z, angle=angle)

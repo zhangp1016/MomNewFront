@@ -1,10 +1,10 @@
 import {adaptiveQuality,renderProfile} from './workshop-quality.js';
 import {floorReflection} from './workshop-reflection.js';
 import {routeLayer} from './route-layer.js';
-import {stationVisual,signalTexture,advanceStation} from './workshop-motion.js';
+import {stationVisual,signalTexture,advanceStation,bindSignalLamps} from './workshop-motion.js';
 import {createMachine} from './machines/machine.js';
 import {hasPresetShape,presetShape} from './machines/presets.js';
-import {fitEquipment} from './workshop-equipment.js';
+import {equipmentFrame,fitEquipment} from './workshop-equipment.js';
 import {contactTexture,decal,disposeParts,stationFootprint} from './workshop-graphics.js';
 import { frameWorkshop,blocksFocus } from './workshop-camera.js';
 import { buildWorkshop } from './workshop-shell.js';
@@ -84,15 +84,21 @@ export function mountScene(root, machines, select, onMove, loadModel) {
   let lastStates=null,lastIds=[],lastSelected=null,lastRoute=null;
   function createEntry(item){
     const p=new T.Group();scene.add(p);
-    const [baseWidth,baseDepth]=({qc:[3,1.4],mill:[3.55,2.34],lathe:[4.07,2.08],drill:[.9,1.4],rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1]})[item.type];
-    const w=item.modelWidth||baseWidth,d=item.modelDepth||baseDepth;
-    const appearance=new T.Group();p.add(appearance);
-    appearance.scale.set(w/baseWidth,Math.min(1.5,Math.sqrt(w*d/baseWidth/baseDepth)),d/baseDepth);
+    const {appearance,width:w,depth:d}=equipmentFrame(item.type,item.modelWidth,item.modelDepth);
+    p.add(appearance);
     const shadow=decal(p,shadowMap,0,.008,0,w*1.48,d*1.54,true);
-    shadow.material.opacity=item.device?.68:.46;
+    shadow.material.opacity=item.type==='manual'?0:item.device?.68:.46;
     shadow.raycast=()=>{};
     let signal=null;
-    if(hasPresetShape(item.shape||item.type)){
+    if(item.reserved){
+      // An independent bay has a pickable footprint, never a simulated machine.
+      shadow.visible=false;
+      appearance.scale.setScalar(1);
+      const slab=new T.Mesh(new T.BoxGeometry(w,.045,d),new T.MeshBasicMaterial({color:0x69b8db,transparent:true,opacity:.22,depthWrite:false}));
+      const outline=new T.LineSegments(new T.EdgesGeometry(slab.geometry),new T.LineDashedMaterial({color:0x42c4fa,dashSize:.22,gapSize:.13}));
+      outline.computeLineDistances();
+      slab.add(outline);slab.position.y=.04;appearance.add(slab);
+    }else if(hasPresetShape(item.shape||item.type)){
       appearance.scale.setScalar(1);
       appearance.add(presetShape(item.shape||item.type,item.label||item.id,w,d));
     }else if(item.type==='mill'||item.type==='lathe'){
@@ -107,12 +113,26 @@ export function mountScene(root, machines, select, onMove, loadModel) {
     }
     const footprint=stationFootprint(p,item);
     const tag=document.createElement('button');tag.className='machine-tag';tag.type='button';tag.onclick=()=>select(item.id);root.append(tag);
-    if(item.modelId){tag.dataset.modelId=item.modelId;tag.dataset.shape=item.shape||item.type;}
-    if(item.custom)tag.dataset.appearance='loading';
-    if(item.custom&&loadModel)loadModel(item).then(model=>{
+    if(item.reserved)tag.dataset.reserved='true';
+    else if(item.modelId){tag.dataset.modelId=item.modelId;tag.dataset.shape=item.shape||item.type;}
+    // The compact open beds and enclosed machines can differ greatly in height.
+    // Measure once in local space, before the scene camera or drag can move them.
+    const attachLabel=model=>{
+      if(!item.modelId||!item.device)return;
+      const top=new T.Box3().setFromObject(model).max.y;
+      if(Number.isFinite(top)&&top>0)p.userData.labelHeight=top*.95;
+    };
+    attachLabel(appearance);
+    const entry={item,p,tag,...footprint,signal,priority:0,spin:0};
+    if(!item.reserved&&hasPresetShape(item.shape||item.type))entry.lamps=bindSignalLamps(appearance);
+    if(!item.reserved&&item.custom)tag.dataset.appearance='loading';
+    if(!item.reserved&&item.custom&&loadModel)loadModel(item).then(model=>{
       if(!p.parent){disposeParts(model);return;}
       appearance.visible=false;
       tag.dataset.appearance='glb';
+      attachLabel(model);
+      entry.lamps=bindSignalLamps(model);
+      entry.lamps?.(entry.visual);
       p.add(model);
       renderer.shadowMap.needsUpdate=dirty=true;
     }).catch(()=>{
@@ -124,11 +144,12 @@ export function mountScene(root, machines, select, onMove, loadModel) {
     tag.onpointerleave=tag.onblur=()=>{if(hover===tag)preview(null);};
     tag.onfocus=()=>{if(tag.matches(':focus-visible'))preview(tag);};
     tag.onpointerdown=()=>preview(null);
-    const height=item.type==='rack'?2.46:item.type==='mill'?3.46:item.device?3.1:item.type==='bench'?1.92:1.28;
+    const height=item.type==='manual'?.2:item.type==='rack'?2.46:item.type==='mill'?3.46:item.device?3.1:item.type==='bench'?1.92:1.28;
     const bounds=new T.Box3(new T.Vector3(-w*.54,0,-d*.58),new T.Vector3(w*.54,height,d*.58));
     const outline=new T.Box3Helper(bounds,0x66dcff);
     outline.visible=false;outline.raycast=()=>{};p.add(outline);
-    return {item,p,tag,outline,...footprint,signal,priority:0,spin:0};
+    entry.outline=outline;
+    return entry;
   }
   function toneDown(p,muted){
     muted=Boolean(muted);
@@ -152,7 +173,9 @@ export function mountScene(root, machines, select, onMove, loadModel) {
   function setLayout(items){
     for(let i=entries.length-1;i>=0;i--){
       const old=entries[i].item;
-      if(!items.some(item=>item.id===old.id&&item.type===old.type&&item.modelId===old.modelId&&item.fileId===old.fileId&&(!item.device||item.label===old.label))){
+      if(!items.some(item=>item.id===old.id&&item.type===old.type&&item.modelId===old.modelId&&item.fileId===old.fileId&&
+        item.modelWidth===old.modelWidth&&item.modelDepth===old.modelDepth&&item.shape===old.shape&&
+        item.reserved===old.reserved&&(!item.device||item.label===old.label))){
         removeEntry(entries[i]);entries.splice(i,1);
       }
     }
@@ -302,7 +325,7 @@ export function mountScene(root, machines, select, onMove, loadModel) {
         const position=new T.Vector3(0,1.74,z);
         const target=position.clone().add(new T.Vector3(Math.sin(yaw),Math.tan(pitch),-Math.cos(yaw)).multiplyScalar(9));
         goal={target,position,offsetX:0,offsetY:0};
-      }else goal=frameWorkshop({width,height,fov:camera.fov,mode:request.mode,items,editing,walls:showWalls,regions:rects,room});
+      }else goal=frameWorkshop({width,height,fov:camera.fov,mode:request.mode,items,layout:machines,editing,walls:showWalls,regions:rects,room});
       fit=false;
     }
     refreshBounds=false;
@@ -406,9 +429,10 @@ export function mountScene(root, machines, select, onMove, loadModel) {
     const anchors=[];
     for(const {item,p,tag,priority,reason} of entries){
       if(tag.hidden||!p.visible||focus&&focus.id!==item.id||(!presenting&&!editing&&density==='off'))continue;
-      projected.set(p.position.x,item.type==='qc'?2.77:item.type==='lathe'?2.77:item.device?3.15:item.type==='rack'?2.45:1.15,p.position.z).project(camera);
+      const y=p.userData.labelHeight??(item.type==='qc'||item.type==='lathe'?2.77:item.device?3.15:item.type==='rack'?2.45:1.15);
+      projected.set(p.position.x,y,p.position.z).project(camera);
       if(projected.z< -1||projected.z>1)continue;
-      anchors.push({id:item.id,x:(projected.x*.5+.5)*width,y:(.5-projected.y*.5)*height,priority,editing,reason,side:focus?0:Math.sign(p.position.x)});
+      anchors.push({id:item.id,x:(projected.x*.5+.5)*width,y:(.5-projected.y*.5)*height,priority,editing,placement:item.reserved||item.pending,reason,side:focus?0:Math.sign(p.position.x)});
     }
     const distance=camera.position.distanceTo(controls.target);
     const zoomed=manual&&!focus&&width>=760&&distance<25;
@@ -462,18 +486,21 @@ export function mountScene(root, machines, select, onMove, loadModel) {
       if(data?.observed)entry.visual.moving=false;
       p.userData.runtime=entry.visual.state;
       entry.signal?.set(entry.visual);
+      entry.lamps?.(entry.visual);
       if(entry.signal&&(entry.visual.moving||entry.visual.light==='red'))animated.push(entry);
       if(!entry.visual.moving||entry.previousState!==entry.visual.state)p.userData.importedAsset?.pose([0,0,0],0,entry.visual.state);
       entry.previousState=entry.visual.state;
+      const placement=item.pending?'待保存':item.reserved?'预留':'';
+      tag.dataset.placement=placement;
       if(editing){
-        tag.textContent=item.label||item.id;
-        tag.title=(item.label||item.id)+' · '+item.name;
+        tag.textContent=(item.label||item.id)+(placement?' · '+placement:'');
+        tag.title=tag.textContent+' · '+item.name;
       }else{
         tag.removeAttribute('title');
         tag.innerHTML=data?.html??'';
       }
       entry.reason=tag.querySelector('.tag-reason')?.textContent;
-      tag.setAttribute('aria-label',[item.label||item.id,item.name,!editing&&data?.state,!editing&&data?.task,entry.reason].filter(Boolean).join(' · '));
+      tag.setAttribute('aria-label',[item.label||item.id,item.name,editing&&placement,!editing&&data?.state,!editing&&data?.task,entry.reason].filter(Boolean).join(' · '));
       entry.priority=editing?(item.id===editSelected?4:item.device?1:0):
         item.id===selected?4:ids.includes(item.id)?3:
         entry.visual.alert?2:data?.task==='执行中'?1:0;

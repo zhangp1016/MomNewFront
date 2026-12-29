@@ -1,8 +1,9 @@
 import {esc,icon} from './ui.js';
 
 const units={orders:'单',resources:'个规格',tasks:'道工序',quality:'个批次',transfers:'批',products:'个产品',
-  engineering:'份文件',models:'款',staff:'人',settings:'个车间',audit:'条记录',approval:'项',receipts:'份',drafts:'份',cancelled:'单'};
-export const choices=name=>name==='products'?[10,20,50,100]:[10,20,50];
+  engineering:'份模型',visuals:'款外观',models:'款',staff:'人',settings:'个车间',audit:'条记录',approval:'项',receipts:'份',drafts:'份',cancelled:'单'};
+const maxPageSize=100;
+export const choices=name=>name==='products'?[10,20,50,maxPageSize]:[10,20,50];
 export const clamp=(value,limit)=>Math.min(Math.max(1,Math.trunc(Number(value))||1),Math.max(1,limit));
 
 export function pageRange(total,page,size){
@@ -14,12 +15,26 @@ export function pageRange(total,page,size){
 
 // Use the measured line pitch, including grid gaps. A tall, wrapped record can
 // scroll inside the window without shifting page boundaries on every click.
-export function fitRows(height,header,heights,columns=1,gap=0){
+export function fitRows(height,header,heights,columns=1,gap=0,{includePartial=false,grid=columns>1}={}){
   const sample=heights.filter(h=>h>0).sort((a,b)=>a-b);
   if(!sample.length)return null;
   const pitch=sample[Math.floor((sample.length-1)/2)]+gap;
+  columns=Math.min(maxPageSize,Math.max(1,columns));
+  if(grid||includePartial){
+    // Measure row maxima, including a wrapped title or a second readiness line.
+    // Estimate beyond the first server page, never add a sliver as a whole row.
+    const cap=Math.floor(maxPageSize/columns)*columns;
+    let top=header,count=0;
+    while(count<cap){
+      const row=Math.max(0,...heights.slice(count,count+columns))||pitch-gap;
+      if(count&&(includePartial?top>=height-0.5:top+row>height+0.5))break;
+      top+=row+gap;
+      count+=columns;
+    }
+    return includePartial&&count===cap&&top<height-0.5?maxPageSize:count;
+  }
   const lines=Math.max(1,Math.floor((height-header+gap+0.5)/pitch));
-  return Math.min(100,lines*Math.max(1,columns));
+  return Math.min(lines,Math.floor(maxPageSize/columns))*columns;
 }
 
 export function pager(range,{name,fixed=0,extra='',disabled=false}){
@@ -38,9 +53,16 @@ export function pager(range,{name,fixed=0,extra='',disabled=false}){
   </nav>`;
 }
 
-export function quickFilters(label,values,active){
+export function quickFilters(label,values,active,extra=''){
   return `<div class="lp-chips" role="group" aria-label="${esc(label)}">${values.map(([key,text,count])=>
-    `<button type="button" data-do="list-filter" data-id="${esc(key)}" aria-pressed="${key===active}">${esc(text)} <b>${count}</b></button>`).join('')}</div>`;
+    `<button type="button" data-do="list-filter" data-id="${esc(key)}" aria-pressed="${key===active}">${esc(text)}${count==null?'':' <b>'+count+'</b>'}</button>`).join('')}${extra}</div>`;
+}
+
+export function viewSwitcher(action,label,active,board=false){
+  const views=[['cards','卡片','grid'],['table','列表','list']];
+  if(board)views.push(['board','看板','board']);
+  return `<div class="lp-view-switch" role="group" aria-label="${esc(label)}">${views.map(([key,text,pic])=>
+    `<button type="button" data-do="${esc(action)}" data-id="${key}" aria-pressed="${key===active}">${icon(pic)}${text}</button>`).join('')}</div>`;
 }
 
 export function filterKey(s,name=s.full||s.view){
@@ -50,8 +72,8 @@ export function filterKey(s,name=s.full||s.view){
     return JSON.stringify([stageFilter,filter,customer,area,metric,orderSort,query.trim()]);
   }
   const fields={
-    tasks:[areaFilter,s.taskStation],transfers:[areaFilter],resources:[areaFilter,s.availability],
-    engineering:[s.modelPurpose,s.modelFormat,s.modelState,s.modelTarget]
+    tasks:[areaFilter,s.taskStation],transfers:[areaFilter],resources:[areaFilter,s.availability],models:[s.availability],
+    visuals:[s.visualUse,s.visualState],engineering:[s.modelRelease,s.modelPurpose,s.modelFormat,s.modelState,s.modelTarget]
   };
   return JSON.stringify([q.trim(),filter,...(fields[name]||[]).map(v=>v||'')]);
 }

@@ -1,6 +1,8 @@
 import {bar,btn,emptyState,esc,icon,link,listOptions,lookup,primary,tag,text,title,versionStates} from './ui.js';
 import {canOrganize,categoryOptions,categoryPaths} from './product-directory.js';
+import {viewSwitcher} from './list-pages.js';
 
+export const productCards=s=>s.cards!==false;
 export const catalogDefaults=()=>({q:'',category:'',customer:'',material:'',tag:'',operation:'',state:'all',view:'all',
   page:1,size:20,sort:'code',directory:'category',directoryQuery:'',collapsed:false,expanded:null,more:false,selected:[]});
 export const queryKeys=['q','category','customer','material','state','view','tag','operation','page','size','sort','prefer','mode'];
@@ -73,12 +75,14 @@ function directory(ctx,paths){
   const c=ctx.s.catalog,byCategory=c.directory==='category';
   const searchable=!!c.directoryQuery||(byCategory?paths.length>24:c.result?.facets?.customers.length>12);
   const placeholder=byCategory?'查找分类':'查找客户';
-  return `<aside class="pc-directory" aria-label="产品目录">
+  return `<aside class="pc-directory" id="pc-directory" aria-label="产品目录">
     <div class="pc-modes">${toggle('mode','category','按分类',byCategory)}${toggle('mode','customer','按客户',!byCategory)}</div>
     ${searchable?`<label class="fx-find">${icon('search')}<input type="search" data-pc-dir-filter maxlength="120" autocomplete="off" aria-label="${placeholder}" placeholder="${placeholder}" value="${esc(c.directoryQuery)}"></label>`:''}
     <div class="pc-tree">${directoryRows(c,paths)}</div>
     ${byCategory&&canOrganize(ctx)?btn('pc-manage','管理分类','','edit','ui-link pc-manage'):''}
-    </aside>`;
+    </aside>
+    <div class="pc-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="pc-directory"
+      aria-label="调整产品目录宽度" title="拖动或按左右方向键调整目录宽度，双击或按回车恢复默认"></div>`;
 }
 
 // Small illustrations identify broad part families, never substitute for the customer's drawing.
@@ -109,7 +113,23 @@ export function versionSummary(p,technical=true,detail=false,restricted=false){
     ${pending.length?`<small class="pc-pending">${esc(pendingLabel(pending[0]))}${pending.length>1?' +'+(pending.length-1):''}</small>`:!effective.length&&p.versions.some(v=>v.state==='draft')?'<small>编制中</small>':''}</div>`;
 }
 export const star=(p,label=false)=>`<button type="button" class="pc-star${label?' pc-star-label':''}" data-do="pc-star" data-id="${esc(p.id)}" aria-label="${p.favorite?'取消收藏':'收藏'} ${esc(p.code)}" aria-pressed="${!!p.favorite}" title="${p.favorite?'取消收藏':'收藏'}">${icon('star')}${label?p.favorite?'已收藏':'收藏':''}</button>`;
-function resultList(ctx,paths){
+function productCard(p,path,attrs,checkbox,photo,versions){
+  const category=path?.name||'未分类';
+  const tags=p.tags.filter(tag=>tag!==category&&tag!==category+'类');
+  const labels=[category,...tags].join(' · ');
+  const field=(label,value)=>`<div><dt>${label}</dt><dd>${esc(value||'—')}</dd></div>`;
+  return `<article ${attrs}>
+    <header>${checkbox}<div class="pc-name">
+      <div><b title="${esc(p.name)}">${esc(p.name)}</b><span title="${esc(p.code)}">${esc(p.code)}</span></div>
+      <span class="pc-marks" title="${esc([path?.label||category,...tags].join(' · '))}">${esc(labels)}</span>
+    </div>${star(p)}</header>
+    ${photo||partIcon(path?.label||'')}
+    <dl class="pc-facts">${field('图号',p.drawingNo)}${field('材料',p.material)}
+      ${field('客户',p.customer)}${p.partNo?field('料号',p.partNo):''}</dl>
+    <footer>${versions}${btn('select','查看档案',p.id,'arrow','ui-link pc-open')}</footer>
+  </article>`;
+}
+function resultList(ctx,paths,cards){
   const {s,can}=ctx,c=s.catalog,r=c.result,edit=can('products.edit');
   if(c.error)return `<div class="pc-message" role="alert">${esc(c.error)} ${link('pc-retry','重新加载')}</div>`;
   if(c.loading||!r)return '<div class="pc-message" role="status">正在查找产品…</div>';
@@ -119,19 +139,18 @@ function resultList(ctx,paths){
   const tick=(p)=>edit?`<input type="checkbox" ${p?'data-pc-check="'+esc(p.id)+'"':'data-pc-page'} aria-label="${p?'选择 '+esc(p.code):'选择本页'}" ${(p?c.selected.includes(p.id):checked)?'checked':''}>`:'';
   const rows=r.items.map(p=>{
     const path=lookup(paths,p.categoryId),category=path?.name||'未分类';
-    const mark=p.tags.length?`<span class="pc-marks">${p.tags.map(x=>tag(x,'info')).join('')}</span>`:'';
     const photo=p.cover?`<img class="pc-photo" src="data:image/jpeg;base64,${esc(p.cover.jpeg)}" alt="" loading="lazy">`:null;
-    const name=`<div class="pc-name">${!s.cards&&photo||(!photo?partIcon(path?.label||''):'')}<div>${text(p.name,p.code)}${s.cards?mark:''}</div></div>`;
+    const versions=versionSummary(p,can('versions.read'),false,ctx.p.stationIds!==null);
+    const attrs=`data-do="select" data-id="${esc(p.id)}" data-selected="${p.id===s.id}"`;
+    if(cards)return productCard(p,path,attrs,tick(p),photo,versions);
+    const name=`<div class="pc-name">${photo||partIcon(path?.label||'')}<div>${text(p.name,p.code)}</div></div>`;
     const drawing=text(p.drawingNo,p.customer+(p.partNo?' · 料号 '+p.partNo:''));
     const material=`<div title="${esc(path?.label||category)}">${text(category,p.material)}</div>`;
-    const versions=versionSummary(p,can('versions.read'),false,ctx.p.stationIds!==null);
     const view=btn('select','查看',p.id,'arrow','ui-link pc-view');
-    const attrs=`data-do="select" data-id="${esc(p.id)}" data-selected="${p.id===s.id}"`;
-    if(s.cards)return `<article ${attrs}><header>${tick(p)}${name}${star(p)}</header>${photo||''}<div>${drawing}</div>${material}<footer>${versions}${view}</footer></article>`;
     return `<tr ${attrs}>${edit?'<td class="pc-tick">'+tick(p)+'</td>':''}<td>${name}</td><td>${drawing}</td><td>${material}</td><td>${versions}</td>
       <td><div class="pc-row-actions">${star(p)}${view}</div></td></tr>`;
   }).join('');
-  return s.cards?`<div class="pc-cards">${rows}</div>`:
+  return cards?`<div class="pc-cards">${rows}</div>`:
     `<div class="pc-rows"><table><thead><tr>${edit?'<th class="pc-tick">'+tick()+'</th>':''}<th>产品 / 编号</th><th>图号 / 客户</th><th>分类 / 材料</th><th>图版 / 工艺</th><th aria-label="操作"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 export function pageBar(r,changeSize=true){
@@ -148,21 +167,22 @@ export function renderCatalog(ctx){
     can('products.edit')&&d.factory?.factoryWide&&btn('directory.import','批量登记','products','layers'),
     d.versions&&btn('open-book','工艺审批 · '+(counts.pendingCount??'…'),'approval','process'),can('products.edit')&&primary('product.save','新增产品'));
   const selection=c.selected.length?`<div class="pc-selection">${tag('已选 '+c.selected.length+' 个产品','info')}${btn('product.classify','调整分类','','folder')}${link('pc-deselect','取消选择')}</div>`:'';
-  const dir=!c.collapsed&&!s.id;
+  const dir=!c.collapsed,cards=productCards(s);
   const path=lookup(paths,c.category)?.label||(c.category?'未分类':'全部产品');
   const summary=[path,c.customer,r&&!c.loading&&!c.error? r.total+' 个产品':''].filter(Boolean).join(' · ');
   return `<div class="pc-page" data-dir="${dir?c.directory:'none'}">
     ${title('product','产品与工艺',summary,actions)}
     <div class="pc-layout">${dir?directory(ctx,paths):''}
       <section class="pc-list" aria-label="产品列表">
-        <div class="lp-head"><div class="pc-toolbar"><div>${!s.id?btn('pc-collapse',dir?'收起目录':'展开目录','','sidebar','ui-link pc-sidebar'):''}
+        <div class="lp-head"><div class="pc-toolbar"><div class="pc-shortcuts">
+        <button type="button" class="ui-link pc-sidebar" data-do="pc-collapse" aria-expanded="${dir}"${dir?' aria-controls="pc-directory"':''}>${icon('sidebar')}<span>${dir?'收起目录':'展开目录'}</span></button>
         ${canOrganize(ctx)?btn('pc-manage','管理分类','','edit','ui-link pc-mobile-manage'):''}
         ${toggle('view','favorite','我的收藏',c.view==='favorite')}${toggle('view','recent','最近查看',c.view==='recent')}</div>
-        ${btn('product-style',s.cards?'列表':'卡片','',s.cards?'list':'layers','ui-link')}</div>
+        ${viewSwitcher('product-style','产品显示方式',cards?'cards':'table')}</div>
         ${catalogTools(ctx,paths)}${selection}
         ${c.state==='incomplete'?'<small class="pc-help">显示未分类或当前权限下暂无可见图纸的产品。</small>':''}
-        </div><div class="pc-results" aria-busy="${!!c.loading}">${resultList(ctx,paths)}</div>
-        ${ctx.lists?ctx.lists.product(c,s.cards,s.id):c.error||c.loading?'':pageBar(r)}
+        </div><div class="pc-results" aria-busy="${!!c.loading}">${resultList(ctx,paths,cards)}</div>
+        ${ctx.lists?ctx.lists.product(c,cards,s.id):c.error||c.loading?'':pageBar(r)}
       </section>
     </div></div>`;
 }

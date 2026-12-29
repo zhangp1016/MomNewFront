@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {areaPicker,canAt,canEditAsset,canForOrder,homeArea,rememberArea,restoreArea,taskAreaFilter} from '../src/factory/areas.js';
-import {taskDefault,taskMatches} from '../src/factory/orders.js';
+import {taskDefault,taskMatches,tasks as renderTasks} from '../src/factory/orders.js';
+import {taskScope,taskStage} from '../src/factory/task-query.js';
+import {factoryTotals} from '../src/factory/overview.js';
 import {pendingCount,transfersFor} from '../src/factory/transfers.js';
 import {resourcesAt} from '../src/factory/resource-ledger.js';
 import {localAsset} from '../src/factory/preparation.js';
@@ -75,6 +77,9 @@ test('role defaults and explicit filters are independent of the home scene',()=>
   assert.equal(defaultFor('admin'),'');
   const matches=(t,filter,extra={})=>taskMatches({...ctx,s:{q:'',filter,...extra}},t);
   assert.ok(matches(tasks[1],'claimable'));
+  assert.ok(!matches(tasks[1],'work'));
+  assert.ok(!matches({...tasks[1],operatorId:p.id,state:'completed'},'work'));
+  assert.ok(!matches(tasks[2],'all'));
   assert.ok(!matches(tasks[0],'claimable'));
   assert.ok(!matches({...tasks[1],technicalHold:true},'claimable'));
   assert.ok(!matches({...tasks[1],operatorId:'other'},'work'));
@@ -82,10 +87,58 @@ test('role defaults and explicit filters are independent of the home scene',()=>
   assert.ok(matches(tasks[1],'all',{q:'B车间',areaFilter:'B',taskStation:'sB'}));
   assert.ok(!matches(tasks[1],'all',{areaFilter:'A'}));
   assert.ok(!matches(tasks[1],'all',{taskStation:'sA'}));
-  const quality={...ctx,can:key=>key==='quality.decide',d:{...d,factory:{factoryWide:true}},s:{q:'',filter:'inspect'}};
-  assert.ok(taskMatches(quality,tasks[2]));
+  const quality={...ctx,can:key=>['tasks.read','quality.decide'].includes(key),d:{...d,factory:{factoryWide:true}},s:{q:'',filter:'inspect'}};
+  assert.ok(!taskMatches(quality,tasks[2]));
+  assert.ok(taskMatches(quality,{...tasks[2],state:'running',firstArticle:'pending',done:1}));
+  assert.ok(!taskMatches(quality,{...tasks[2],state:'pendingInspection',technicalHold:'换版'}));
   assert.ok(taskMatches(quality,{...tasks[0],state:'pendingInspection'}));
   assert.ok(!taskMatches(quality,tasks[1]));
+});
+
+test('all three task views and deep links respect the same role and station scope',()=>{
+  const rows=tasks.map((t,i)=>({...t,name:'工序'+i,product:'零件',orderNo:'SO-1',batchNo:'LOT-'+i,
+    stationCode:stations[i].code,quantity:4,done:0,requirements:[],records:[],files:[],uses:[]}));
+  const data={...d,tasks:[...rows,{...rows[0],id:'bad',areaId:'B',name:'跨区错误'}]};
+  for(const taskView of ['cards','table','board']){
+    const s={view:'tasks',taskView,q:'',filter:'all',id:'tQ'};
+    const {body,drawer}=renderTasks({...ctx,d:data,s});
+    assert.equal(drawer,undefined);
+    assert.match(body,/共 2 道工序/);
+    assert.match(body,/工序0/);
+    assert.match(body,/工序1/);
+    assert.doesNotMatch(body,/工序2|MC-Q|跨区错误/);
+    const onlyB=renderTasks({...ctx,p:{...p,stationIds:['sB']},d:data,s:{...s,id:'tA'}});
+    assert.equal(onlyB.drawer,undefined);
+    assert.match(onlyB.body,/共 1 道工序/);
+    assert.doesNotMatch(onlyB.body,/工序0|MC-A/);
+    assert.match(onlyB.body,/工序1/);
+  }
+  const snapshot=taskScope({...ctx,d:data,s:{filter:'claimable'}});
+  assert.deepEqual(snapshot.d.tasks.filter(t=>taskMatches(snapshot,t)).map(t=>t.id),['tB']);
+  assert.equal(renderTasks({...ctx,d:data,p:{...p,stationIds:[]},s:{view:'tasks',q:'',filter:'all',id:'tA'}}).drawer,undefined);
+});
+
+test('first article, transfer, exception and completed filters agree with displayed status and overview',()=>{
+  const rows=[
+    {...tasks[0],state:'running',done:1,firstArticle:'pending'},
+    {...tasks[1],state:'waiting'},
+    {...tasks[1],id:'tC',state:'waiting'},
+    {...tasks[1],id:'tD',state:'running',technicalHold:'换版'},
+    {...tasks[0],id:'tE',state:'completed'},
+  ];
+  const data={...d,tasks:rows,transfers:[{targetTaskId:'tB',state:'transit'},{targetTaskId:'tC',state:'discrepancy'}]};
+  const select=filter=>{
+    const scope=taskScope({...ctx,d:data,s:{filter}});
+    return scope.d.tasks.filter(t=>taskMatches(scope,t)).map(t=>t.id);
+  };
+  assert.deepEqual(rows.map(t=>taskStage(data,t)),['first','transfer','discrepancy','blocked','completed']);
+  assert.deepEqual(select('issues'),['tC','tD']);
+  assert.deepEqual(select('transfer'),['tB']);
+  assert.deepEqual(select('completed'),['tE']);
+  assert.deepEqual(select(''),['tA','tB','tC','tD']);
+  const totals=factoryTotals(data);
+  assert.equal(select('running').length,totals.running);
+  assert.equal(select('attention').length,totals.blocked.length+totals.hold.length);
 });
 
 test('transfer filters include both endpoints and do not double-count receipts',()=>{

@@ -84,34 +84,43 @@ export function guardPanel(ctx,info){
 }
 
 const active=['prepared','retrieved','received'];
+const unresolved=item=>active.includes(item.state)||item.state==='different';
+const currentIssue=({task,asset},item)=>!!task&&!!asset&&item.taskId===task.id&&item.assetId===asset.id&&
+  (!task.files?!item.fileId:task.files.some(file=>file.kind==='program'&&file.id===item.fileId));
 export function programEvidence(ctx,info){
-  if(!ctx.can('programs.receive'))return [['直接传输',null,'无传输记录'],['机床回读',null,'无回读证据']];
+  if(!ctx.can('programs.receive'))return [['人工交接',null,'无查看权限'],['回传比对',null,'无查看权限']];
   const {observations,task,asset}=info;
-  const rows=(observations?.issues||[]).filter(r=>r.taskId===task?.id&&r.assetId===asset?.id);
+  const rows=(observations?.issues||[]).filter(r=>currentIssue(info,r));
   const pending=rows.filter(r=>active.includes(r.state));
   const returned=rows.filter(r=>r.returned);
   const different=returned.filter(r=>r.state==='different');
   const stage=pending.length===1?(pending[0].expired?'交接已过期':issued[pending[0].state]):
-    pending.length?pending.length+' 单待办':rows.length?'已处理':'—';
+    pending.length?pending.length+' 单待办':returned.length?'已人工回传':rows.length?'已撤销':'—';
   const caption=!task?'暂无所选工序':!asset?'未安装设备':!observations?'等待读取':
     rows.length?'本工序可见 '+rows.length+' 单':'暂无可见交接单';
   const result=different.length?different.length+' 份待复核':returned.length===1?
     issued[returned[0].state]:returned.length?returned.length+' 份已核对':'—';
   return [['人工交接',stage,caption],['回传比对',result,returned.length?
-    '一致 '+returned.filter(r=>r.state==='matched').length+' 份 · 差异 '+returned.filter(r=>!r.comparison?.match).length+' 份':'暂无可见回传件']];
+    '一致 '+returned.filter(r=>r.state==='matched').length+' 份 · 差异 '+returned.filter(r=>r.comparison?.match===false).length+' 份':
+    observations?'暂无可见回传件':'等待读取']];
 }
 
 function issueCard(ctx,info,item){
   const {state,id,target,returned,expired,comparison}=item;
   const authorized=ctx.can('programs.issue');
   const task=lookup(ctx.d.tasks,item.taskId);
-  const selected=task&&info.task?.id===task.id;
-  const blocked=expired||!selected||task.technicalHold||!['running','ready'].includes(task.state)||info.occupied;
+  const selected=currentIssue(info,item);
+  const blocked=expired||!selected||!task||task.technicalHold||!['running','ready'].includes(task.state)||info.occupied;
   const take=authorized&&!blocked&&['prepared','retrieved'].includes(state);
+  const step=expired?'撤销过期交接单后可重新建单':!selected?'':({
+    prepared:'取件后线下交给现场人员',retrieved:'现场核对实物与文件后签收',received:'可上传现场取回的文件进行比对',
+    different:'请复核差异并记录处理结论',reviewed:'已记录差异处理结论，批准版保持不变',matched:'回传件与批准版逐字节一致'
+  })[state];
   return `<article class="fx-device-record">
     <header>${tag(expired?'交接已过期':issued[state],expired?'warn':state==='different'?'danger':state==='matched'?'ok':'info')}
       <strong>${esc(target.name)} · ${esc(target.fileVersion)}</strong><span>${esc(when(item.createdAt))}</span></header>
     <p>${esc([target.batch,target.operation,target.station,target.machine,'图版 '+target.drawing,'工艺 '+target.version].join(' · '))}</p>
+    ${step?`<p class="mw-step">${icon('forward')}${esc(step)}</p>`:''}
     ${['prepared','retrieved'].includes(state)?`<p>取件与签收截止 · ${esc(when(item.expiresAt))}${expired?' · 请撤销原单后重新核对':''}</p>`:''}
     ${comparison&&!comparison.match?`<p class="fx-signal-conflict">批准版 ${target.size} 字节 · 回传件 ${returned.size} 字节　
       首处差异在第 ${comparison.firstByte} 字节（按 LF 计第 ${comparison.line} 行）${comparison.onlyLineEndings?' · 仅 CRLF / LF 换行不同，仍需复核':''}</p>`:''}
@@ -132,20 +141,28 @@ export function handoffPanel(ctx,info,files){
   if(!ctx.can('programs.receive'))return '';
   const {task,asset,station,observations}=info;
   const issues=observations?.issues||[];
-  const current=issues.filter(i=>i.taskId===task?.id);
-  const history=issues.filter(i=>i.taskId!==task?.id);
+  const current=issues.filter(i=>currentIssue(info,i));
+  const history=issues.filter(i=>!currentIssue(info,i));
+  const elsewhere=history.filter(i=>i.taskId===task?.id&&unresolved(i));
   const allowed=ctx.can('programs.issue');
   const reason=!task?'尚未选择生产任务':!asset?'请先在资源库登记设备并选择安装工位':
     info.occupied?'工位正由其他批次占用':task.technicalHold?'所选批次处于技术暂停':
-    !['running','ready'].includes(task.state)?'仅待开工或执行中的工序可交接':
-      !files.length?'当前工序没有批准版程序附件':'';
-  const ready=allowed&&!reason?files.filter(file=>!current.some(item=>item.fileId===file.id&&[...active,'different'].includes(item.state))):[];
-  return head('program','程序交接',station.code+' · '+(asset?.code||'未安装设备'))+
+    !['running','ready'].includes(task.state)?'仅待开工或执行中的工序可新建交接单':
+      !files.length?'当前工序没有可见的批准版程序附件':!observations?'正在读取交接记录':'';
+  const ready=allowed&&!reason?files.filter(file=>!issues.some(item=>item.taskId===task.id&&item.fileId===file.id&&unresolved(item))):[];
+  const pending=current.filter(unresolved);
+  const closed=current.filter(i=>!unresolved(i));
+  return head('clipboard','程序交接',station.code+' · '+(asset?.code||'未安装设备')+(pending.length?' · '+pending.length+' 单待处理':''))+
     (reason?`<p class="monitor-note">${esc(reason)}。</p>`:'')+
+    (elsewhere.length?'<p class="monitor-note" data-tone="warn">本工序还有其他设备或旧附件的未结单，请在下方历史交接中核对。</p>':'')+
+    (!allowed&&!current.length&&!reason?'<p class="monitor-note">暂无分配给你的程序交接单。</p>':'')+
     (issues.length===50?'<p class="monitor-note">仅展示 50 条可见记录，优先列出未完交接及待复核差异。</p>':'')+
+    pending.map(item=>issueCard(ctx,info,item)).join('')+
+    (closed.length?issueCard(ctx,info,closed[0]):'')+
     ready.map(file=>`<div class="fx-program-ready"><b>${esc(file.name)} · ${esc(file.version)}</b>
       ${btn('program.issue','建立交接单',file.id,'clipboard','ui-secondary')}</div>`).join('')+
-    current.map(item=>issueCard(ctx,info,item)).join('')+
-    (history.length?`<details class="monitor-attachment" data-evidence="other-issues"><summary>${icon('history')}其他工序交接 · ${history.length}${icon('chevron')}</summary>
+    (closed.length>1?`<details class="monitor-attachment" data-evidence="closed-${esc(task.id)}"><summary>${icon('history')}更早的已处理记录 · ${closed.length-1}${icon('chevron')}</summary>
+      ${closed.slice(1).map(item=>issueCard(ctx,info,item)).join('')}</details>`:'')+
+    (history.length?`<details class="monitor-attachment" data-evidence="other-issues"><summary>${icon('history')}历史交接 · 其他工序或设备 ${history.length}${icon('chevron')}</summary>
       ${history.map(item=>issueCard(ctx,info,item)).join('')}</details>`:'');
 }

@@ -7,7 +7,7 @@ import {stationWork,workStatus} from './station-data.js';
 
 import {areaName,areaPicker,canInArea,fullArea,currentArea} from './areas.js';
 import {pendingCount} from './transfers.js';
-import {buildPlan,roomPlan,sceneItems} from './floor-plan.js';
+import {buildPlan,roomPlan,sceneItems,vacantStation} from './floor-plan.js';
 
 export function planMap(d,plan,selected,errors,editing=false,options={}){
   const {width,depth,markings,walls}=plan.room;
@@ -18,7 +18,8 @@ export function planMap(d,plan,selected,errors,editing=false,options={}){
       const type=editing?'data-pick':i.device?'data-do="locate" data-id':'data-facility';
       const tag=i.device||editing?'button':'span';
       return `<${tag} ${type}="${esc(i.id)}" class="fx-shape kind-${i.type}" title="${esc(i.label)}" data-invalid="${i.invalid}" data-muted="${!!(i.device&&dimmed?.(i.id))}" aria-pressed="${i.id===selected}"
-        style="left:${(i.x/width+.5)*100}%;top:${(i.z/depth+.5)*100}%;width:${i.modelWidth/width*100}%;height:${i.modelDepth/depth*100}%;--rot:${-i.angle}deg"><b>${esc(i.label)}</b></${tag}>`;
+        data-reserved="${i.reserved}" data-installing="${i.pending}"
+        style="left:${(i.x/width+.5)*100}%;top:${(i.z/depth+.5)*100}%;width:${i.modelWidth/width*100}%;height:${i.modelDepth/depth*100}%;--rot:${-i.angle}deg"><b>${esc(i.label)}${i.reserved?'<small>预留</small>':i.pending?'<small>待保存</small>':''}</b></${tag}>`;
     }).join('')}</div></div>`;
 }
 
@@ -37,11 +38,14 @@ export function workshop(ctx){
   const full=canInArea(ctx,area,'layout.edit')&&fullArea(d,area);
   const tasks=canInArea(ctx,area,'tasks.read')?(d.tasks||[]).filter(t=>t.areaId===area):null;
   const pending=tasks?pendingCount(d,area):0;
+  const incidents=stations.filter(st=>st.openCases&&!vacantStation(d,st));
   const matches=stations.filter(st=>filterMatch(d,st,s.workFilter));
   const directory=matches.map(st=>{
     const filtered=s.workFilter&&tasks?.filter(t=>t.stationId===st.id&&stateOf(t)===s.workFilter);
     if(filtered?.length)return filtered.map(t=>`<div class="fx-pair">${link('locate',st.code,st.id,t.id)}${esc(t.batchNo+' · '+t.name)}</div>`).join('');
-    const label=st.openCases?st.openCases+' 项监护待核查':st.quality!=='missing'&&st.type!=='qc'?signalLabel(st):st.name;
+    const signal=signalLabel(st);
+    const label=vacantStation(d,st)?'预留工位 · 未安装设备':st.openCases?signal+' · '+st.openCases+' 项待核查':
+      st.quality!=='missing'&&st.type!=='qc'?signal:st.name;
     const adapter=d.channels?.find(c=>c.stationId===st.id)?.adapter;
     return `<div class="mc-station"><div class="fx-pair">${link('locate',st.code,st.id)}${esc(label)}</div>`+
       (adapter||st.quality==='valid'?`<div class="mc-live"><small data-telemetry="${esc(st.id)}">${esc(liveCaption(st))}</small>
@@ -56,7 +60,7 @@ export function workshop(ctx){
     <div id="kpis" class="fx-stats">${stats(tasks,stations,s.workFilter)}</div>
     ${channels.length?`<button type="button" data-do="mc-board" class="mc-shop"><span>${icon('machine')}多机监测</span>
       <b>${stations.filter(st=>st.quality==='valid').length} / ${channels.length} 数据有效</b>${icon('arrow')}</button>`:''}
-    ${stations.some(st=>st.openCases)?bar(...stations.filter(st=>st.openCases).slice(0,3).map(st=>btn('monitor-incidents',st.code+' · '+st.openCases+' 项监护待核查',st.id,'warning','ui-link'))):''}
+    ${incidents.length?bar(...incidents.slice(0,3).map(st=>btn('monitor-incidents',st.code+' · '+st.openCases+' 项监护待核查',st.id,'warning','ui-link'))):''}
     ${pending?bar(btn('area-transfers','待交接 · '+pending+' 批',area,'process','ui-link')):''}
     ${unplaced.length?hint(unplaced.length+' 个工位待摆放，可从工位列表查看'):''}
     <details class="machine-directory"><summary>${icon('list')} 工位列表 ${icon('chevron')}</summary>${directory}</details></div>`;
@@ -67,7 +71,7 @@ export function workshop(ctx){
   const empty=`<section class="fx-start"><div class="fx-start-icon">${icon('shop')}</div>
     <h1>${esc(name)}</h1><p>${full?'添加工位，开始布置车间。':'当前没有可见的启用工位，请联系管理员分配工位。'}</p>
     ${bar(board,full&&primary('view','布置车间','stations','layout'),full&&!local.length&&btn('station.template','使用六工位布局','','grid'))}
-    ${full?hint(local.length?'可在编辑布局时重新启用已有工位。':'从资源库选择模型，或用六工位布局快速开始。'):''}</section>`;
+    ${full?hint(local.length?'可在编辑布局时重新启用已有工位。':'可添加设备实物、辅助设施或独立工位，也可用六工位布局快速开始。'):''}</section>`;
   const awaiting=`<section class="fx-start"><div class="fx-start-icon">${icon('layout')}</div>
     <h1>车间尚未布置</h1><p>${full?'在账号菜单的「车间布局」中点击「编辑布局」，即可摆放已有工位。':'可在工位列表中查看任务和设备信息。'}</p>${bar(board)}</section>`;
   const result={body:visible?'':stations.length?awaiting:empty,overview:stations.length||visible?overview:picker,
@@ -132,7 +136,7 @@ export function sceneController(select,fallback){
     scene.update(m=>{
       const a=lookup(d.stations,m.id),t=a&&ctx.can('tasks.read')&&stationWork(d,a.id)[0];
       const dimmed=!studio&&(route?!ids.includes(m.id):!filterMatch(d,m,s.workFilter));
-      const label=signalLabel(a);
+      const label=m.reserved?'预留工位':m.pending?'待保存':signalLabel(a);
       const state=['离线','采集过期'].includes(label)?'未采集':label;
       return {state,dimmed,observed:true,task:t?workStatus(t):'',html:`<span class="tag-top"><strong>${esc(m.label)}</strong><span class="pill">${label}${a?.openCases?' · 待核查':''}</span></span>
         <span class="tag-task">${esc(t?t.name+' · '+workStatus(t):m.name)}</span><span class="tag-assignee">${esc(t?.operator||a?.owner||'未分配')}</span>`};

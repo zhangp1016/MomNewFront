@@ -1,0 +1,42 @@
+{
+	admin off
+	auto_https off
+}
+
+http://:8443 {
+	encode gzip
+	request_body {
+		max_size 64MiB
+	}
+	@local {
+		method GET HEAD
+		host localhost 127.0.0.1
+	}
+	redir @local http://{$SITE_HOST}:{$SITE_PORT}{uri} 307
+	@site host {$SITE_HOST}
+	handle @site {
+		reverse_proxy app:8100
+	}
+	handle {
+		respond 403
+	}
+}
+
+# Publish this listener only on host loopback for the optional trial collector.
+http://:18101 {
+	@observations {
+		method POST
+		path /api/v1/device-observations
+		host 127.0.0.1
+		header Origin http://127.0.0.1:18101
+	}
+	handle @observations {
+		request_body {
+			max_size 128KiB
+		}
+		reverse_proxy app:8100
+	}
+	handle {
+		respond 403
+	}
+}

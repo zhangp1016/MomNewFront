@@ -14,10 +14,11 @@ from minimom.factory.machine_stats import Summary
 from minimom.mdc.commission import commission
 from minimom.mdc.guard import LabObserver
 from minimom.mdc.guard_store import Lab
+from minimom.mdc.lab import EXPANSION
 from minimom.mdc.outbox import WINDOW, Outbox
 from minimom.mdc.profiles import Source, normalize, registry, sim_source
 from minimom.mdc.runtime import Runtime, millis, prepare
-from minimom.mdc.signals import CYCLES, production, signal
+from minimom.mdc.signals import CYCLES, SETUPS, production, signal
 
 pilot = _site
 
@@ -34,10 +35,53 @@ def test_cycle_frequency_and_segment_load_are_distinct_from_work_reports(name):
     data = summary.result()
     assert data["median"] == CYCLES[name][0]
     assert data["cycles"] + 1 == data["parts"]
-    assert data["coverage"] == 100 and 81 < data["utilization"] < 93
+    assert data["coverage"] == 100
+    if name in EXPANSION:
+        # The new machines include setup, inspection and recovery dwell times.
+        dwell = sum(row[0] for row in SETUPS[name])
+        expected = 87 * (1 - dwell / CYCLES[name].seconds)
+        assert abs(data["utilization"] - expected) < 5
+    else:
+        assert 81 < data["utilization"] < 93
     assert len(data["comparisons"]) == 2
-    assert not data["events"]
+    if name == "VMC-05":
+        assert 4 <= len(data["events"]) <= 6
+        assert all(event["alarm"] == "C204 冷却液液位低" for event in data["events"])
+    else:
+        assert not data["events"]
     assert all(c["program"] == CYCLES[name][-1] for c in data["comparisons"])
+
+
+def test_extra_machines_have_correlated_samples_and_no_control_or_task_side_effects():
+    from examples.experience.expansion_parts import EXTRA_PARTS, SUPPLEMENT
+    from examples.experience.kit import open_kit
+
+    programs = {(station, p.program(i)) for p in EXTRA_PARTS for i, station in enumerate(p.stations[:2], 1)}
+    assert len(programs) == 12
+    assert len(open_kit(SUPPLEMENT, parts=EXTRA_PARTS)) == 6
+    assert set(SETUPS) == set(EXPANSION)
+    seen = set()
+    for name, spec in EXPANSION.items():
+        assert (name, spec.cycle.program) in programs
+        before = production(name, 0)
+        for i in range(1, 2 * spec.cycle.seconds + 1):
+            row = production(name, i)
+            seen.add((row["mode"], row["state"]))
+            assert 0 <= row["counter"] - before["counter"] <= 1
+            assert not {"incident", "feedback", "taskId", "control"} & row.keys()
+            if row["mode"] != "auto" or row["state"] == "alarm":
+                assert row["counter"] == before["counter"]
+                assert row["rpm"] == row["loadPct"] == row["feedMmMin"] == row["powerKw"] == 0
+            before = row
+        assert before["counter"] == production(name, 0)["counter"] + 2
+    assert {
+        ("auto", "alarm"),
+        ("auto", "running"),
+        ("jog", "idle"),
+        ("edit", "idle"),
+        ("manual", "idle"),
+        ("mdi", "idle"),
+    } <= seen
 
 
 def test_monitor_findings_are_distinct_from_machine_alarms():
@@ -254,7 +298,7 @@ async def test_commission_reentry_real_ingestion_permissions_and_nonce(tmp_path,
     async with http(app) as sender:
         for start in (0, 120, 240):
             rows = [
-                sample(i, i - 359, program="O4201", block="N0003", loadPct=45, rpm=1200)
+                sample(i, i - 359, program="O4201", block="N0003", loadPct=45, rpm=1200, mode="mdi")
                 for i in range(start, start + 120)
             ]
             await checked(send(sender, (site.channel, credentials[site.channel]), *rows))
@@ -287,6 +331,9 @@ async def test_commission_reentry_real_ingestion_permissions_and_nonce(tmp_path,
         b = await checked(op.get(SHOP + "/devices?board=1"))
         assert len(b["stations"]) == 1 and set(b["trends"]) == {sid}
         assert "program" not in b["stations"][0]["readings"]
+        summary = await checked(op.get(SHOP + "/devices"))
+        assert summary["stations"][0]["readings"]["mode"] == "mdi"
+        assert "program" not in summary["stations"][0]["readings"]
         current = await panel(op, sid)
         assert "trials" not in current and "health" not in current
         assert not any(current["guard"]["rights"].values())

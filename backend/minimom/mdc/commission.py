@@ -15,13 +15,13 @@ from sqlalchemy import select, text
 from ..config import BACKEND
 from ..db import Database
 from ..factory.access import resolve
-from ..factory.commands import Envelope, ModelUpload
+from ..factory.commands import Download, Envelope, ModelUpload, Upload
 from ..factory.context import Job
 from ..factory.fields import ensure
 from ..factory.tables import Account, Area, Change, Line, MachineChannel, SceneModel, Task, Workspace
 from ..identity.service import Actor
 from ..identity.tables import Membership, Person, Workshop
-from .lab import STANDALONE, TRAINING
+from .lab import EXPANSION, REFITTED, STANDALONE, TRAINING
 from .profiles import PROTOCOLS, registry, virtual_source
 from .runtime import prepare
 
@@ -78,7 +78,14 @@ class Commission:
         db, actor, space = self.db, self.actor, self.space
         factory = actor.workshop_id
         nonce = uuid4().hex
-        envelope = ModelUpload if kind == "appearance.upload" else Envelope
+        envelope = {
+            "appearance.upload": ModelUpload,
+            "model.upload": ModelUpload,
+            "drawing.upload": Upload,
+            "file.upload": Upload,
+            "program.return": Upload,
+            "program.take": Download,
+        }.get(kind, Envelope)
         msg = envelope.model_validate(
             dict(revision=space.revision, nonce=nonce, command={"kind": kind, **fields})
         )
@@ -159,7 +166,12 @@ async def seed(db, factory, login):
             angle=angle,
         )
         spec = await apply(
-            "resource.save", code=f"SIM-M-{index:02d}", name=machine + "（模拟）", type="machine", unit="台"
+            "resource.save",
+            code=f"SIM-M-{index:02d}",
+            name=machine + "（模拟）",
+            type="machine",
+            unit="台",
+            stationType="lathe" if index == 3 else "mill",
         )
         scene = await db.scalar(
             select(SceneModel).where(
@@ -259,6 +271,28 @@ def ensure_agent(directory: Path):
     return True
 
 
+async def configured_sources(db, directory, factory):
+    rows = registry(directory)
+    keys = json.loads((directory / "credentials.json").read_text())
+    ensure(
+        {site.name for site in rows.values()}
+        in (STANDALONE.keys(), TRAINING.keys(), (TRAINING | EXPANSION).keys(), REFITTED)
+        and set(keys) == rows.keys(),
+        "simulation_config_conflict",
+    )
+    for site in rows.values():
+        channel = await db.get(MachineChannel, site.channel)
+        ensure(
+            site.simulated
+            and site.factory == factory
+            and channel
+            and site.matches(channel)
+            and hashlib.sha256(keys[site.channel].encode()).hexdigest() == channel.token_hash,
+            "simulation_config_conflict",
+        )
+    return rows, keys
+
+
 async def commission(settings, directory: Path, factory, login):
     ensure(settings.environment == "local", "local_only")
     await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True, mode=0o700)
@@ -268,23 +302,7 @@ async def commission(settings, directory: Path, factory, login):
         prepare(directory)
         async with database.transaction() as db:
             if (directory / "sources.json").exists():
-                rows = registry(directory)
-                keys = json.loads((directory / "credentials.json").read_text())
-                ensure(
-                    {site.name for site in rows.values()} in (STANDALONE.keys(), TRAINING.keys())
-                    and set(keys) == rows.keys(),
-                    "simulation_config_conflict",
-                )
-                for site in rows.values():
-                    channel = await db.get(MachineChannel, site.channel)
-                    ensure(
-                        site.simulated
-                        and site.factory == factory
-                        and channel
-                        and site.matches(channel)
-                        and hashlib.sha256(keys[site.channel].encode()).hexdigest() == channel.token_hash,
-                        "simulation_config_conflict",
-                    )
+                await configured_sources(db, directory, factory)
                 return False
             sites, keys = await seed(db, factory, login)
             write_once(directory / "credentials.json", keys)

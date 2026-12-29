@@ -1,7 +1,7 @@
 import {fact,link,mentions,metric,prohibited,boundary,status,text,timestamp} from '../assistant/answers.js';
 import {isDraft} from './assistant-actions.js';
 import {assistantCall} from './assistant-client.js';
-import {stationQuestion} from './fulfillment-focus.js';
+import {actionQuantity,stationQuestion} from './fulfillment-focus.js';
 import {hasIdentifier} from './model-answers.js';
 import {esc,icon} from './ui.js';
 
@@ -34,7 +34,7 @@ export function reportIntent(q,last,anchor={}){
 }
 
 const heading=r=>text([r.days<0?'逾期 '+(-r.days)+' 天':r.days===0?'今天':r.days===1?'明天':r.due.slice(5),'欠 '+r.outstanding+' 件',r.available?'可交 '+r.available+' 件':'']);
-const causes=r=>r.issues.map(i=>text([i.station,i.label+' '+i.quantity+' 件'])).join('，');
+const causes=r=>r.issues.map(i=>text([i.station,actionQuantity(i)])).join('，');
 const pickLinks=(links,r)=>{
   const open=(type,id,label)=>links.push(link(type,id,label))-1;
   const order=open('order',r.id,'查看订单');
@@ -91,7 +91,7 @@ export function reportAnswer(c,report,question){
   if(diff)records.unshift(...diff.updates.map(v=>fact(v.number,'可交 '+(v.before?v.before.available:'未列入')+' → '+v.now.available+' 件','要求日 '+v.now.due)));
   if(analysis?.priorities)records.unshift(...analysis.priorities.map(v=>{
     const a=actions[v.index];
-    return fact('内网建议 · '+a.role,text([a.station,a.label+' '+a.quantity+' 件']),text([a.orders.join('、'),v.reason,v.question]));
+    return fact('内网建议 · '+a.role,text([a.station,actionQuantity(a)]),text([a.orders.join('、'),v.reason,v.question]));
   }));
   if(records.length>16)records.splice(15,Infinity,fact('其余明细','请重新查询','历史只保留前 15 条明细和当时的合计。'));
   return {action:['today','brief'].includes(kind)?kind:'risk',target:{},anchor:order?.id,report,indexes,links,movements,canCompare:c.actions.some(a=>a.id==='compare'),
@@ -140,7 +140,7 @@ function evidence(live,r,n){
     ${r.issues.map((i,j)=>{
       const path=(i.after||[]).map(v=>text([v.station,v.operation])).join(' → ');
       const busy=(i.busy||[]).map(v=>v.station+' 正由 '+v.order+' 占用或暂停').join('，');
-      return `<div class="da-item"><b>${esc(text([i.label+' '+i.quantity+' 件',i.role]))}</b>
+      return `<div class="da-item"><b>${esc(text([actionQuantity(i),i.role]))}</b>
         <small>${esc(text([i.product,i.drawing&&i.drawing+' 图',i.batchNo,i.station,i.operation]))}</small>
         ${i.reason?'<p>登记原因　'+esc(i.reason)+'</p>':''}
         ${path?'<small>后续　'+esc(path)+'</small>':''}${busy?'<small>'+esc(busy)+'</small>':''}
@@ -207,14 +207,14 @@ export function meetingAgenda(actions){
   const groups=new Map();
   actions.forEach((a,index)=>{
     const family=families[a.code];
-    const key=JSON.stringify([family?.[0]||a.code,a.station]);
+    const key=JSON.stringify([family?.[0]||a.code,a.station,!!a.retest]);
     if(!groups.has(key))groups.set(key,{index,items:[],family});
     groups.get(key).items.push(a);
   });
   return [...groups.values()].slice(0,3).map(({items,index,family})=>{
     if(items.length===1||!family)return {index};
     return {index,summary:family[1]+' '+items.reduce((n,a)=>n+a.quantity,0)+' 件',
-      detail:items.map(a=>a.orders.join('、')+' '+a.label+' '+a.quantity+' 件').join('，'),question:family[2]};
+      detail:items.map(a=>a.orders.join('、')+' '+actionQuantity(a)).join('，'),question:family[2]};
   });
 }
 
@@ -232,10 +232,10 @@ export function reportBody(live){
       ${live.intranet&&!priorities.length?'<button type="button" data-intranet>'+icon('spark')+'请内网模型分析</button>':''}</div>
       ${meeting.map(({index,reason,related,question,summary,detail},idx)=>{
         const a=actions[index];
-        return `<div class="da-priority"><i>${idx+1}</i><div><b>${esc(text([a.role,a.station,summary||a.label+' '+a.quantity+' 件']))}</b>
+        return `<div class="da-priority"><i>${idx+1}</i><div><b>${esc(text([a.role,a.station,summary||actionQuantity(a)]))}</b>
           <small>${esc(detail||a.orders.join('、'))}${reason?' · '+esc(reason):''}</small>
           <p>${esc(question||a.next)}</p>
-          ${related?.length?'<small>同岗可一并核对　'+esc(related.map(id=>actions[id].label+' '+actions[id].quantity+' 件').join('、'))+'</small>':''}
+          ${related?.length?'<small>同岗可一并核对　'+esc(related.map(id=>actionQuantity(actions[id])).join('、'))+'</small>':''}
           </div></div>`;
       }).join('')}</section>`:''}
     ${details.length?`<section><b>订单依据 · ${rows.length}</b>${details.slice(0,6).join('')}

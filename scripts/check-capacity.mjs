@@ -59,6 +59,26 @@ async function deepPages(page,view,total){
   const field=page.locator('main [data-list-page]');
   await field.waitFor();
   await paint(page);
+  if(!orders){
+    const cards=page.locator('main .tk-grid .tk-card');
+    const firstId=await cards.first().getAttribute('data-id');
+    const lastPage=Number(await field.getAttribute('max'));
+    assert.ok(lastPage>100);
+    await field.fill(String(lastPage));
+    await field.press('Enter');
+    await paint(page);
+    assert.match(await page.locator('main .lp-count').innerText(),new RegExp('–'+total+' / 共 '+total));
+    assert.notEqual(await cards.first().getAttribute('data-id'),firstId);
+    const search=page.locator('main [data-search]');
+    await search.fill('SO-TEST-0999');
+    await paint(page);
+    assert.equal(await field.inputValue(),'1');
+    assert.equal(await cards.count(),3);
+    await search.fill('');
+    await page.locator('[data-do=task-layout][data-id=table]').click();
+    await paint(page);
+    console.log('task cards',lastPage,'pages, last page and full-set search passed');
+  }
   const rows=page.locator('main .lp-window tbody tr[data-id]');
   const first=await rows.first().getAttribute('data-id');
   const pages=Number(await field.getAttribute('max'));
@@ -87,7 +107,7 @@ async function deepPages(page,view,total){
   assert.equal(await rows.count(),orders?1:3);
   await page.locator('main [data-search]').fill('');
   if(orders)await page.locator('[data-action=order-view][data-id=board]').click();
-  else await page.locator('[data-do=task-layout]').click();
+  else await page.locator('[data-do=task-layout][data-id=board]').click();
   const lane=page.locator('main [data-stage]:has(.lp-more)').first();
   const cards=lane.locator(orders?'.cockpit-card-main':'.fx-task-card');
   const ids=()=>cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.id));

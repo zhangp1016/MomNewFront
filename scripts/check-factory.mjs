@@ -9,8 +9,14 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE||'playwright');
+// The list suite signs in to the SQLite training site. A bare --lists used to
+// fall through to the default factory suite and report a misleading success.
+if(process.argv.includes('--lists')){
+  assert.ok(process.argv.includes('--experience'),'Use npm run check:lists (--experience --lists).');
+  assert.ok(!process.env.MINIMOM_UI_TEST_POSTGRES_URL,'The list suite uses the SQLite training site.');
+}
 const cwd=resolve('backend');
-const shots=resolve(cwd,'.local/factory-ui');
+const shots=resolve(cwd,process.env.FACTORY_SCREENSHOT_DIR||'.local/factory-ui');
 const python=resolve(cwd,'.venv/bin/python');
 await mkdir(shots,{recursive:true});
 const pg=process.env.MINIMOM_UI_TEST_POSTGRES_URL;
@@ -54,16 +60,24 @@ async function verify(){
     env.MINIMOM_DISPLAY_SESSION_MINUTES='540'; // only the isolated TV has a handover margin
   }
   execFileSync(python,[...run,'migrate'],{cwd,env});
-  if(process.argv.includes('--decisions')||process.argv.includes('--wallboard')){
+  if(process.argv.includes('--decisions')||process.argv.includes('--wallboard')||process.argv.includes('--expansion')){
     assert.ok(!pg,'Decision replay needs an isolated local SQLite file.');
     const {prepare}=await import('./check-decisions.mjs');
     prepare({python,cwd,temp,env,secret});
-    if(process.argv.includes('--wallboard')){
+    if(process.argv.includes('--wallboard')||process.argv.includes('--expansion')){
       env.MINIMOM_MDC_DIRECTORY=resolve(temp,'primary/mdc');
       execFileSync(python,['-m','examples.procet.install','--factory','main','--admin','admin'],{cwd,env});
     }
+    if(process.argv.includes('--expansion')){
+      const {prepareExpansion}=await import('./check-expansion.mjs');
+      pilot=await prepareExpansion({base,cwd,python,temp,env});
+    }
   }
-  if(process.argv.includes('--experience')){
+  if(process.argv.includes('--showcase')){
+    assert.ok(!pg,'Showcase exercises use a new, isolated SQLite training site.');
+    env.MINIMOM_EXPERIENCE_DIRECTORY=resolve(temp,'training');
+    execFileSync(python,['-m','tests.showcase_pilot',env.MINIMOM_EXPERIENCE_DIRECTORY],{cwd,env});
+  }else if(process.argv.includes('--experience')){
     assert.ok(!pg,'The trial factory is a separate local SQLite copy.');
     env.MINIMOM_EXPERIENCE_DIRECTORY=resolve(temp,'training');
     execFileSync(python,['-m','examples.experience.install','--directory',env.MINIMOM_EXPERIENCE_DIRECTORY],{cwd,env});
@@ -103,10 +117,19 @@ async function verify(){
     }
   };
   const edit=async values=>{
+    const intake=q('.fx-modal form[data-intake]');
+    if(await intake.count()){
+      if(values.code&&await intake.locator('[name=code]').isHidden())await intake.locator('[data-switch-number]').click();
+      if(('brand' in values||'specification' in values)&&await intake.locator('[data-supplement]:not([open])').count())
+        await intake.locator('[data-supplement] summary').click();
+      const scope=intake.locator('select[name=areaId]');
+      if(await scope.count()&&await scope.isVisible()&&!await scope.inputValue()&&await scope.locator('option[value=shared]').count())await scope.selectOption('shared');
+    }
     await fill(values);
     const installing=await q('.fx-modal [data-install-preview]').count();
     const response=page.waitForResponse(r=>/\/(commands|uploads|model-originals)$/.test(r.url()));
-    await q('.fx-modal [type=submit]').click();
+    const only=q('.fx-modal [data-only-spec]');
+    await (await only.count()?only:q('.fx-modal [type=submit]')).click();
     const result=await response;
     const payload=await result.json();
     assert.equal(result.status(),200,JSON.stringify(payload).slice(0,150));
@@ -117,6 +140,19 @@ async function verify(){
   };
   await page.goto(base);
   await q('.fx-login').waitFor();
+  if(process.argv.includes('--showcase')){
+    const {checkShowcase}=await import('./check-showcase.mjs');
+    await checkShowcase({page,q,view,click,fill,edit,base,snap});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: seven 45-order training exercises, role changes, quantity guards and isolation.');
+    return;
+  }
+  if(process.argv.includes('--expansion')){
+    await pilot.check({page,q,view,click,fill,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: two expanded shop floors, protocol streams, product files, orders, programs, quality and maintenance.');
+    return;
+  }
   if(process.argv.includes('--wallboard')){
     const {checkWallboard}=await import('./check-wallboard.mjs');
     await checkWallboard({page,q,click,fill,edit,base,snap,secret,temp});
@@ -156,6 +192,34 @@ async function verify(){
     await pilot.check({page,q,view,click,fill,edit,snap,secret,service});
     assert.deepEqual(errors,[]);
     console.log('PASS: mixed protocol lab, diagnostics, charts, simulated monitoring, playback and recovery.');
+    return;
+  }
+  if(process.argv.includes('--types')){
+    const {checkInstallationTypes}=await import('./check-installation-types.mjs');
+    await checkInstallationTypes({page,q,view,click,fill,edit,snap,secret,base});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: type settings, matching, layout installation, retirement and manual stations.');
+    return;
+  }
+  if(process.argv.includes('--equipment')){
+    const {checkEquipment}=await import('./check-equipment.mjs');
+    await checkEquipment({page,q,view,click,fill,edit,snap,secret,base});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: legacy storage, first confirmation, cross-area installation, unmount and linked layout.');
+    return;
+  }
+  if(process.argv.includes('--intake')){
+    const {checkIntake}=await import('./check-resource-intake.mjs');
+    await checkIntake({page,q,view,click,fill,edit,snap,secret,base});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: resource specifications, shared numbering rules, physical items, batches, installation and calibration.');
+    return;
+  }
+  if(process.argv.includes('--model-library')){
+    const {checkModelLibrary}=await import('./check-model-library.mjs');
+    await checkModelLibrary({page,q,view,click,fill,edit,snap,secret});
+    assert.deepEqual(errors,[]);
+    console.log('PASS: resource settings, facility selection, protected templates, owner, engineering releases and access preview.');
     return;
   }
   if(process.argv.includes('--resources')){
@@ -218,9 +282,25 @@ async function verify(){
   const manager=page;
   page=await newPage();
   await page.goto(base);
+  await q('form.fx-login').waitFor();
+  const theme=()=>q('html').getAttribute('data-theme');
+  assert.equal(await theme(),'light');
+  assert.equal(await q('.fx-entry h1').innerText(),'轻量化生产运营管理系统');
+  await snap('login-light');
+  await click('theme','.fx-entry-header');
+  assert.equal(await theme(),'dark');
+  await page.reload();
+  await q('form.fx-login').waitFor();
+  assert.equal(await theme(),'dark');
+  await snap('login-dark');
   await fill({login:'zhang',password:secret});
+  await click('theme','.fx-entry-header');
+  assert.equal(await theme(),'light');
+  assert.equal(await q('[name=login]').inputValue(),'zhang');
+  assert.equal(await q('[name=password]').inputValue(),secret);
   await q('.fx-login [type=submit]').click();
   await q('.fx-stats').waitFor();
+  assert.equal(await theme(),'light');
   assert.equal(await q('.fx-stats strong').first().innerText(),'1');
   assert.equal(await q('.fx-menu [data-id=staff]').count(),0);
   await page.keyboard.press('Control+k');
@@ -268,7 +348,8 @@ async function verify(){
   await snap('06-order');
   await click('open-task','.fx-drawer');
   await click('locate','.fx-drawer');
-  await q('.fx-drawer [data-do=monitor]').waitFor();
+  await q('.fx-drawer [data-do=open-order]').waitFor();
+  assert.equal(await q('.fx-drawer [data-do=monitor]').count(),0);
   await q('.fx-drawer [data-section=orders] summary').click();
   assert.equal(await q('.fx-drawer [data-do="station.save"]').count(),0);
   await delay(480);await snap('51-equipment');
@@ -349,7 +430,7 @@ async function verify(){
     }
     if(action==='ship'){
       await fill({quantity:6});
-      assert.equal(await q('[data-shipment]').innerText(),'可交 5 件，还差 1 件。');
+      assert.equal(await q('[data-shipment]').innerText(),'图版 B · 可交 5 件，超出 1 件。');
       assert.equal(await q('.fx-modal form').evaluate(form=>form.checkValidity()),false);
     }
     await edit({quantity:5});
@@ -381,14 +462,17 @@ async function verify(){
   await snap('09-mobile');
   await click('close','.fx-drawer');
   await view('resources');
-  assert.match(await q('.fx-main').innerText(),/45 件可用/);
-  assert.ok(await q('.fx-records').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Narrow-screen records must fit the viewport');
+  assert.match(await q('.fx-main .rs-spec-card').filter({hasText:'AL-01'}).innerText(),/可用量\s*45 件/);
+  assert.ok(await q('.rs-spec-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Narrow-screen cards must fit the viewport');
   await snap('10-mobile-resources');
   await click('account');await click('password');
   const nextSecret='ui-'+randomUUID();
   await fill({previous:secret,password:nextSecret,repeat:nextSecret});
   await q('.fx-modal [type=submit]').click();
   await q('.fx-login').waitFor();
+  assert.equal(await theme(),'dark');
+  assert.ok(await q('.fx-welcome').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await snap('login-mobile');
   await fill({login:'admin',password:nextSecret});
   await q('.fx-login [type=submit]').click();
   await view('orders');

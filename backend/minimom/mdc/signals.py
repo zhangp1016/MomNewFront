@@ -10,10 +10,46 @@ from .lab import MACHINES
 
 CYCLES = {name: spec.cycle for name, spec in MACHINES.items()}
 
+# (seconds, state, mode, optional controller message) before the next part.
+# These are read-only simulated signals, independent of MOM task transitions,
+# guard incidents and the explicitly authorised test runs below.
+SETUPS = {
+    "TC-03": ((15, "idle", "manual", None),),
+    "TC-04": ((50, "idle", "manual", None), (22, "idle", "jog", None)),
+    "TC-05": ((18, "idle", "mdi", None),),
+    "VMC-04": ((30, "idle", "edit", None), (42, "idle", "jog", None)),
+    "VMC-05": ((38, "alarm", "auto", "C204 冷却液液位低"), (12, "idle", "manual", None)),
+    "VMC-06": ((9, "idle", "manual", None),),
+}
 
-def production(machine, second):
+
+def production(machine, second, *, linked=False):
     duration, shift, rpm, feed, load, tools, program = CYCLES[machine]
     cycle, offset = divmod(int(second) + shift, duration)
+    setups = SETUPS.get(machine, ())
+    if linked and machine == "VMC-05":
+        # The demonstration follows the actual pause/resume of this virtual
+        # task. Do not replay the independent lab's periodic overload exercise.
+        setups = ()
+        load = 48
+    for seconds, state, mode, alarm in setups:
+        if offset < seconds:
+            setup = dict(
+                state=state,
+                mode=mode,
+                rpm=0,
+                loadPct=0,
+                powerKw=0,
+                feedMmMin=0,
+                program=program,
+                tool=tools[-1],
+                counter=max(0, 100 + cycle),
+            )
+            if alarm:
+                setup["alarm"] = alarm
+            return setup
+        offset -= seconds
+        duration -= seconds
     fraction = offset / duration
     step = next(i for i, stop in enumerate((0.08, 0.14, 0.47, 0.53, 0.6, 0.9, 0.95, 1)) if fraction < stop)
     turn = (0, 0.65, 1, 0, 0.7, 1.25, 0.3, 0)[step]
@@ -54,13 +90,13 @@ def reference(second, ref):
     return row
 
 
-def signal(source, runtime, at):
+def signal(source, runtime, at, demonstrator=None):
     seconds = max(0, at // 1000 - runtime.epoch)
     machine = source.name
-    row = production(machine, seconds)
     run = runtime.current(source.channel, at)
+    row = production(machine, seconds, linked=demonstrator is not None and not run)
     if not run:
-        return row
+        return demonstrator.frame(source, at // 1000, row) if demonstrator is not None else row
     elapsed = max(0, (at - run["started"]) // 1000)
     scenario = run["scenario"]
     token = run["id"]

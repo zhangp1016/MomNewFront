@@ -7,8 +7,8 @@ import {createServer} from 'node:net';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-async function ports(){
-  const listeners=Array.from({length:4},()=>createServer());
+export async function labPorts(count=4){
+  const listeners=Array.from({length:count},()=>createServer());
   try{
     await Promise.all(listeners.map(async s=>{s.listen(0,'127.0.0.1');await once(s,'listening');}));
     return listeners.map(s=>s.address().port);
@@ -18,7 +18,7 @@ async function ports(){
 export async function prepareLab({base,cwd,python,temp,env,secret}){
   const agent=process.env.MINIMOM_AGENT_BIN||resolve(cwd,'.local/v0999/mtc/usr/bin/agent');
   await access(agent);
-  const endpoints=await ports();
+  const endpoints=await labPorts();
   delete env.MINIMOM_MDC_DIRECTORY;
   execFileSync(python,['-m','examples.mdc_browser'],{cwd,env:{
     ...env,MDC_UI_TEMP:temp,MDC_UI_ACCOUNT:secret,MDC_UI_PORTS:endpoints.join(',')
@@ -235,7 +235,15 @@ export async function prepareLab({base,cwd,python,temp,env,secret}){
       for(const [width,height] of [[2490,1280],[1440,900],[1366,768],[1024,768],[820,1024],[390,844]]){
         await page.setViewportSize({width,height});
         const action=q('[data-do=mg-archive][data-id=hold]');
-        await action.scrollIntoViewIfNeeded();
+        // A signal refresh may replace the button while Playwright waits for stable bounds.
+        // Scroll and measure the current button in the same render pass.
+        assert.ok(await action.evaluate(el=>{
+          el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+          const box=el.getBoundingClientRect();
+          const pane=el.closest('#monitor-bottom-content').getBoundingClientRect();
+          return box.width>0&&box.height>0&&box.top>=Math.max(pane.top,0)-1&&
+            box.bottom<=Math.min(pane.bottom,innerHeight)+1;
+        }),'equipment permission is reachable at '+width);
         assert.ok(await q('#monitor-bottom-content').evaluate(el=>el.scrollWidth<=el.clientWidth+2));
         const distance=await q('.mg-dispatch').evaluate(el=>{
           const a=el.querySelector('[aria-pressed=true]').getBoundingClientRect();

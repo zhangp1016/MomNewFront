@@ -131,10 +131,27 @@ export function enclosure(build,f,{lathe,detail,id}){
   box(f.raw,0,h-.306,z+.021,opening*1.92,.019,.022);
   box(f.black,0,h-.326,z+.023,opening*1.92,.014,.02);
   if(!lathe){
+    // Raised Z-axis cover and left tool magazine distinguish the vertical machine
+    // even in an overhead layout. Keep all projections inside its original footprint.
+    const azure=[f.blue[0],'#17639a'];
+    box(azure,0,h-.165,z+.022,2*opening,.169,.029);
+    for(const sign of [-1,1]){
+      box(azure,sign*(opening+.077),1.765,z-.006,.117,1.956,.053,.009);
+      box(azure,sign*(half+.015),h-.238,0,.036,.116,z*2-.088);
+    }
+    box(azure,-(half+opening)/2,1.48,z+.024,.251,.562,.018);
+    for(let i=0;i<3;i++)box(f.steel,-(half+opening)/2,1.319+.123*i,z+.039,.141,.034,.015);
+    hood.drum(f.casework,-1.234,h+.106,.398,.43,.202);
+    hood.drum(azure,-1.234,h+.216,.398,.393,.048);
+    hood.drum(f.raw,-1.234,h+.251,.398,.145,.043);
+    if(detail)for(let n=0;n<12;n++){
+      const theta=n*Math.PI/6;
+      hood.drum(f.black,-1.234+.289*Math.cos(theta),h+.243,.398+.289*Math.sin(theta),.031,.012);
+    }
     hood.box(f.casework,-.25,h+.124,-.31,1.23,.325,1.14,.087);
     hood.box(f.rubber,-.25,h+.289,-.31,1,.02,.89);
     for(let n=0;n<11;n++)hood.box(f.raw,-.68+n*.086,h+.304,-.31,.032,.025,.8);
-    hood.box(f.trim,.577,h+.086,-.516,.361,.208,.77,.03);
+    hood.box(azure,.577,h+.086,-.516,.361,.208,.77,.03);
     hood.pipe(f.raw,[[-.82,h+.16,-.45],[-1.056,h+.16,-.449],[-1.232,h+.065,-.45],[-1.232,h-.101,-.45]],.068);
   }else{
     hood.box(f.trim,-1.526,h+.042,-.27,.684,.153,.95,.055);

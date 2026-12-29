@@ -42,6 +42,7 @@ export function cockpitContext(order){
   return {stage,stageName:stageLabel(stage),risks,operation,next,pending};
 }
 
+const deliveryLine=order=>`<small class="cockpit-delivery">${esc(order.deliveryStage)}</small>`;
 const shippedCount=order=>order.shipped??deliveryStatus(order).reduce((sum,line)=>sum+line.shipped,0);
 
 function moreOrders(total,limit){
@@ -61,7 +62,7 @@ function board(rows,{selected,progress,orderLabel,badge,button,linked,stageFilte
               <span class="cockpit-card-meta"><span>交期</span><time>${esc(order.due||'待确认')}</time></span>
               <span class="cockpit-card-meta"><span>${orderLabel(order)}</span><b>${order.quantity?Math.round(order.good/order.quantity*100):0}%</b></span>
               ${progress(order)}
-              ${shippedCount(order)?`<small>已交付 ${shippedCount(order)} / ${order.quantity} 件</small>`:''}
+              ${order.deliveryStage?deliveryLine(order):shippedCount(order)?`<small>已交付 ${shippedCount(order)} / ${order.quantity} 件</small>`:''}
               ${order.balanceLine?`<small>${esc(order.balanceLine)}</small>`:''}
               ${order.attention?`<small>${esc(order.attention)}</small>`:''}
               ${risks.length?`<span class="cockpit-risks">${riskLabels(risks)}</span>`:''}
@@ -81,7 +82,7 @@ function orderTable(rows,{selected,progress,orderLabel,badge,button,linked,remot
       <td>${button(`<strong>${esc(order.number??order.id)}</strong>`,'order',esc(order.id))}<small>${esc(order.name)}</small></td>
       <td>${esc(order.customer)}</td><td>${esc(order.due||'待确认')}</td><td>${badge(order.state)}<small>${stageLabel(stage)}</small></td>
       <td>${remote?esc(order.processVersion||'—'):order.items?order.items.filter(item=>item.processVersionId).length+' / '+order.items.length+' 项就绪':order.processVersion?esc(order.processVersion):order.lifecycle&&order.lifecycle!=='已发布'?'待关联':'已准备'}</td>
-      <td class="table-progress">${orderLabel(order)}${progress(order)}${shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}${order.balanceLine?`<small>${esc(order.balanceLine)}</small>`:''}</td>
+      <td class="table-progress">${orderLabel(order)}${progress(order)}${order.deliveryStage?deliveryLine(order):shippedCount(order)?`<small>已交付 ${shippedCount(order)} 件</small>`:''}${order.balanceLine?`<small>${esc(order.balanceLine)}</small>`:''}</td>
       <td><div class="cockpit-risks">${riskLabels(risks)||'—'}</div>${order.attention?`<small>${esc(order.attention)}</small>`:''}</td>
       <td>${esc(linked(order).join(' · ')||'待分配')}</td>
       <td class="row-actions">${button('查看详情','order',esc(order.id))}${remote?locate?.(order)||'':linked(order).length?button('车间定位','locate',esc(order.id)):''}</td>

@@ -255,7 +255,8 @@ async def test_models_raw_and_bundle_grants_and_archive(workbench):
     models = []
     spec_ids = []
     for typ, code in [("machine", "VMC-10"), ("material", "AL"), ("toolAssembly", "T06"), ("fixture", "J01")]:
-        rid = await write(a, "resource.save", name=code, code=code, type=typ, unit="件")
+        extra = {"stationType": "mill"} if typ == "machine" else {}
+        rid = await write(a, "resource.save", name=code, code=code, type=typ, unit="件", **extra)
         spec_ids.append(rid)
         meta = dict(
             resourceId=rid,
@@ -362,7 +363,15 @@ async def test_models_raw_and_bundle_grants_and_archive(workbench):
             params={"purpose": "engineering", "target": "通用"},
         )
     ).status_code == 200
+    # A setup is a version filter, never a source of download rights.
+    client = await write(a, "model.client", code="SIM", name="仿真", access="query")
+    for target in (mid, models[-1]):
+        await write(a, "model.publish", id=target, clientIds=[client], confirmed=True)
+    request = {"clientId": client, "query": {"manifestId": stored["id"]}}
+    limited = await checked(a.post(SHOP + "/model-access/preview", json=request))
+    assert [m["modelVersionId"] for m in limited["models"]] == [mid]
     await write(a, "model.revoke", id=mid)
+    assert not (await checked(a.post(SHOP + "/model-access/preview", json=request)))["models"]
     await checked(a.get(url), 409)
     await checked(a.get(SHOP + "/files/" + by_id(fixture["models"], mid)["fileId"]), 409)
     assert (await workspace(a))["manifests"][0] == stored
@@ -475,6 +484,10 @@ async def test_delivery_split_by_drawing_and_future_batches(workbench):
     await lot("C-01", 12, new)
     await lot("C-02", 38, new)
     delivery = dict(drawing="C", number="D-001", lineId=line)
+    assert (
+        await write(a, "delivery.create", drawing="A", lineId=line, quantity=1, expected=409)
+        == "delivery_drawing"
+    )
     assert await write(a, "delivery.create", **delivery, quantity=51, expected=409) == "excess_delivery"
     note_id = await write(a, "delivery.create", **delivery, quantity=20)
     order = (await workspace(a))["orders"][0]

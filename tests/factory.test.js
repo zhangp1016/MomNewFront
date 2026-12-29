@@ -67,7 +67,8 @@ test('待检任务直达对应批次，当前交接单只提供一次操作并�
   assert.doesNotMatch(inspection.actions,/data-do="open-order"/);
   assert.match(inspection.body,/data-do="open-order" data-id="order"/);
   task.state='waiting';
-  ctx.d.transfers=[{id:'old',batchId:'second',state:'received',sourceArea:'粗车',targetArea:'精车'},
+  ctx.d.tasks.push({...task,id:'earlier',state:'completed'});
+  ctx.d.transfers=[{id:'old',batchId:'second',targetTaskId:'earlier',state:'received',sourceArea:'粗车',targetArea:'精车'},
     {id:'move',batchId:'second',targetTaskId:task.id,state:'transit',sourceArea:'精车',targetArea:'终检'}];
   const {body,actions}=tasks(ctx).drawer;
   assert.match(body,/精车 → 终检/);
@@ -132,10 +133,10 @@ test('全厂指标按订单和在制批次去重，待交接与差异归到当�
 
 test('返工显示材料已扣减、器具已归还，受限工位不提供越权整单入口',()=>{
   const at='2026-12-17T00:00:00Z';
-  const task={id:'op',state:'running',operatorId:'p',orderId:'outside',name:'终检',stationCode:'QC-01',
+  const task={id:'op',state:'running',operatorId:'p',orderId:'outside',name:'终检',stationId:'qc',stationCode:'QC-01',
     done:4,quantity:5,requirements:[],files:[],records:[{kind:'rework',quantity:1,at,actor:'张工'}],
     uses:['material','gauge'].map(resourceId=>({resourceId,assetCode:resourceId,source:'采购',quantity:1,unit:'件',startedAt:at,endedAt:at}))};
-  const ctx={d:{orders:[],tasks:[task],resources:[{id:'material',type:'material'},{id:'gauge',type:'gauge'}]},
+  const ctx={d:{orders:[],stations:[{id:'qc',type:'qc',active:true}],tasks:[task],resources:[{id:'material',type:'material'},{id:'gauge',type:'gauge'}]},
     s:{filter:'',id:'op',q:''},p:{id:'p'},can:()=>true};
   const view=tasks(ctx);
   assert.match(view.drawer.body,/返工沿用/);

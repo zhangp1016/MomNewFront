@@ -1,11 +1,12 @@
 import {drawTimeline} from '../monitor/timeline.js';
 import {esc} from './ui.js';
+import {manualStation} from './type-data.js';
 
 const names={running:'运行',idle:'待机',alarm:'告警',offline:'离线',manual:'人工工位',unknown:'未采集'};
 // The panorama uses the protocol for both kinds of feed. Diagnostics and event evidence keep the original source.
 export const monitorProtocol=channel=>channel?(channel.adapter?.protocol||'设备采集'):'未采集';
 export const findings={breakage:'确认断刀',chipping:'确认崩刃',other:'其他原因',false_alarm:'误报'};
-export const signalLabel=st=>st?.type==='qc'?'人工工位':st?.quality==='stale'?'采集过期':
+export const signalLabel=st=>manualStation(st)?'人工工位':st?.quality==='stale'?'采集过期':
   st?.quality==='offline'?'离线':st?.quality==='valid'?names[st.state]||'未采集':'未采集';
 export const timeLabel=stamp=>stamp?new Date(stamp).toLocaleTimeString('zh-CN',{hour12:false}):'—';
 export const observationTime=data=>data?.observedNow??Date.parse(data?.asOf);

@@ -7,10 +7,29 @@ const reviewAt={
   rework:'返工报工后',replacement:'补投报工后',ready:'领取任务后',running:'下一次报工后',
   waiting:'前序完工后',ship:'发运前',correction:'冲销核对后'
 };
-export const focusLine=a=>a?[a.station,a.label+(a.quantity?' '+a.quantity+' 件':'')].filter(Boolean).join(' · '):'';
+export function actionQuantity(a){
+  // Legacy attention rows carry only the affected WIP, never display it as the sample size.
+  if(a.code==='first'){
+    const batch=a.batchQuantity??a.quantity;
+    return a.label+(a.inspectionQuantity?' '+a.inspectionQuantity+' 件':'')+(batch?' · 批量 '+batch+' 件':'');
+  }
+  return a.label+(a.quantity?' '+a.quantity+' 件':'');
+}
+export const focusLine=a=>a?[a.station,actionQuantity(a)].filter(Boolean).join(' · '):'';
 export const checkpoint=a=>a&&reviewAt[a.code];
 export const balanceLine=o=>o?.items&&o.outstanding>0&&Number.isInteger(o.available)?
   (o.attention?.code==='conflict'?'数量待核实':'欠交 '+o.outstanding+' · 可交 '+o.available+' 件'):'';
+// Finishing production does not imply the customer has received the goods.
+export function deliveryStage(o){
+  if(!o?.items||o.deliveredOn||o.state==='delivered'||o.attention?.code==='conflict')return '';
+  if(o.state!=='completed'&&!o.shipped)return '';
+  const remaining=o.quantity-o.shipped;
+  if(remaining<=0||!Number.isInteger(o.available)||o.available>remaining)return '';
+  const lots=o.items.flatMap(l=>l.batches||[]);
+  const release=lots.reduce((n,b)=>n+(b.technicalHold?0:Math.max(0,b.good-b.released-b.frozen)),0);
+  return [o.shipped?'已交 '+o.shipped+'/'+o.quantity:'',release>0?'待放行 '+release+' 件':'',
+    o.available?'待发货 '+o.available+' 件':''].filter(Boolean).join(' · ');
+}
 export function orderImpact(o,t){
   if(!o||!t?.batchId||t.state==='completed'||!o.items)return '';
   const batch=o.items.flatMap(l=>l.batches||[]).find(b=>b.id===t.batchId);

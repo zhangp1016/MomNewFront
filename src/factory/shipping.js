@@ -49,16 +49,19 @@ export function shippingPage(ctx,order,ledger){
     panel('clipboard','交付单',docs.join('')+(historic.length?hint('升级前的交付记录')+ledger(historic):'')||hint('尚未登记交付。'),tag(entries.length+' 份')));
 }
 const rowCaption=a=>esc(a.batchNo+' · 工艺 '+a.version+' · '+a.quantity+' 件 · 追溯资料与实物');
-export const shippingFields=(p,n)=>input('number','交付单号（留空自动生成）','','text','maxlength="40"')+
+export const shippingFields=(p,n,drawing='')=>input('number','交付单号（留空自动生成）','','text','maxlength="40"')+
   input('shippedOn','交付日期',p.workshop.businessDate,'date','required max="'+esc(p.workshop.businessDate)+'"')+
-  `<p class="fx-hint" data-shipment aria-live="polite">可交 ${n} 件。</p>`;
+  `<p class="fx-hint" data-shipment="${esc(drawing||'')}" aria-live="polite">${drawing?'图版 '+esc(drawing)+' · ':''}可交 ${n} 件。</p>`;
 export function shippingForm({d,p},lineId,drawing){
   const line=lookup(d.orders.flatMap(o=>o.items),lineId);
   const group=drawingBalances(line).find(g=>g.drawing===drawing);
-  if(!group?.available)throw Error('所选图版暂无可交数量，请刷新。');
+  if(!group?.available){
+    const options=drawingBalances(line).filter(g=>g.drawing&&g.available).map(g=>'图版 '+g.drawing+' 可交 '+g.available+' 件');
+    throw Error((group?'所选图版暂无可交数量。':'订单行没有匹配该图版的批次。')+(options.join('，')||'请核对放行记录。'));
+  }
   return fields('按图版交付 · '+drawing,'delivery.create',
     hint(line.productName+' · 仅从本行同图版按批号顺序分配，技术暂停的批次不参与。')+
     group.batches.filter(b=>b.available).map(b=>row(b.batchNo,'可交 '+b.available+' 件')).join('')+
-    count('quantity','交付数量',group.available,group.available)+shippingFields(p,group.available)+note('交付凭证 / 备注'),'','确认交付',
+    count('quantity','交付数量',group.available,group.available)+shippingFields(p,group.available,drawing)+note('交付凭证 / 备注'),'','确认交付',
     form=>({...data(form),lineId,drawing,number:data(form).number.trim()||null}));
 }

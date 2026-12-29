@@ -66,6 +66,13 @@ test('设备全景按协议和授权实物标识通道，两种来源的巡检�
   ctx.d.stations=[{...station,quality:'valid',state:'running'}];
   const channel={stationId:station.id,source:'模拟采集 · OPC UA',adapter:{protocol:'OPC UA',simulated:true}};
   ctx.d.channels=[channel];
+  const drawer=stationDrawer(ctx,ctx.d.stations[0]).body;
+  assert.match(drawer,/设备运行/);
+  assert.match(drawer,/实物 EQ-01/);
+  assert.match(drawer,/模拟采集/);
+  assert.match(drawer,/data-section="equipment-record">\s*<summary>/);
+  assert.ok(drawer.indexOf('data-reading="rpm"')<drawer.indexOf('当前任务'));
+  assert.doesNotMatch(drawer,/剩余时间|EQ-01.*EQ-01/);
   const preview=monitor(ctx).body;
   assert.match(preview,/title="OPC UA · EQ-01">OPC UA · EQ-01</);
   assert.doesNotMatch(preview,/模拟采[样集]|不作为本批加工凭据|业务数据/);
@@ -91,12 +98,53 @@ test('全景隐藏常规采样说明，过期、离线及运行与暂停冲突�
   }
 });
 
-test('未采集和未安装设备都可以看全景，不能把工序当作机床运行信号',()=>{
-  const ctx=setup();
+test('空工位显示工位与任务，不显示设备外观、采集或全景',()=>{
+  const ctx=setup([task('reserve','ready')]);
   ctx.d.resources=[];
   const drawer=stationDrawer(ctx,station);
-  assert.match(drawer.body,/未接入采集/);
+  assert.equal(stationInfo(ctx,station).model,undefined);
+  assert.equal(drawer.title,'工位详情');
+  assert.match(drawer.body,/工位概况/);
   assert.match(drawer.body,/未安装设备/);
+  assert.match(drawer.body,/工位类型/);
+  assert.match(drawer.body,/LOT-reserve/);
+  assert.match(drawer.actions,/查看订单详情/);
+  assert.doesNotMatch(drawer.body+drawer.actions,/设备名称|三维外观|车削模型|全景|未采集|状态来源|data-do="(?:binding|station-stock)"/);
+  const direct=monitor(ctx);
+  assert.equal(direct.info,undefined);
+  assert.match(direct.body,/尚未安装设备/);
+  assert.doesNotMatch(direct.body,/data-eq-station|id="monitor"|车削模型/);
+});
+
+test('空工位按权限和库存提供安装操作，实物卸下后不沿用原模型',()=>{
+  const ctx=setup([],['assets.edit','resources.read']);
+  const spec=ctx.d.resources[0];
+  spec.active=true;
+  const asset=spec.assets[1];
+  Object.assign(asset,{stationId:null,state:'maintenance',areaId:'a'});
+  const vacant={...station,machineInstalled:false};
+  assert.match(stationDrawer(ctx,vacant).actions,/前往资源库/);
+  asset.state='available';
+  assert.match(stationDrawer(ctx,vacant).actions,/前往资源库/);
+  spec.stationType='lathe';
+  assert.match(stationDrawer(ctx,vacant).actions,/data-do="binding"/);
+  ctx.d.channels=[{stationId:station.id,source:'旧通道'}];
+  assert.equal(stationInfo(ctx,vacant).channel,undefined);
+  ctx.d.resources=undefined;
+  ctx.can=()=>false;
+  assert.equal(stationDrawer(ctx,vacant).actions,'');
+  const installed={...station,machineInstalled:true};
+  assert.match(stationDrawer(ctx,installed).actions,/设备全景监控/);
+  ctx.d.layouts[0].stations[0].reserved=true;
+  assert.equal(stationInfo(ctx,station).model,undefined);
+});
+
+test('已安装但未采集的设备保留三维外观和全景，不能把工序当作运行信号',()=>{
+  const ctx=setup();
+  const drawer=stationDrawer(ctx,station);
+  assert.match(drawer.body,/未接入采集/);
+  assert.match(drawer.body,/三维外观/);
+  assert.doesNotMatch(drawer.body,/未安装设备/);
   assert.doesNotMatch(drawer.actions,/订单/);
   assert.match(drawer.actions,/设备全景监控/);
   assert.match(monitor(ctx).body,/暂无在制任务/);
@@ -187,8 +235,10 @@ test('程序资料只证明工艺附件，未采集时不推断已下发或正�
   const screen=analyze(ctx,'program');
   assert.match(screen,/2 份程序附件/);
   assert.match(screen,/精车 &lt;A&gt;\.nc/);
-  assert.match(screen,/无传输记录/);
-  assert.match(screen,/无回读证据/);
+  assert.match(screen,/人工交接[\s\S]*无查看权限/);
+  assert.match(screen,/未采集数控系统正在执行的程序/);
+  assert.match(screen,/尚未接入机床回读/);
+  assert.doesNotMatch(screen,/暂无可见交接单|暂无可见回传件/);
   assert.doesNotMatch(screen,/模拟接收成功|文件一致|已下发程序/);
   Object.assign(ctx.s.monitor,{tab:'trend',analysis:'joint'});
   assert.match(monitor(ctx).body,/2 份程序附件/);

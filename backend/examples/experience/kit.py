@@ -11,8 +11,8 @@ from .programs import listing, op_id
 KIT = Path(__file__).with_name("kit.zip")
 
 
-def entries(p):
-    return {
+def entries(p, *, process_only=False):
+    documents = {
         "drawing": ("drawing", p.key + "-DWG.pdf"),
         "image": ("image", p.key + ".jpg"),
         "model": ("part", p.key + ".step"),
@@ -23,17 +23,20 @@ def entries(p):
         "nc2": ("program", op_id(p, 2)),
         "quality": ("inspection", p.key + "-QC.pdf"),
     }
+    if process_only:
+        return {k: v for k, v in documents.items() if k not in ("drawing", "image", "model")}
+    return documents
 
 
-def open_kit(path=KIT):
+def open_kit(path=KIT, *, parts=PACKS, process_only=False, program_listing=listing):
     result = {}
     numbers = set()
     with ZipFile(path) as bundle:
         expected = json.loads(bundle.read("manifest.json"))
         seen = set()
-        for p in PACKS:
+        for p in parts:
             record = result[p.key] = {}
-            for key, (kind, name) in entries(p).items():
+            for key, (kind, name) in entries(p, process_only=process_only).items():
                 fn = p.key + "/" + name
                 if bundle.getinfo(fn).file_size > 4_000_000:
                     raise ValueError("Unexpected training document size: " + fn)
@@ -44,7 +47,7 @@ def open_kit(path=KIT):
                 if kind == "program":
                     stage = int(key[-1])
                     number = p.program(stage)
-                    if number in numbers or data != listing(p, stage):
+                    if number in numbers or data != program_listing(p, stage):
                         raise ValueError("Check NC program or number: " + name)
                     numbers.add(number)
                 record[key] = (kind, name, data)

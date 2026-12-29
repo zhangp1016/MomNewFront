@@ -91,6 +91,7 @@ async def execute(args):
                             "reconnects",
                             "inputError",
                             "outputError",
+                            "docker",
                         )
                     },
                 )

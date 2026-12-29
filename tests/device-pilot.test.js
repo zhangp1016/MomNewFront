@@ -63,12 +63,12 @@ test('服务端时间过期时，即使表单占用或时区不同，也不继�
 });
 
 test('无交接权限不能建单，任务暂停或机床未绑定时授权用户也不能取件',()=>{
-  const data={task:{id:'job',state:'running'},asset:{code:'M'},station:{code:'S'}};
+  const data={task:{id:'job',state:'running'},asset:{code:'M'},station:{code:'S'},observations:{issues:[]}};
   const files=[{id:'f',name:'文件 <x>',version:'A'}];
   assert.equal(handoffPanel({can:()=>false},data,files),'');
   assert.match(handoffPanel({can:()=>true},data,files),/建立交接单/);
   assert.match(handoffPanel({can:()=>true},data,files),/文件 &lt;x&gt;/);
-  for(const fields of [{asset:null},{occupied:true},{task:{...data.task,technicalHold:true}},{task:null}]){
+  for(const fields of [{asset:null},{occupied:true},{task:{...data.task,technicalHold:true}},{task:null},{observations:null}]){
     assert.doesNotMatch(handoffPanel({can:()=>true},{...data,...fields},files),/建立交接单/);
   }
 });

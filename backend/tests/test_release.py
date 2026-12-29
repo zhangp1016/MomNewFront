@@ -171,16 +171,44 @@ async def test_withdraw_quantity_and_archive(site):
 async def test_first_article_and_refusal_of_downstream_corrections(site):
     app, a = site
     oid, _, _, _, (r, f, q) = await operations(a, first=True, quantity=2)
+
+    async def cross_check(done, *, inspection=False, retry=False):
+        for query in ("", "?catalog=compact&operations=index"):
+            d = await checked(a.get(SHOP + "/workspace" + query))
+            t = by_id(d["tasks"], r)
+            assert t["state"] == "running" and t["done"] == done
+            assert t["firstRetest"] is retry
+            action = d["orders"][0].get("attention") or {}
+            if inspection:
+                assert action["code"] == "first" and action["retest"] is retry
+                quantities = (action["inspectionQuantity"], action["batchQuantity"], action["quantity"])
+                assert quantities == (1, 2, 2)
+            else:
+                assert action.get("code") != "first"
+        panel = await checked(a.get(SHOP + "/wallboard"))
+        station = next(st for st in panel["stations"] if st["code"] == "R01")
+        phase = "first" if inspection else "running"
+        assert station["counts"] == {phase: 1}
+        progress = station["progress"]
+        assert (progress["kind"], progress["done"], progress["quantity"]) == (phase, done, 2)
+        assert progress.get("awaitingReport", False) == (done == 0)
+        assert progress.get("retest", False) == retry
+
     await write(a, "task.act", action="claim", id=r)
+    await cross_check(0)
     assert await write(a, "task.report", id=r, quantity=2, expected=409) == "first_required"
     await write(a, "task.report", id=r, quantity=1)
+    await cross_check(1, inspection=True)
     assert await write(a, "task.report", id=r, quantity=1, expected=409) == "first_required"
     async with http(app) as worker:
         await person(app, a, worker, ["operator"])
         await write(worker, "task.first", id=r, decision="accept", reason="试图自审", expected=403)
     await write(a, "task.first", id=r, decision="reject", reason="返修定位面")
+    await cross_check(0, retry=True)
     await write(a, "task.report", id=r, quantity=1)
+    await cross_check(1, inspection=True, retry=True)
     await write(a, "task.first", id=r, decision="accept", reason="尺寸合格")
+    await cross_check(1)
     await write(a, "task.report", id=r, quantity=1)
     d = await workspace(a)
     report = by_id(d["tasks"], r)["records"][0]["id"]

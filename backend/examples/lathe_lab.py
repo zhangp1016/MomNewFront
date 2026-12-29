@@ -47,7 +47,9 @@ async def commission(settings, password):
             station = await command(
                 "station.save", code="CNC-03", name="模拟数控车床", type="lathe", x=-6, z=0, angle=15
             )
-            spec = await command("resource.save", code="SIM", name="数控车床", type="machine", unit="台")
+            spec = await command(
+                "resource.save", code="SIM", name="数控车床", type="machine", unit="台", stationType="lathe"
+            )
             asset = await command(
                 "asset.save",
                 resourceId=spec["id"],

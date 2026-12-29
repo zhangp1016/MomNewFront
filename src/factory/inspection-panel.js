@@ -10,9 +10,9 @@ export function toggleMetric(selected,id){
   return selected.length===1?selected:selected.filter(i=>i!==id);
 }
 
-const stateName={open:'待复核',requested:'待现场核验',verified:'已核验 · 待归档'};
+export const stateName={open:'待复核',requested:'待现场核验',verified:'已核验 · 待归档',closed:'已归档'};
 const alertName={breakage:'疑似断刀',chipping:'疑似崩刃',overload:'持续过载',wear:'磨损趋势'};
-const reviewLink=(id,label)=>`<button type="button" data-action="monitor-link" data-id="guard" data-record="${esc(id)}">${label}${icon('arrow')}</button>`;
+export const reviewLink=(id,label)=>`<button type="button" data-action="monitor-link" data-id="guard" data-record="${esc(id)}">${esc(label)}${icon('arrow')}</button>`;
 
 // A human decision is time-sensitive. A case pending field verification or archival is not.
 export function requestFor(info){
@@ -106,18 +106,24 @@ export function paintLive(panel,info){
   }
 }
 
-function reviewCard(info,item,engineering){
+export function caseEvidence(info,item,engineering){
   const trace=sampleOf(item),source=item.evidence?.sample,sample=source||item.evidence?.atReport;
   const stamp=source?.capturedAt||item.openedAt;
-  const date=stamp&&dateAt(stamp)!==dateAt(info.observations.asOf)?dateAt(stamp).slice(5)+' ':'';
   const context=[engineering&&sample?.program,engineering&&sample?.block,sample?.tool].filter(Boolean).map(esc).join(' · ');
   const title=source?.incident?.detail||item.events?.[0]?.note||monitorKinds[item.category]||'现场上报';
   const valid=trace&&Date.parse(trace.capturedAt)>=Date.parse(info.observations.asOf)-7*86400000;
+  const jump=valid?`<button type="button" data-do="eq-trace" data-id="${sampleTarget(trace)}">${source?'定位事发时刻':'定位上报采样'}${icon('forward')}</button>`:'';
+  return {stamp,context,title,jump,source};
+}
+
+function reviewCard(info,item,engineering){
+  const {stamp,context,title,jump,source}=caseEvidence(info,item,engineering);
+  const date=stamp&&dateAt(stamp)!==dateAt(info.observations.asOf)?dateAt(stamp).slice(5)+' ':'';
   return `<div class="ip-record">
     <div><b data-status="${esc(item.state)}">${stateName[item.state]||'待复核'}</b>${reviewLink(item.ref||item.id,'查看记录')}</div>
     <strong title="${esc(title)}">${esc(title)}</strong>
-    <span>${item.evidence?.sample?'发生于':'现场上报'} ${date}${timeLabel(stamp)}${context?' · '+context:''}</span>
-    ${valid?`<button type="button" data-do="eq-trace" data-id="${sampleTarget(trace)}">${item.evidence.sample?'定位事发时刻':'定位上报采样'}${icon('forward')}</button>`:''}
+    <span>${source?'发生于':'现场上报'} ${date}${timeLabel(stamp)}${context?' · '+context:''}</span>
+    ${jump}
   </div>`;
 }
 

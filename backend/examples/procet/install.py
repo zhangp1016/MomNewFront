@@ -64,6 +64,7 @@ async def install(database, factory="main", login="admin"):
                 code=code,
                 name=model["name"],
                 type="machine",
+                stationType=model["type"],
                 unit="台",
                 specification=f"{model['model']} · Procet 参考外观，尺寸及加工能力以实机为准。",
             )

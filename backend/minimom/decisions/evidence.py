@@ -124,6 +124,14 @@ def line_evidence(line, transfers):
         }
         if lot:
             row.update(batchId=lot["id"], batchNo=lot["batchNo"], drawing=lot.get("drawing"))
+            if code == "first":
+                # The full WIP blocks delivery. Only the reported first piece goes to inspection.
+                retry = task.get("firstRetest") or any(
+                    e["kind"] == "first.reject" and e["taskId"] == task["id"] for e in lot["records"]
+                )
+                row.update(inspectionQuantity=task["done"], batchQuantity=lot["quantity"], retest=retry)
+                if retry:
+                    row["label"] = "首件复验"
             if code in {"technical", "blocked", "frozen"}:
                 kind = {"technical": "technical.hold", "blocked": "block", "frozen": "freeze"}[code]
                 row["reason"] = next(
@@ -259,7 +267,7 @@ def next_actions(rows):
         for i in row["issues"]:
             code = i["code"]
             place = i.get("station") if code not in READY else None
-            key = (code, place)
+            key = (code, place, i.get("retest", False))
             item = groups.setdefault(
                 key,
                 {
@@ -276,6 +284,10 @@ def next_actions(rows):
             if row["number"] not in item["orders"]:
                 item["orders"].append(row["number"])
             item["quantity"] += i["quantity"]
+            if code == "first" and "inspectionQuantity" in i:
+                item["retest"] = i["retest"]
+                for field in ("inspectionQuantity", "batchQuantity"):
+                    item[field] = item.get(field, 0) + i[field]
     return sorted(groups.values(), key=lambda g: (g["days"], RANK[g["code"]], -g["quantity"]))
 
 

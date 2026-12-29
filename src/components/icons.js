@@ -1,9 +1,8 @@
-// All symbols use the same 24×24 view box and stroke weight.
+// Line icons use the same 24×24 view box and stroke weight.
 const paths = {
   spark:'M10 4c1.2 5.1 2.9 6.8 8 8-5.1 1.2-6.8 2.9-8 8-1.2-5.1-2.9-6.8-8-8 5.1-1.2 6.8-2.9 8-8ZM19 2v6m-3-3h6m-3 12v4m-2-2h4',
   stop:'M6 6h12v12H6z',
   user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
-  brand:'M12 2 22 12 12 22 2 12z M12 7l5 5-5 5-5-5Z',
   shop:'M3 21V9l6 3V9l6 3V3h4l2 18H3Zm4-5v1m4-1v1m4-1v1',
   tasks:'M8 5H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-3M8 3h8v4H8zm.5 11 2.5 2.5 5-5',
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
@@ -72,11 +71,18 @@ const paths = {
   users:'M14 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2m6-10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7-7a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 5 5v2',
   switchUser:'M3 7h17l-4-4m5 14H4l4 4',
   key:'M10 14a6 6 0 1 1 2 2l-6 6H2v-4l2-2h3v-3ZM17 7h.01',
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
   signout:'M10 4H4v16h6M10 12h11m-5-5 5 5-5 5',
   shield:'M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3ZM7.5 12h2.3l1.5-3.5L13 15l1.4-3H17',
   wrench:'M14 5a6 6 0 0 0-1 6l-9 8a2 2 0 1 0 3 3l8-9a6 6 0 0 0 7-7l-4 4-4-4 4-4a6 6 0 0 0-4 3Z'
 };
 
 export function icon(name) {
+  // Tile-free version of minimom.svg for the themed navigation and wallboard.
+  if(name==='brand')return `<svg class="ui-icon" width="20" height="20" viewBox="8 8 80 80" fill="currentColor" aria-hidden="true">
+    <path fill="#168bf4" d="M12 30 26 21 48 36 70 21 84 30V69L68 79V48L48 62 28 48V79L12 69Z"/>
+    <path d="M12 30 26 21 48 36 70 21 84 30 48 54Z"/>
+    <path fill="var(--text,white)" d="M48 14 60 22 48 30 36 22Z"/>
+  </svg>`;
   return `<svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name==='template'?'process':name]}"/></svg>`;
 }

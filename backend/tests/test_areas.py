@@ -110,6 +110,17 @@ async def test_authorized_workspace_combines_views_without_combining_powers(site
         assert not data["versions"]
         tasks = {t["areaId"]: t for t in data["tasks"]}
         assert set(tasks) == {a, b}
+        # One person leads A, reports work in B and only manages inventory in Q.
+        ids = [t["id"] for t in (await workspace(admin))["tasks"]]
+        assert len(ids) == 3
+        previews = await checked(
+            staff.post(
+                SHOP + "/operations/task-previews",
+                json={"taskIds": ids, "revision": data["revision"]},
+            )
+        )
+        assert previews["tasks"] == {tasks[a]["id"]: {"code": "P1"}, tasks[b]["id"]: {}}
+        assert not previews["images"]
         board = await checked(staff.get(SHOP + "/wallboard"))
         assert {item["id"] for item in board["areas"]} == {a, b} and board["delivery"] is None
         await checked(staff.get(SHOP + "/wallboard", params={"areaId": q}), 403)
@@ -206,7 +217,7 @@ async def test_area_lifecycle_and_layout(site):
     assert len((await workspace(admin))["stations"]) == 12
 
 
-async def workflow(admin):
+async def workflow(admin, *, include_images=False):
     a, b, s, t = await two_shops(admin)
     q = await write(admin, "area.save", name="共享质检室", code="QC", type="quality")
     qc = await write(admin, "station.save", areaId=q, code="QC-01", name="终检", type="qc", x=0, z=0, angle=0)
@@ -243,12 +254,35 @@ async def workflow(admin):
         drawingNo="D",
         customer="客户",
     )
+    images = []
+    if include_images:
+        import base64
+        import io
+
+        from PIL import Image
+
+        for revision, color in [("A", "grey"), ("B", "blue")]:
+            stream = io.BytesIO()
+            Image.new("RGB", (48, 32), color).save(stream, "PNG")
+            images.append(
+                await write(
+                    admin,
+                    "file.upload",
+                    productId=p,
+                    type="image",
+                    version=revision,
+                    name="联轴器.png",
+                    content=base64.b64encode(stream.getvalue()).decode(),
+                )
+            )
+            await me(admin)
     v = await write(
         admin,
         "version.save",
         productId=p,
         version="V1",
         drawing="A",
+        fileIds=images,
         operations=[
             {"name": name, "stationId": sid} for sid, name in [(s, "粗车"), (t, "精铣"), (qc, "终检")]
         ],
@@ -269,6 +303,44 @@ async def workflow(admin):
         admin, "batch.dispatch", lineId=line["id"], versionId=v, number="LOT-001", quantity=20
     )
     return a, b, q, batch, order
+
+
+async def test_task_previews_follow_task_file_access_and_lot_drawing(site):
+    app, admin = site
+    a, b, q, _, _ = await workflow(admin, include_images=True)
+    path = SHOP + "/operations/task-previews"
+    data = await workspace(admin)
+    tasks = {t["areaId"]: t["id"] for t in data["tasks"]}
+    query = {"taskIds": list(tasks.values()), "revision": data["revision"]}
+    page = await checked(admin.post(path, json=query))
+    assert len(page["images"]) == 1
+    fid = next(iter(page["images"]))
+    assert all(row == {"code": "P1", "image": fid} for row in page["tasks"].values())
+    assert len(page["tasks"]) == 3
+    assert next(f["version"] for f in data["tasks"][0]["files"] if f["id"] == fid) == "A"
+    await checked(admin.post(path, json={**query, "taskIds": [tasks[a]] * 2}), 422)
+    await checked(admin.post(path, json={**query, "taskIds": [str(i) for i in range(101)]}), 422)
+    async with http(app) as worker:
+        await login(worker, "worker")
+        # No assignment yet, and the shared inspection station is outside the account.
+        before = await checked(worker.post(path, json=query))
+        assert before["tasks"] == {tasks[a]: {}, tasks[b]: {}} and not before["images"]
+        await write(worker, "task.act", id=tasks[a], action="claim")
+        await me(worker)
+        await checked(worker.post(path, json=query), 409)
+        query["revision"] = (await workspace(worker))["revision"]
+        current = await checked(worker.post(path, json=query))
+        assert current["tasks"] == {tasks[a]: {"image": fid}, tasks[b]: {}}
+        assert current["images"] == page["images"]
+        await write(worker, "task.report", id=tasks[a], quantity=20)
+        await me(worker)
+        query["revision"] = (await workspace(worker))["revision"]
+        done = await checked(worker.post(path, json=query))
+        assert not done["images"] and tasks[q] not in done["tasks"]
+    async with http(app) as inspector:
+        await login(inspector, "inspector")
+        local = await checked(inspector.post(path, json=query))
+        assert local["tasks"] == {tasks[q]: {"code": "P1", "image": fid}}
 
 
 async def cross_workshop_flow(app, admin):

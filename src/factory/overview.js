@@ -1,10 +1,10 @@
 import {areaPicker,areaTypes,activeAreas} from './areas.js';
 import {bar,btn,esc,hint,icon,link,lookup,tag,text,title,when} from './ui.js';
 import {transferStatus} from './transfers.js';
-import {firstPending} from './adjustments.js';
-import {stateOf} from './station-data.js';
+import {firstLabel,firstPending} from './first-article.js';
+import {stateOf,workBucket} from './station-data.js';
 
-const count=(rows,state)=>rows.filter(t=>stateOf(t)===state).length;
+const count=(rows,state)=>rows.filter(t=>workBucket(t)===state).length;
 export function factoryTotals(d){
   const tasks=d.tasks||[],transfers=d.transfers||[],orders=d.orders||[];
   const pending=transfers.filter(x=>x.state!=='received');
@@ -21,7 +21,7 @@ export function factoryTotals(d){
     if(area)area[sending?'outgoing':'incoming']++;
   }
   return {areas:[...byArea.values()],wipIds:wip,openOrders:new Set(orders.filter(o=>!o.deliveredOn&&o.stage!=='delivered').map(o=>o.id)).size,
-    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>stateOf(t)==='blocked'),hold:tasks.filter(t=>stateOf(t)==='pendingInspection'||firstPending(t)&&stateOf(t)==='running'),
+    wip:wip.size,running:count(tasks,'running'),blocked:tasks.filter(t=>stateOf(t)==='blocked'),hold:tasks.filter(t=>workBucket(t)==='pendingInspection'),
     pending,disputes:pending.filter(x=>x.state==='discrepancy')};
 }
 
@@ -75,8 +75,10 @@ export function overview({d,can,p}){
   const m=factoryTotals(d);
   const active=m.pending.slice().sort((a,b)=>Number(b.state==='discrepancy')-Number(a.state==='discrepancy'));
   const todo=[...m.blocked,...m.hold];
+  const first=m.hold.filter(firstPending).length;
+  const status=first?'待检 '+m.hold.length+' 道（含首件 '+first+' 道）':'按工序状态统计';
   const issue=(t)=>`<button class="fx-activity" data-do="open-task" data-id="${t.id}">
-    ${tag(t.technicalHold?'技术暂停':t.state==='blocked'?'暂停':firstPending(t)?'首件待验':'待检验',stateOf(t)==='blocked'?'danger':'warn')}
+    ${tag(t.technicalHold?'技术暂停':t.state==='blocked'?'暂停':firstPending(t)?firstLabel(t):'待检验',stateOf(t)==='blocked'?'danger':'warn')}
     <div>${text(t.product+' · '+t.name,[t.batchNo,t.operator||'待分派',aging(t,d.asOf),t.technicalHold||t.records?.find(e=>e.kind==='block'&&t.state==='blocked')?.note].filter(Boolean).join(' · '))}</div>
     <span>${esc(t.stationCode)}</span>${icon('arrow')}</button>`;
   const transfer=x=>`<button class="fx-activity" data-do="open-transfer" data-id="${x.id}">
@@ -95,7 +97,7 @@ export function overview({d,can,p}){
       ${metric('filter-tasks','attention','暂停与待检',m.blocked.length+m.hold.length,'alert',m.blocked.length?'danger':m.hold.length?'warn':'neutral')}
     </div>`:'')+
     (can('orders.read')?dueToday(d,p):'')+
-    `<div class="fx-region-title"><h2>车间动态</h2><small>${tasks?'按工序状态统计 · ':''}更新于 ${when(d.asOf)}</small></div>`+sections+
+    `<div class="fx-region-title"><h2>车间动态</h2><small>${tasks?status+' · ':''}更新于 ${when(d.asOf)}</small></div>`+sections+
     (tasks?`<div class="fx-activity-grid"><section><header><h2>车间交接 ${tag(m.pending.length)}</h2>${link('all-transfers','全部交接')}</header>
       ${active.slice(0,5).map(transfer).join('')||hint('当前没有待交接的批次。')}</section>
       <section><header><h2>暂停与待检 ${tag(todo.length)}</h2>${todo.length>5?link('filter-tasks','查看全部','attention'):''}</header>

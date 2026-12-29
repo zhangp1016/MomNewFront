@@ -8,10 +8,12 @@ from .access import qualified
 from .accounts import create_staff, encode, revoke
 from .areas import area_for
 from .context import Action, Job
+from .equipment import check_retirement
 from .fields import Code, Id, Input, Login, Name, Password, ensure
+from .installation_types import catalog, find, profile_id
 from .layouts import check_station_plan, latest
 from .roles import ROLES, grants_for
-from .tables import Account, Area, AreaGrant, Asset, Station, Task
+from .tables import Account, Area, AreaGrant, Station, Task
 
 
 class AreaAccess(Input):
@@ -197,7 +199,8 @@ class SaveStation(Action):
     areaId: Id | None = None
     name: Name
     code: Code
-    type: Literal["mill", "lathe", "drill", "qc"]
+    type: Literal["mill", "lathe", "drill", "qc", "manual"]
+    stationProfileId: Id | None = None
     x: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
     z: Annotated[float, Field(ge=-40, le=40, allow_inf_nan=False)]
     angle: Annotated[int, Field(ge=-360, le=360)]
@@ -208,19 +211,20 @@ class SaveStation(Action):
             station = await job.station(self.id, active=False)
             ensure(not self.areaId or station.area_id == self.areaId, "station_area_fixed")
             await area_for(job, station.area_id)
-            if not self.active or station.kind != self.type:
-                running = await job.db.scalar(
-                    select(Task.id).where(Task.station_id == self.id, Task.state != "completed")
-                )
-                machine = await job.db.scalar(
-                    select(Asset.id).where(Asset.station_id == self.id, Asset.active)
-                )
-                ensure(not running and not machine, "station_in_use")
+            key = self.stationProfileId or (profile_id(station) if self.type == station.kind else self.type)
+            changed = profile_id(station) != key or station.kind != self.type
+            if not self.active or changed:
+                await check_retirement(job, station, protect_routes=changed)
                 station.owner_id = None
+            changing = changed or (not station.active and self.active)
         else:
             ensure(job.actor.area_full, "station_denied", 403)
             area = await area_for(job, self.areaId)
-            station = Station(workshop_id=job.shop, area_id=area.id)
+            station = Station(workshop_id=job.shop, area_id=area.id, creation_source="independent")
+            key, changed, changing = self.stationProfileId or self.type, True, True
+        profile = find((await catalog(job))["stations"], key, active=changing)
+        ensure(not changed or profile["family"] == self.type, "station_type_mismatch")
+        station.profile_id = key
         if self.active and not await latest(job.db, job.shop, station.area_id):
             ensure(abs(self.x) <= 10.5 and abs(self.z) <= 9.5, "layout_outside", 422)
             for other in await job.db.scalars(
@@ -264,6 +268,8 @@ class StationTemplate(Action):
         area = await area_for(job, self.areaId)
         existing = await job.db.scalar(select(Station.id).where(Station.area_id == area.id))
         ensure(not existing and job.actor.area_full, "invalid_state")
+        profiles = (await catalog(job))["stations"]
+        names = {key: find(profiles, key)["name"] for key in ("mill", "lathe", "qc")}
         codes = set(await job.db.scalars(select(Station.code).where(Station.workshop_id == job.shop)))
         for index, (x, z, kind) in enumerate(
             [
@@ -279,14 +285,14 @@ class StationTemplate(Action):
             code = f"CNC-{index:02d}" if kind != "qc" else "QC-01"
             if code in codes:
                 code = f"{area.code[:32]}-{code}"
-            name = {"mill": "立式加工中心", "lathe": "数控车床", "qc": "检验工位"}[kind]
             job.db.add(
                 Station(
                     workshop_id=job.shop,
                     area_id=area.id,
-                    name=name,
+                    name=names[kind],
                     code=code,
                     kind=kind,
+                    creation_source="template",
                     x=x,
                     z=z,
                     angle=0 if kind == "qc" else 30 if x < 0 else -12,

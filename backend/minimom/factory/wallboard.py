@@ -200,7 +200,11 @@ async def work_by_station(db, factory, stations):
     work = defaultdict(list)
     if not stations:
         return work
-    first = and_(Task.state == "running", Batch.first_article == "pending", Task.done == 1)
+    # Opening balances may start at a later operation (Batch.entry_sequence).
+    entry = func.coalesce(Batch.opening["sequence"].as_integer(), 0)
+    pending = and_(Task.state == "running", Task.sequence == entry, Batch.first_article == "pending")
+    first = and_(pending, Task.done == 1)
+    rejected = select(Trace.task_id).where(Trace.workshop_id == factory, Trace.action == "first.reject")
     phase = case(
         (Batch.technical_hold.is_not(None), "technical"),
         (first, "first"),
@@ -214,6 +218,8 @@ async def work_by_station(db, factory, stations):
             phase.label("phase"),
             func.count().label("n"),
             func.max(Task.done).label("done"),
+            func.max(case((pending, 1), else_=0)).label("pending"),
+            func.max(case((and_(pending, Task.id.in_(rejected)), 1), else_=0)).label("retest"),
             func.max(Batch.quantity).label("quantity"),
             func.sum(Batch.quantity - Batch.scrapped - Batch.diverted - Batch.good).label("waiting"),
         )
@@ -245,7 +251,13 @@ def activity(rows):
     current = active[0] if len(active) == 1 and active[0].n == 1 else None
     return {
         "counts": dict(counts),
-        "progress": {"done": current.done, "quantity": current.quantity, "kind": current.phase}
+        "progress": {
+            "done": current.done,
+            "quantity": current.quantity,
+            "kind": current.phase,
+            **({"awaitingReport": True} if current.phase == "running" and current.pending else {}),
+            **({"retest": True} if current.phase in {"first", "running"} and current.retest else {}),
+        }
         if current
         else None,
         "inspection": sum(r.waiting for r in rows if r.phase == "pendingInspection"),

@@ -19,12 +19,27 @@ export async function queryTransfers(person,q,signal){
 }
 const actions={created:'完工待转出',send:'转出',receive:'接收',difference:'实收不符',resolve:'复核后重发'};
 export const transferStatus=x=>tag(labels[x.state],({pending:'warn',transit:'info',discrepancy:'danger',received:'ok'})[x.state]);
-export const canExecute=(ctx,t)=>Boolean(t&&(canAt(ctx,t.stationId,'tasks.report')||
-  canAt(ctx,t.stationId,'quality.decide')&&lookup(ctx.d.stations,t.stationId)?.type==='qc'));
-export const pendingTransfer=(d,id)=>d.transfers?.find(x=>x.targetTaskId===id&&x.state!=='received');
-export const occupant=(d,t)=>(d.tasks||[]).find(other=>other.stationId===t.stationId&&other.id!==t.id&&['running','blocked'].includes(other.state));
+export function canExecute(ctx,t){
+  const station=t&&lookup(ctx.d.stations,t.stationId);
+  return !!station&&station.active!==false&&(canAt(ctx,t.stationId,'tasks.report')||
+    station.type==='qc'&&canAt(ctx,t.stationId,'quality.decide'));
+}
+// A work queue checks availability for many rows. Index this snapshot only,
+// keeping direct lookups for individual drawers and the equipment screen.
+export function indexFlow(d){
+  const arrivals=new Map(),busy=new Map();
+  for(const x of d.transfers||[])if(x.targetTaskId&&x.state!=='received')arrivals.set(x.targetTaskId,x);
+  for(const t of d.tasks||[])if(['running','blocked'].includes(t.state))busy.set(t.stationId,t);
+  return {...d,arrivals,busy};
+}
+export const pendingTransfer=(d,id)=>d.arrivals?d.arrivals.get(id):d.transfers?.find(x=>x.targetTaskId===id&&x.state!=='received');
+export function occupant(d,t){
+  if(!d.busy)return (d.tasks||[]).find(other=>other.stationId===t.stationId&&other.id!==t.id&&['running','blocked'].includes(other.state));
+  const other=d.busy.get(t.stationId);
+  return other?.id!==t.id?other:undefined;
+}
 export function claimable(ctx,t){
-  if(!t||t.technicalHold||!canExecute(ctx,t)||t.operatorId&&t.operatorId!==ctx.p.id||occupant(ctx.d,t))return false;
+  if(!t||!['ready','waiting'].includes(t.state)||t.technicalHold||!canExecute(ctx,t)||t.operatorId&&t.operatorId!==ctx.p.id||occupant(ctx.d,t))return false;
   const x=pendingTransfer(ctx.d,t.id);
   return x?x.mode==='simple'&&x.state==='transit':t.state==='ready';
 }

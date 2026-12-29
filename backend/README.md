@@ -1,12 +1,18 @@
 # MiniMOM 后端运行说明
 
-适用于 V0.99.68。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
+适用于 V0.99.68 后新增设备维保的工作区。前端使用 Node.js 22，后端使用 Python 3.12 和 uv。以下命令从 WSL 项目根目录开始执行。使用真实业务数据请看第 2 节。已有业务库先读第 4 节。预览、浏览器本机演示和业务数据库互相隔离。
 
 可选的[体验工厂](../docs/星桥精密体验工厂.md)通过 `cd backend && .venv/bin/python -m examples.experience.install` 安装。使用本机默认库时重启网页服务即可。独立目录的缺省位置是 `backend/.local/experience`。安装命令拒绝覆盖。正式运行环境关闭身份快捷入口。不要把体验库、身份文件和本机业务数据库一起分发。
 
 若要将独立体验库的业务数据用于本机五机联调，参见[从备份准备候选副本](../docs/星桥精密体验工厂.md#从两份备份准备候选副本)。已配置的本机在本目录执行 `bash deploy/mdc-lab.sh status` 可检查四项服务和各台机床的采集状态。
 
 在 Windows 使用 WSL 联调时，若关闭最后一个终端后工作台也随用户会话退出，请使用[模拟车间说明](../docs/V0.99.9通用协议采集与模拟车间.md)中的 `bash deploy/mdc-lab.sh hold` 保持运行。此方式仅适用于已配置该实验环境的本机，不注册开机启动项。
+
+当前数据库版本为 `0021_model_library`。新增外观选用状态、企业副本来源和按软件、按版本保存的授权范围。原有模型、文件和布局保持不变，外部接口默认关闭。详见[资源库与工程模型授权](../docs/资源库与工程模型授权.md)。从 `0020_types` 备份或恢复时使用 `--from-types`。迁移业务库和独立体验库时请分别核对连接地址。
+
+`0020_types` 升级增加了全厂设备类型、工位类型、安装规则、工位来源和三种展示模型。已有规格沿用原分类，工位、实物编号、历史布局和外观记录保持原样。详见[设备类型、工位类型与安装规则](../docs/设备类型与工位安装.md)。从 `0019_equipment` 备份或恢复时使用 `--from-equipment`。
+
+`0019_equipment` 新增设备规格的适用工位类型和设备上次暂存点。升级仅依据一致的工位绑定及现行外观补充类型，未确认的设备可继续暂存，首次安装需要规格编辑权限确认。`0018_numbering` 增加工厂资源编号规则和前缀流水两张表。升级保留已有规格、实物和批次编号，规则按需保存。`0017_service` 已包含按设备实物保存的维保记录。第 4 节中的备份及恢复命令，源库为 `0018_numbering` 时用 `--from-numbering`，为 `0017_service` 时用 `--from-service`，为 `0016_commission` 时用 `--from-v09968`。已有独立体验工厂时也要单独备份和迁移该库。升级不会自动添加样例。需要扩充本机模拟车间时，参见[设备全景与双车间体验](../docs/设备全景与双车间体验.md)。
 
 V0.99.68 沿用 `0016_commission`。从 V0.99.62 升级时更新网页和服务即可，无需迁移或重新安装体验数据。操作记录超过工作区摘要范围时，前端使用新接口按当前授权和修订号读取。参见[自适应分页与列表交互](../docs/V0.99.68自适应分页与列表交互.md)。
 
@@ -123,6 +129,10 @@ uv run --locked alembic check
 
 构建 `dist-api` 后，可在 Linux 或 WSL 运行 `npm run check:lists`。脚本自建隔离体验库，检查列表高度、筛选、跨页查看、返回定位、操作记录和窄屏交互。脚本依赖 Playwright 及 Chromium。
 
+资源库的[编号与入库指南](../docs/资源编号与入库.md)说明了自动编号、逐件追溯和按批次扣减。`npm run check:intake` 使用临时库验证新建、复用规格、编号规则、连续登记、安装、校准、冲突恢复和 CSV 模板。
+
+`npm run check:equipment` 使用临时工厂验证设备暂存、首次确认类型、移机、卸下和车间布局联动。`npm run check:intake` 验证规格、登记实物和批量导入。
+
 在 Linux 或 WSL 运行 `npm run check:factory`、`npm run check:areas`、`npm run check:layouts`、`npm run check:monitor`、`npm run check:workbench`、`npm run check:devices` 和 `npm run check:resources`，分别覆盖单车间、三车间协同、可视化编辑与 GLB 回显、设备详情与全景、工程模型与订单交付、只读采集与回放、程序交接、监护和助手，以及资源台账、预置外观、单机覆盖、选择性同步与双文件 GLB 展示。脚本使用 `backend/.venv/bin/python` 和临时端口，默认自建临时 SQLite 库，退出时清理。可用 `MINIMOM_UI_TEST_POSTGRES_URL` 为每次运行指定全新的本机测试库，名称必须以 `minimom_test_ui_` 开头，测试后保留该库。输出界面截图时设置 `FACTORY_SCREENSHOTS=1`。
 
 运行 `npm run check:assistant` 验证历史、重查、订单预填、模型配置、单次授权和停用。使用临时数据库、回环模拟服务和自动生成的测试凭据。测试会清空子进程继承的模型配置。运行 `npm run check:decisions` 会在一次性测试工厂核对履约口径、连续追问、插单和分批限制、工时设置、复盘与手机布局。运行 `npm run check:experience` 还可核对共享体验身份、首件追踪和移动端待办。
@@ -157,11 +167,11 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/restored.sqlite3" \
 
 工具默认只接受当前迁移版本，使用 SQLite 在线备份 API，校验数据库完整性、外键、每份原件的长度与 SHA-256，移除副本中的登录会话、登录码和待启用的模型配置。个人问答历史、偏好和已启用模型的加密凭据仍在副本中。主密钥需单独保管。恢复时先核对备份后删除的会话和撤销的密钥。目标路径已存在会拒绝执行。恢复示例不会改变主库配置。确认切换时先停原服务，再让服务指向核验通过的新库。
 
-### V0.99 系列升级到 V0.99.68
+### V0.99 系列升级到当前版本
 
 下列示例从 V0.99.54 或 V0.99.55 的 `0013_decisions` 演练。该迁移版本使用 `--from-v09955`。已有体验工厂时，将源路径换成 `.local/experience/experience.sqlite3` 再走一遍，勿把主库覆盖到体验库。上线前暂停两库写入，各自留存最新备份，随后在两个源库分别执行迁移和核对。
 
-以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。源库版本以 `alembic_version` 为准。若为 `0012_assistant`，将两处 `--from-v09955` 换为 `--from-v09939`。若为 V0.99.29 至 V0.99.34 的 `0011_production`，换为 `--from-v09934`。若为 `0010_product_catalog`，换为 `--from-v09919`。若源库为 `0009_appearances`，换为 `--from-v0999`。若源库为 `0008_devices`，换为 `--from-v0991`。若为 `0007_workbench`，换为 `--from-v099`。先在后端目录运行 `uv sync --locked`，使用模拟车间时保留 `--group mdc`。
+以下命令在本机默认 SQLite 的独立副本演练，不切换运行中的工厂库。源库版本以 `alembic_version` 为准。若源库为 `0018_numbering`，将两处 `--from-v09955` 换成 `--from-numbering`。若源库为 `0017_service`，将两处 `--from-v09955` 换为 `--from-service`。若为 `0016_commission`，换为 `--from-v09968`。若为 `0012_assistant`，将两处 `--from-v09955` 换为 `--from-v09939`。若为 V0.99.29 至 V0.99.34 的 `0011_production`，换为 `--from-v09934`。若为 `0010_product_catalog`，换为 `--from-v09919`。若源库为 `0009_appearances`，换为 `--from-v0999`。若源库为 `0008_devices`，换为 `--from-v0991`。若为 `0007_workbench`，换为 `--from-v099`。先在后端目录运行 `uv sync --locked`，使用模拟车间时保留 `--group mdc`。
 
 ```bash
 set -eu
@@ -179,7 +189,7 @@ export MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3"
 )
 ```
 
-核对 `0016_commission`、业务数据、未分类产品和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级保留所有已有选择，旧工位不会按名称自动换型。升级不会开通机床通道、写入演示实物或启用大模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
+核对 `0021_model_library`、业务数据、未分类产品和文件摘要。正式切换先暂停写入，备份最新源库到另一个新文件，再对原库执行 `migrate` 和 `alembic check`。同步更新 `dist-api` 与后端，重新启动并核对 `/health/ready`、登录、业务数据与新增权限。升级保留所有已有选择，旧工位不会按名称自动换型。升级不会开通机床通道、写入演示实物或启用大模型。回退需使用升级前的备份和对应的前后端，保留新库以便核对切换后的新增数据。
 
 恢复已开通采集的新版库时，快照也包含通道密钥摘要。先隔离网关流量，核对备份时间点后发生的撤销、换绑和程序交接，必要时撤销旧通道并重新开通，再允许采集端发送。
 
@@ -243,11 +253,11 @@ MINIMOM_DATABASE_URL="sqlite+aiosqlite:///$PWD/.local/minimom.sqlite3" uv run --
 )
 ```
 
-核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0016_commission`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
+核对车间、人员、工位、工艺和历史批次。正式切换前暂停原服务，重新备份最新数据，然后在原库执行 `migrate`、`alembic check`。前端和后端一起更新并检查 `/health/ready`。新版本应为 `0021_model_library`。原 `workshop_id` 保留，一个原工作区对应一家独立工厂和一个车间。独立工厂之间不会自动合并。旧账号可继续使用原密码，浏览器需刷新。需回退时使用 V0.80 代码和升级前备份，先另存升级后产生的业务记录。
 
 ### 多人 PostgreSQL
 
-已迁移到 `0016_commission` 的试点库优先用[试用包内的备份与恢复指令](deploy/pilot.md)。旧版升级可用下述原生命令先恢复独立副本，确认版本，再在副本连接下执行 `.venv/bin/python -m minimom migrate` 和 `.venv/bin/python -m minimom verify`。未核对账号、模型配置和通道前保持外发和采集隔离。
+已迁移到 `0021_model_library` 的试点库优先用[试用包内的备份与恢复指令](deploy/pilot.md)。旧版升级可用下述原生命令先恢复独立副本，确认版本，再在副本连接下执行 `.venv/bin/python -m minimom migrate` 和 `.venv/bin/python -m minimom verify`。未核对账号、模型配置和通道前保持外发和采集隔离。
 
 用数据库客户端凭据文件或受控环境选择实例。以下 `minimom` 代表源库，`minimom_restore_check` 代表独立新库。请逐条执行，任一命令失败即停止，尤其不要在目标库已存在时继续恢复。
 

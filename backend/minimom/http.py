@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from time import monotonic
 from uuid import uuid4
 
@@ -11,20 +12,31 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
-from .config import Settings
+from .config import API, Settings
 from .errors import Problem, failure
 
 log = logging.getLogger("minimom.http")
 
 
+def site_path(request: Request) -> str:
+    return re.sub(r"^/experience(?:/p/[0-9a-f]{24})?/", "/", request.url.path)
+
+
 def check_request(request: Request, settings: Settings) -> None:
     headers = request.headers
-    path = request.url.path.removeprefix("/experience/").lstrip("/")
-    path = "/" + path
+    path = "/" + site_path(request).lstrip("/")
     origin = headers.get("origin")
     scheme = "https" if settings.secure else "http"
     allowed = f"{scheme}://{headers.get('host', '')}"
-    if len(headers.getlist("host")) != 1 or allowed not in settings.allowed_origins:
+    # Keep this local intake out of the public origin allowlist and all browser routes.
+    request.state.trial_simulator = (
+        request.method == "POST"
+        and request.url.path == API + "/device-observations"
+        and allowed == settings.trial_simulator_origin
+    )
+    if len(headers.getlist("host")) != 1 or (
+        allowed not in settings.allowed_origins and not request.state.trial_simulator
+    ):
         raise Problem(400, "invalid_host")
     if origin is not None and (origin != allowed or len(headers.getlist("origin")) != 1):
         raise Problem(403, "invalid_origin")
@@ -45,6 +57,8 @@ def check_request(request: Request, settings: Settings) -> None:
         limit = 512
         if path.startswith("/api/v1/account/"):
             limit = 2048
+        elif path.endswith("/operations/task-previews"):
+            limit = 12 * 1024
         elif path.endswith(
             ("/commands", "/device-observations", "/device-replay", "/imports/check", "/operations/page")
         ):
@@ -107,7 +121,7 @@ def install_http(app: FastAPI, settings: Settings, preview: bool) -> None:
                 "base-uri 'none'; form-action 'self'",
             }
         )
-        if request.url.path in {"/api/v1/me", "/experience/api/v1/me"} and response.status_code in (200, 401):
+        if site_path(request) == API + "/me" and response.status_code in (200, 401):
             response.headers["X-MiniMOM-Session"] = "preview" if preview else "ticket"
         route = request.scope.get("route")
         log.log(

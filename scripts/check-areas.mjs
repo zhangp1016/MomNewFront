@@ -10,7 +10,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   };
   watch(manager);
   const getMain=label=>q('.fx-main h1').filter({hasText:label}).waitFor();
-  const row=name=>q('.fx-records tr[data-do]').filter({hasText:name}).first();
+  const row=name=>q('.fx-records tr[data-do],.tk-grid .tk-card').filter({hasText:name}).first();
   const menu=async (action,id)=>{await click('account');await click(action,'.fx-menu',id);};
   const setMode=async mode=>{
     await menu('plant-settings');await getMain('工厂与车间');
@@ -39,7 +39,9 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
     }
   };
   const login=async user=>{
-    await getPage().goto(base);
+    // Logout already redirects to the login page after the session is cleared.
+    // A second navigation can cancel the first one on slower local databases.
+    if(getPage().url()==='about:blank')await getPage().goto(base);
     await q('.fx-login').waitFor();
     assert.equal(await q('input[name=workshop]').count(),0);
     assert.match(await q('.fx-login').innerText(),/按权限进入工作区/);
@@ -50,7 +52,8 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   const saveStation=async (code,name,type)=>{
     await click('view','.fx-start','stations');
     await q('.fx-studio[data-mode=browse] [data-tool=edit]').click();
-    await q('.st-tiles button').filter({hasText:{lathe:'标准数控车床',mill:'立式加工中心',qc:'检验工作台'}[type]}).click();
+    await q('[data-tool=stations]').click();
+    await q('.st-tiles [data-station-key="'+type+'"]').filter({hasText:{lathe:'预留车削工位',mill:'预留加工中心通用工位',qc:'人工检验工位'}[type]}).click();
     for(const [key,value] of Object.entries({code,name,x:'-5',z:'0'})){
       await q('[data-field='+key+']').fill(value);
       await q('[data-field='+key+']').press('Enter');
@@ -93,9 +96,14 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.match(await shelf.first().innerText(),/CNC-02/);
   await q('[data-tool=plan]').click();
   await q('[data-tool=models]').click();
-  await q('.st-tiles button').filter({hasText:'立式加工中心'}).click();
+  await studio('stations');
+  await q('.st-tiles [data-station-key=mill]').click();
+  assert.equal(await q('.fx-studio [data-field=code]').inputValue(),'B02-MC-001');
+  await q('[data-tool=undo]').click();
+  await q('.st-tiles [data-station-key=vmc]').click();
   assert.equal(await q('.fx-studio [data-field=code]').inputValue(),'B02-VMC-001');
   await q('[data-tool=undo]').click();
+  await studio('facilities');
   await q('.st-tiles button').filter({hasText:'工具工作台'}).click();
   await areaSelect.selectOption({label:'一号车削车间'});
   await q('.st-dialog [value=stay]').click();
@@ -112,7 +120,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await menu('view','stations');
   await areaSelect.selectOption({label:'一号车削车间'});
   await shelf.filter({hasText:'CNC-01'}).waitFor();
-  await studio('edit');await studio('models');
+  await studio('edit');await studio('models');await studio('facilities');
   await q('.st-tiles button').filter({hasText:'工具工作台'}).click();
   await areaSelect.selectOption({label:'二号铣削车间'});
   await q('.st-dialog [value=stay]').click();
@@ -122,7 +130,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.st-dialog [value=save]').click();
   await shelf.filter({hasText:'CNC-02'}).waitFor();
   assert.ok(await q('[data-tool=undo]').isDisabled());
-  await studio('plan');await studio('models');
+  await studio('plan');await studio('models');await studio('facilities');
   await q('.st-tiles button').filter({hasText:'周转料车'}).click();
   await areaSelect.selectOption({label:'一号车削车间'});
   await q('.st-dialog [value=discard]').click();
@@ -162,7 +170,7 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.match(await people.innerText(),/操作工/);
   assert.doesNotMatch(await people.innerText(),/车间主管|刘质检|CNC-01/);
   await snap('29-area-people');
-  await view('resources');await click('resource.save');
+  await view('resources');await click('resource-style','main','table');await click('resource.save');
   await q('.fx-modal [name=type]').selectOption('material');
   await edit({name:'共享铝料',code:'AL-1',unit:'件'});
   const storage=q('.fx-main [aria-label="存放位置"]');
@@ -177,6 +185,10 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await storage.selectOption('shared');
   assert.match(await row('共享铝料').innerText(),/5 件可用/);
   await storage.selectOption({label:'二号铣削车间'});
+  await click('list-filter','main','facilities');
+  assert.equal(await storage.count(),0);
+  await click('list-filter','main','material');
+  assert.equal(await storage.locator('option:checked').innerText(),'二号铣削车间');
   await row('共享铝料').click();
   assert.match(await row('共享铝料').innerText(),/10 件可用/);
   assert.doesNotMatch(await q('.fx-drawer').textContent(),/MAT-0|MAT-1/);
@@ -189,6 +201,18 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await snap('57-independent-stock');
   await storage.selectOption('');
   assert.match(await row('共享铝料').innerText(),/22 件可用/);
+  // Keep CNC-02 vacant. Only the first workshop has a machine to inspect.
+  await click('list-filter','main','machine');
+  await click('resource.save');await q('.fx-modal [name=type]').selectOption('machine');
+  await q('.fx-modal [name=stationType]').selectOption('lathe');
+  await edit({name:'数控车床',code:'MC-01',unit:'台'});
+  await click('asset.new');
+  const scope=q('.fx-modal select[name=areaId]');
+  await scope.selectOption(await scope.locator('option').filter({hasText:'一号车削车间'}).getAttribute('value'));
+  await q('.fx-modal [data-destination=install]').click();
+  const mount=q('.fx-modal select[name=stationId]');
+  await mount.selectOption(await mount.locator('option').filter({hasText:'CNC-01'}).getAttribute('value'));
+  await edit({code:'EQ-01',source:'自有'});
   await view('products');await click('product.save');
   await edit({code:'P01',name:'精密联轴器',categoryId:'齿轮与传动件',material:'45 钢',customer:'启航客户',drawingNo:'DWG-01'});
   await click('version.new');
@@ -238,6 +262,8 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.doesNotMatch(await route.innerText(),/待摆放/);
   await route.locator('[data-do=route-step]').filter({hasText:'二号铣削车间'}).click();
   await q('.workshop-info .fx-scope').filter({hasText:'二号铣削车间'}).waitFor();
+  assert.match(await q('.fx-drawer').innerText(),/未安装设备/);
+  assert.equal(await q('.fx-drawer [data-do=monitor]').count(),0);
   await route.locator('[data-do=route-step]').filter({hasText:'一号车削车间'}).click();
   await q('.workshop-info .fx-scope').filter({hasText:'一号车削车间'}).waitFor();
   await click('monitor','.fx-drawer');
@@ -282,11 +308,13 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await studio('exit');
   await view('tasks');
   assert.equal(await q('[data-do=work-area]').count(),0);
-  assert.equal(await q('.fx-records tr[data-do]').count(),2);
+  assert.equal(await q('.tk-grid .tk-card').count(),2);
+  assert.equal(await q('.tk-toolbar [data-id=inspect]').count(),0);
+  assert.equal(await q('.tk-toolbar [data-do=list-filter][aria-pressed=true]').getAttribute('data-id'),'');
   const local=q('.fx-main [data-area-filter]');
   const second=await local.locator('option').filter({hasText:'二号铣削车间'}).getAttribute('value');
   await local.selectOption(second);
-  assert.equal(await q('.fx-records tr[data-do]').count(),1);
+  assert.equal(await q('.tk-grid .tk-card').count(),1);
   assert.equal(await row('精铣').count(),1);
   await switchTo('二号铣削车间');await switchTo('一号车削车间');
   await view('tasks');
@@ -396,7 +424,10 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   assert.equal(await q('.fx-scope').count(),0);
   assert.equal((await q('.fx-menu [data-id=stations]').textContent()).trim(),'车间布局');
   assert.equal(await q('.fx-menu [data-id=settings],.fx-menu [data-id=staff]').count(),0);
-  await view('tasks');await row('终检').click();
+  await view('tasks');
+  assert.equal(await q('.tk-toolbar [data-id=inspect]').getAttribute('aria-pressed'),'true');
+  assert.equal(await q('.tk-grid .tk-card').count(),0);
+  await click('list-filter','.tk-toolbar','claimable');await row('终检').click();
   await click('task.act');await edit({quantity:20});
   await click('task.report');await edit({quantity:20});
   await click('open-quality');
@@ -465,5 +496,6 @@ export async function checkAreas({base,secret,newPage,getPage,setPage,q,view,cli
   await q('.workshop-info h2').filter({hasText:'共享质检室'}).waitFor();
   assert.equal(await q('.fx-drawer:visible').count(),0);
   await menu('exit');
+  await q('.fx-login').waitFor();
   assert.deepEqual(scopeWrites,[]);
 }

@@ -51,3 +51,29 @@ def additional_models(factory, taken=()):
             builtin=True,
             active=True,
         )
+
+
+def installation_models(factory, taken=()):
+    """0020 adds new footprints without changing any existing shape, pose or model ID."""
+    for code, kind, shape, name, width, depth in (
+        ("HMC", "mill", "horizontal", "卧式加工中心", 3.80, 4.20),
+        ("GENERIC", "mill", "generic", "通用设备占地示意", 2.4, 2.0),
+        ("MANUAL", "manual", "manual", "人工作业区", 2.0, 1.5),
+    ):
+        key = f"SYS-{code}"
+        n = 1
+        while key in taken:
+            n += 1
+            key = f"SYS-{code}-{n}"
+        yield dict(
+            id=uuid4().hex,
+            workshop_id=factory,
+            code=key,
+            name=name,
+            kind=kind,
+            shape=shape,
+            width=width,
+            depth=depth,
+            builtin=True,
+            active=True,
+        )

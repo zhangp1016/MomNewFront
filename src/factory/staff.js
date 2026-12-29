@@ -1,4 +1,5 @@
 import {pageOf} from './list-pages.js';
+import {profile,profileKey} from './type-data.js';
 import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,group,hint,icon,input,items,link,lookup,match,primary,row,section,select,stationTypes,table,tag,text,title,tools,when} from './ui.js';
 import {rights} from '../services/access.js';
 import {areaName,activeAreas} from './areas.js';
@@ -14,6 +15,7 @@ const status=p=>tag(p.active?'启用':'已停用',p.active?'ok':'neutral');
 const grants={...rights,'wallboard.read':'只读生产大屏','workshop.edit':'工厂设置','people.manage':'人员管理','orders.read':'查看订单','orders.detail':'订单明细','products.read':'查看产品','stations.read':'查看工位','tasks.read':'查看任务','versions.read':'工艺版本','engineering.read':'工程资料','packages.read':'生产资料包','setups.read':'装夹方案','manifests.read':'工程清单','resources.read':'资源台账','snapshots.read':'使用追溯','models.read':'模型版本','tasks.assign':'任务分派','audit.read':'操作记录',
   'devices.configure':'管理只读采集','programs.issue':'签发、取件与复核程序','programs.receive':'程序签收与回传',
   'guard.report':'上报监护事件','guard.review':'复核监护事件','guard.configure':'配置监护模板',
+  'maintenance.record':'登记设备维保和换刀',
   'guard.operate':'确认监护请求与启停自适应演练','guard.authorize':'管理单机控制许可'};
 export function previewRights(d,roles,byArea){
   const assigned=new Set(d.roles.filter(r=>roles.includes(r.id)).flatMap(r=>r.grants));
@@ -194,6 +196,7 @@ export function directoryForm({d,p},kind,id){
   if(kind==='station.save'&&station){
     const {areaId,x,z,angle,active}=station;
     const plan=roomPlan(d,areaId);
+    const profiles=d.typeCatalog?.stations.filter(t=>t.active||t.id===profileKey(station));
     const maxX=plan?.revision?plan.room.width/2:10.5,maxZ=plan?.revision?plan.room.depth/2:9.5;
     // Active stations move only on the plan. On reactivation the old footprint may be occupied.
     const placement=active?'':input('x','横向 X · 米',x,'number',`required min="-${maxX}" max="${maxX}" step="any"`)+
@@ -202,11 +205,13 @@ export function directoryForm({d,p},kind,id){
     return fields('编辑工位',kind,hint('所属车间 · '+areaName(d,areaId))+
       input('code','工位编号',station.code,'text','required maxlength="40"')+
       input('name','工位名称',station.name,'text','required maxlength="120"')+
-      select('type','设备结构',Object.entries(stationTypes),station.type)+
+      (profiles?select('stationProfileId','工位类型',profiles.map(t=>[t.id,t.name+(t.active?'':'（已停用）')]),profileKey(station)):
+        select('type','工位类型',Object.entries(stationTypes),station.type))+
       select('active','启用状态',[['true','启用'],['false','停用']],active)+placement+
-      hint(active?'在布局中调整坐标和朝向。停用或更改结构前，请先处理未完成任务并卸下设备。':
+      hint(active?'在布局中调整坐标和朝向。更改类型前，请先处理工艺引用、未完成任务和已安装设备。':
         '启用前请核对原位置是否仍可使用。'),id,'保存工位',form=>{
         const values=data(form);
+        if(profiles)values.type=values.stationProfileId===profileKey(station)?station.type:profile(d,values.stationProfileId).family;
         return {x,z,angle,...values,active:values.active==='true'};
       });
   }

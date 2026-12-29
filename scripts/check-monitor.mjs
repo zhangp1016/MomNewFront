@@ -9,7 +9,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
     if(await toggle.isVisible())await toggle.click();
     if(!await equipment(name).isVisible())await q('.workshop-info summary').click();
     await equipment(name).click();
-    await q('.fx-drawer [data-do=monitor]').waitFor();
+    await q('.fx-drawer :is([data-section=overview],[data-section=equipment-record])').waitFor();
   };
   const eq=(action,id='')=>click(action,'.eq-page',id);
   const control=(action,id='')=>q('#monitor [data-action="monitor-'+action+'"]'+(id?'[data-id="'+id+'"]':'')).filter({visible:true}).first();
@@ -45,21 +45,48 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   assert.equal(await q('#overview-body').isVisible(),true);
   await click('toggle-overview');
   await capture('59-idle-drawer');
-  await click('monitor');
-  await model();
-  assert.match(await q('.eq-page').innerText(),/未安装设备/);
-  await capture('60-idle');
-  await eq('return-workshop');
-  await view('resources');await click('resource.save');
+  assert.match(await q('.fx-drawer').innerText(),/工位详情[\s\S]*未安装设备/);
+  assert.doesNotMatch(await q('.fx-drawer').innerText(),/三维外观|设备全景监控|未采集/);
+  assert.equal(await q('.fx-drawer [data-do=monitor]').count(),0);
+  await click('station-stock','.fx-drawer');
+  await click('resource.save');
   await q('form [name=type]').selectOption('machine');
+  await q('form [name=stationType]').selectOption('vmc');
   await edit({name:'立式加工中心',code:'VMC-850',unit:'台',specification:'三轴立式 · 850 mm'});
   await click('asset.new');
   const choose=async (selector,name)=>{
     const v=await q(selector+' option').filter({hasText:name}).getAttribute('value');
     await q(selector).selectOption(v);
   };
-  await choose('form [name=stationId]','CNC-02');
   await edit({code:'EQ-02',source:'自有设备',location:'精加工区'});
+  await view('workshop');await open('CNC-02');
+  await q('.fx-drawer [data-do=binding]').waitFor();
+  await capture('51-vacant-workstation');
+  for(const width of [390,320]){
+    await page.setViewportSize({width,height:780});await delay(180);
+    const panel=q('.fx-drawer');
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await panel.locator('[data-do=binding]').isVisible());
+  }
+  await page.setViewportSize({width:1440,height:900});
+  // Downstream suites share this fixture and start with an empty conversation history.
+  if(!afterSeed){
+    await q('.fx-drawer [data-ask]').click();
+    const reply=q('#mom-assistant .ask-card').filter({hasText:'未安装设备'}).first();
+    await reply.getByText('工位详情 · CNC-02',{exact:true}).click();
+    assert.equal(await q('#monitor').count(),0);
+    await q('.fx-drawer [data-do=binding]').waitFor();
+  }
+  await click('binding','.fx-drawer');
+  await choose('.fx-modal [name=asset]','EQ-02');
+  await edit({});
+  await q('.fx-drawer [data-do=monitor]').waitFor();
+  const archive=q('.fx-drawer [data-section=equipment-record]');
+  assert.equal(await archive.evaluate(el=>el.open),false);
+  await archive.locator('summary').click();
+  assert.match(await q('.fx-drawer').innerText(),/未接入采集[\s\S]*三维外观/);
+  await archive.locator('summary').click();
+  await capture('52-installed-workstation');
   await view('products');await click('product.save');
   await edit({code:'B-008',name:'精密阀体',categoryId:'箱体类零件 / 液压阀块',material:'铝合金',customer:'启航精密',drawingNo:'DWG-08'});
   await click('file.upload');
@@ -95,7 +122,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   for(const [number,quantity] of [['LOT-08',16],['LOT-09',8]]){
     await click('batch.dispatch');await edit({number,quantity});
   }
-  await view('tasks');await q('.fx-records tr[data-do]').filter({hasText:'LOT-08'}).filter({hasText:'精铣'}).click();
+  await view('tasks');await q('.tk-grid .tk-card').filter({hasText:'LOT-08'}).filter({hasText:'精铣'}).click();
   await click('task.act');await edit({});
   await click('task.report');await edit({quantity:6});
   if(afterSeed)return afterSeed({page,q,view,click,edit,fill,snap,open,tab,press,eq,model,fit});
@@ -114,7 +141,9 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await q('.fx-drawer').getByText(/6 \/ 16 件/).waitFor();
   await page.setViewportSize({width:1440,height:1050});
   assert.equal(await q('.fx-drawer .detail-card').count(),3);
-  assert.equal(await q('.fx-drawer .detail-card[open]').count(),2);
+  assert.equal(await q('.fx-drawer .detail-card[open]').count(),1);
+  assert.ok(await q('.fx-drawer .fx-device-glance').isVisible());
+  assert.ok(await q('.fx-drawer [data-section=production][open]').isVisible());
   await q('.fx-drawer [data-ask]').waitFor();
   // Re-open through the actual 3D machine label, not only a deep link.
   await click('close','.fx-drawer');
@@ -129,7 +158,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await click('display-settings');
   await q('.machine-tag[aria-label^="CNC-02"]').click();
   await q('.info-drawer[data-type=machine] .panel-foot [data-do=monitor]').waitFor();
-  assert.deepEqual(await q('.fx-drawer [data-section]').evaluateAll(ns=>ns.map(n=>n.dataset.section)),['overview','production','orders']);
+  assert.deepEqual(await q('.fx-drawer [data-section]').evaluateAll(ns=>ns.map(n=>n.dataset.section)),['equipment-record','production','orders']);
   assert.equal(await q('#overview-body').isVisible(),false);
   await q('.fx-drawer [data-section=orders] summary').click();
   await q('.fx-drawer').getByText('启航精密').waitFor();
@@ -142,6 +171,8 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await q('#mom-assistant .ask-card h3').getByText(/CNC-02/).waitFor();
   await q('#mom-assistant [data-close]').click();
   await click('monitor');await model();
+  assert.equal(await q('[data-eq-station] option').count(),2);
+  assert.doesNotMatch(await q('[data-eq-station]').innerText(),/CNC-05/);
   const pageText=()=>q('.eq-page').innerText();
   assert.match(await pageText(),/EQ-02/);
   assert.match(await pageText(),/6 \/ 16 件/);
@@ -176,7 +207,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   assert.match(await q('#monitor-batch option:checked').innerText(),/LOT-09/);
   await choose('.eq-page [data-station-task]','LOT-08');
   await tab('tools');
-  await q('#monitor-bottom-content').getByText('寿命用量').waitFor();
+  await q('#monitor-bottom-content').getByText('上次换刀登记').waitFor();
   assert.equal(await q('#monitor').getAttribute('data-expanded'),'false');
   await tab('guard');
   assert.match(await pageText(),/不能下发控制指令/);
@@ -264,7 +295,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   await q('#monitor-pending .monitor-pending-card').click();
   await q('#monitor-bottom-content').getByText('更换装夹后待复核').first().waitFor();
   await fit(1440,935);
-  const [status,batch]=await Promise.all(['b','small'].map(tag=>q('.monitor-case-row>div:first-child '+tag).first().boundingBox()));
+  const [status,batch]=await Promise.all(['.fx-tag','small'].map(tag=>q('.mw-event>div:first-child '+tag).first().boundingBox()));
   assert.ok(status.y+status.height<=batch.y+1,'batch and status should not overlap');
   await capture('68-quality');
   const lost=await q('.eq-model canvas').evaluate(canvas=>{
@@ -289,7 +320,7 @@ export async function checkMonitor({page,q,view,click,fill,edit,snap,secret,afte
   assert.match(await q('#monitor-batch option:checked').innerText(),/LOT-10/);
   await eq('return-workshop');await click('business-back','.fx-drawer');
   assert.match(await q('.fx-drawer').innerText(),/SO-018/);
-  await view('tasks');await q('.fx-records tr[data-do]').filter({hasText:'LOT-10'}).filter({hasText:'精铣'}).click();
+  await view('tasks');await q('.tk-grid .tk-card').filter({hasText:'LOT-10'}).filter({hasText:'精铣'}).click();
   assert.match(await q('.fx-drawer').innerText(),/LOT-08 占用/);
   assert.equal(await q('.fx-drawer [data-do="task.act"][data-extra=claim]').count(),0);
   await click('locate','.fx-drawer');

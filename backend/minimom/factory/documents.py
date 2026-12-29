@@ -19,6 +19,14 @@ def task_files(version, operation_id, programs):
     return [fid for fid in common_ids(version) if fid not in programs] + step.get("fileIds", [])
 
 
+def may_read_task_files(local, task):
+    """Use the station's own grants, even if this person has other roles elsewhere."""
+    return "tasks.read" in local.grants and (
+        "engineering.read" in local.grants
+        or (task.operator_id == local.person_id and task.state != "completed")
+    )
+
+
 def usage_keys(version):
     """A former drawing/operation assignment is evidence to recheck, never a program match."""
     for i, step in enumerate(version.operations, 1):

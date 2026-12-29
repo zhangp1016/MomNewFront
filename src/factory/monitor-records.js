@@ -5,17 +5,19 @@ import {monitorProtocol,signalLabel,sampleText} from './measurements.js';
 import {cell,head as section,facts,link as gotoTab} from '../monitor/sections.js';
 import {areaName} from './areas.js';
 import {appearanceSource,assignmentLabel,families,modelLabel} from './appearance-data.js';
-import {ledger} from './orders.js';
+import {ledger,measured} from './orders.js';
 import {orderAction} from './station-detail.js';
+import {qualityRecords,stationAlerts,visibleHistory,waitingList} from './station-events.js';
 import {pauseReason,stateOf,workStatus} from './station-data.js';
-import {btn,esc,filesHtml,icon,link,lookup,when,hint} from './ui.js';
+import {btn,esc,filesHtml,icon,link,when,hint,tag} from './ui.js';
+import {tooling} from './machine-service.js';
 
 const empty=text=>`<div class="monitor-empty">${esc(text)}</div>`;
 const note=text=>`<p class="monitor-note">${esc(text)}</p>`;
 const cells=rows=>facts(rows.map(args=>cell(...args)));
 const stationTasks=info=>[...info.work,...info.past];
-export const recordsOf=info=>stationTasks(info).flatMap(task=>task.records.map(r=>({...r,task})))
-  .sort((a,b)=>b.at.localeCompare(a.at));
+export const recordsOf=(info,jobs=stationTasks(info))=>jobs.flatMap(task=>task.records.map(r=>({...r,task})))
+  .sort((a,b)=>b.at.localeCompare(a.at)||b.revision-a.revision);
 
 export function counts(info,options){
   const {work,past,manual}=info;
@@ -43,23 +45,31 @@ function program(ctx,info){
   const files=programs(task);
   const latest=task?.state==='completed'?'最近完成':'所选工序';
   const label=task?latest+' · '+task.batchNo+' · '+task.name:'暂无已下达的工艺版本';
-  const reference=task?'工艺 '+task.version+' · 图纸 '+task.drawing+' · '+label:label;
+  const reference=task?label+' · 工艺 '+task.version+' · 图纸 '+task.drawing:label;
   const head=manual?section('process','检验依据',reference):
     `<div class="monitor-section-head"><h3>${icon('program')}${esc(programTitle(files))}</h3>
-      <span class="monitor-mark">${channel?'只读采集':'未接入采集'}</span><span>${esc(reference)}</span>
-      <button data-action="monitor-joint">${icon('layers')}程序与趋势</button></div>`;
+      <span>${esc(reference)}</span>
+      <button data-action="monitor-joint">${icon('timeline')}程序与趋势</button>
+      ${task?link('open-task','查看现场任务',task.id):''}</div>`;
   const version=files.length===1?files[0].version:files.length?files.length+' 份':null;
   const evidence=manual?'':cells([
-    ['工艺附件',version,files.length?'已关联发布版附件':'无可见程序附件'],
-    ...programEvidence(ctx,info),['采集程序号',sample?.program,sample?.block||'未采集程序段']
-  ])+note((sample?.program?'':'未采集数控系统正在执行的程序。')+
-    '未接入机床直传和机床回读。人工回传一致或程序号相同，都不能证明实际执行版本。')+handoffPanel(ctx,info,files);
-  if(!task)return head+evidence;
+    ['批次锁定程序',version,files.length?'工艺发布版附件':'无可见程序附件'],
+    ...programEvidence(ctx,info),['机床反馈程序号',sample?.program,sample?.block?'程序段 '+sample.block:channel?'未采集程序段':'未接入采集']
+  ])+note((sample?.program?'机床反馈的程序号不能确认执行版次。':'未采集数控系统正在执行的程序。')+
+    '回传比对仅核对人工上传的文件，尚未接入机床回读。');
+  if(!task)return head+evidence+(manual?'':handoffPanel(ctx,info,files));
   const locked=manual?cells([['生产批次',task.batchNo,task.product],['图纸版次',task.drawing],
     ['工艺版本',task.version,'批次锁定'],['检验资料',task.files.filter(f=>f.kind==='inspection').length+' 份']]):'';
-  return head+evidence+locked+section('drawing','随工资料',task.files.length+' 份文件',link('open-task','查看现场任务',task.id))+
+  const material=manual?task.files:task.files.filter(f=>f.kind!=='program');
+  const attachments=section('drawing',manual?'随工资料':'其他随工资料',material.length+' 份文件',manual?link('open-task','查看现场任务',task.id):'')+
     (task.legacyPrograms?hint('历史程序适用工序待核对，请联系工艺员。'):'')+
-    `<div class="monitor-files">${filesHtml(ctx,task.files,task.id)}</div>`;
+    `<div class="monitor-files">${filesHtml(ctx,material,task.id)}</div>`;
+  if(manual)return head+locked+attachments;
+  const transfer=handoffPanel(ctx,info,files);
+  const sources=section('file','批准版程序',files.length+' 份')+`<div class="monitor-files">${files.length?
+    filesHtml(ctx,files,task.id):note('该工序没有可见的程序附件。')}</div>`;
+  return head+evidence+`<div class="mw-panes">${transfer?`<section class="mw-box">${transfer}</section>`:''}
+    <section class="mw-box">${sources}${material.length||task.legacyPrograms?attachments:''}</section></div>`;
 }
 
 function archive(ctx,{manual,station,asset,spec,model,pose,channel}){
@@ -82,26 +92,7 @@ function archive(ctx,{manual,station,asset,spec,model,pose,channel}){
     (!access?note('当前账号无实物查看权限。'):!asset?note('可在车间布局选中工位后安装资源库中的设备。'):note('实物来源 · '+asset.source));
 }
 
-function tooling(ctx,info){
-  const {task,manual}=info;
-  const requirements=task?.requirements??[];
-  const uses=stationTasks(info).flatMap(t=>t.uses.map(u=>({...u,task:t}))).sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
-  const toolFacts=manual?'':cells([['当前刀具',info.sample?.tool,info.sample?.tool?'机床反馈':'未采集'],['最近换刀',null,'暂无可信换刀时间'],
-    ['寿命用量',null,'缺少计数依据'],['下次保养',null,'未接入保养计划']]);
-  const demand=requirements.map(r=>{
-    const spec=lookup(ctx.d.resources,r.resourceId);
-    return `<div class="monitor-event"><b>${esc(r.code)}</b><span>${esc(spec?.name)}</span><span>${r.quantity} ${esc(spec?.unit)}</span></div>`;
-  }).join('');
-  const history=uses.map(u=>{
-    const status=lookup(ctx.d.resources,u.resourceId)?.type==='material'?'已扣库存':u.endedAt?'已归还':'已领用';
-    return `<div class="monitor-event"><time>${esc(when(u.startedAt))}</time><b>${esc(u.assetCode)}</b>
-      <span>${esc(u.task.batchNo)} · ${esc(u.reason)} · ${u.quantity} ${esc(u.unit)}</span><span>${status}</span></div>`;
-  }).join('');
-  return section('wrench',manual?'量具与资源':'刀具与维保',manual?'检验工位':signalLabel(info.station),gotoTab('events','异常与质量'))+
-    toolFacts+(manual?'':note('刀具实例、计数单位、方向或限值不完整时，不估算剩余寿命。'))+
-    section('layers','工序资源需求',task?.batchNo)+(demand||note('未指定资源需求。'))+
-    section('history','资源领用记录',uses.length+' 条')+(history||note('暂无资源领用记录。'));
-}
+
 
 function queue(info,history){
   const tasks=history?info.past:info.work;
@@ -133,39 +124,60 @@ function timeline({d},info){
         ${ledger([e],entries)}</div>`;
     }).join('')+'</div>';
 }
+function recordRow(e,records){
+  const task=e.task;
+  const owner=task?link('open-task',[task.batchNo,task.stationCode,task.name].filter(Boolean).join(' · '),task.id):
+    `<strong>${esc(e.batchNo)} · 批次记录</strong>`;
+  const values=e.measurements||[];
+  const outside=values.filter(m=>m.outside).length;
+  const checks=values.length?`<details class="mw-readings" data-evidence="measure-${esc(e.id)}">
+    <summary>查看 ${values.length} 项实测值 ${outside?tag(outside+' 项超差','danger'):''}</summary>
+    ${values.map(measured).join('')}</details>`:'';
+  return `<div class="eq-event" data-kind="${esc(e.kind)}"><div class="mw-origin">
+    ${e.related?tag('同批工序','neutral'):''}${owner}</div>
+    <div>${ledger([{...e,measurements:[]}],records)}${checks}</div></div>`;
+}
+
 function quality(ctx,info,options){
   const {issues,manual,task}=info;
-  const records=recordsOf(info);
-  const events=records.filter(r=>['block','resume','pass','rework','freeze','unfreeze','release','transfer.difference'].includes(r.kind)||r.measurements?.length);
-  const waiting=info.station.openCases||0;
-  const groups=[['pending','待处理 '+(issues.length+waiting)],['quality','异常与检验记录 '+events.length],['runtime','作业记录'],['batch','批次时间线'],['tasks','工位任务']];
-  const filter=options.filter;
+  const cases=info.observations?.incidents||[];
+  const waiting=cases.filter(item=>item.state!=='closed');
+  const total=Math.max(waiting.length,info.station.openCases||0)+issues.length;
+  const groups=[['pending','待处理 '+total],...manual?[]:[['alerts','报警与监护']],
+    ['quality','异常与检验'],['runtime','作业记录'],['batch','批次时间线'],['tasks','工位任务']];
+  const filter=groups.some(([id])=>id===options.filter)?options.filter:'pending';
+  const list=filter==='quality'||filter==='runtime';
+  const history=list&&visibleHistory(ctx,info);
   const filters=`<div class="monitor-records-head"><div class="monitor-scenarios" role="group" aria-label="事件筛选">
     ${groups.map(([id,title])=>`<button data-do="eq-filter" data-id="${id}" aria-pressed="${id===filter}">${title}</button>`).join('')}</div>
-    <small>${filter==='runtime'?'最近 20 条作业记录':filter==='batch'?'当前批次 · 已授权范围':'本工位可见记录'}</small></div>`;
+    ${list?history.scope:`<small>${filter==='batch'?'当前批次 · 已授权范围':'本工位可见记录'}</small>`}</div>`;
   let rows;
   if(filter==='batch')rows=timeline(ctx,info);
   else if(filter==='tasks')rows=queue(info,options.history);
-  else if(filter==='pending'){
-    const sorted=issues.includes(task)?[task,...issues.filter(t=>task!==t)]:issues;
-    const guard=waiting?`<article class="monitor-case-row"><div><b data-tone="warn">加工监护</b></div>
-      <div>${waiting} 项未归档</div><div>${gotoTab('guard','查看监护')}</div></article>`:'';
-    rows=guard+sorted.map(t=>`<article class="monitor-case-row"><div><b data-tone="warn">${esc(workStatus(t))}</b><small>${esc(t.batchNo)}</small></div>
-      <div><b>${esc(t.name)}</b><small>${esc(pauseReason(t)||'请核对检验记录。')}</small></div>
-      <div>${link('open-task','查看任务',t.id)}</div></article>`).join('')||empty('暂无待处理事件');
-  }else{
-    const entries=filter==='runtime'?records.slice(0,20):events;
-    rows=entries.map(e=>`<div class="eq-event">${link('open-task',e.task.batchNo+' · '+e.task.name,e.task.id)}
-      ${ledger([e],records)}</div>`).join('')||empty('暂无记录。');
+  else if(filter==='alerts')rows=stationAlerts(ctx,info,cases);
+  else if(filter==='pending')rows=waitingList(ctx,info,waiting)||empty('暂无待处理事件');
+  else{
+    const entries=filter==='runtime'?recordsOf(info,history.jobs):qualityRecords(ctx,history.jobs);
+    const measurements=entries.flatMap(e=>e.measurements||[]);
+    const outside=measurements.filter(m=>m.outside).length;
+    const limit=options.recordLimit||20;
+    const summary=`<div class="mw-record-summary">${history.loading?'已读取 ':''}${entries.length} 条记录 ${measurements.length?
+      ` · ${measurements.length} 项实测 ${outside?`<b data-tone="warn">${outside} 项超差</b>`:''}`:''}</div>`;
+    rows=(entries.length?summary+entries.slice(0,limit).map(e=>recordRow(e,entries)).join(''):
+      history.loading?'':empty('暂无记录。'))+
+      (entries.length>limit?`<div class="mw-more">${link('eq-more-records','继续查看 · 还有 '+(entries.length-limit)+' 条')}</div>`:'')+history.foot;
   }
   const actions=task?btn('open-task','查看现场任务',task.id,'external','')+orderAction(info,true):'';
   const issue=issues.includes(task);
   const message=issue?pauseReason(task)||workStatus(task):manual?'检验工位 · 人工记录':info.channel?'机床 · '+signalLabel(info.station):'无机床信号，设备状态未知';
   const hold=info.order?.hold;
-  const detail=task?[task.name,info.stage,task.batchNo,hold!=null?'订单待判定 '+hold+' 件':''].filter(Boolean).join(' · '):'暂无在制任务';
+  const detail=task?[task.name,info.stage,task.batchNo,hold>0?'订单待判定 '+hold+' 件':''].filter(Boolean).join(' · '):'暂无在制任务';
   const notice=`<div class="monitor-notice" data-tone="${issue?'warn':''}">${icon(issue?'alert':'clipboard')}
     <b>${esc(message)}</b><span>${esc(detail)}</span></div>`;
-  return section(manual?'clipboard':'history',manual?'检验与质量':'异常与质量','来源 · 现场作业',actions)+notice+filters+rows;
+  const origin=filter==='quality'?'本工位异常与同批检验结果':manual?'现场作业':filter==='pending'?
+    `监护 ${Math.max(waiting.length,info.station.openCases||0)} 项 · 工序 ${issues.length} 项`:'按记录来源追溯';
+  return section(manual?'clipboard':'history',manual?'检验与质量':'异常与质量',origin,actions)+
+    (filter==='batch'||filter==='runtime'?notice:'')+filters+rows;
 }
 
 export function analysis(ctx,info,options){

@@ -1,0 +1,15 @@
+# Opt in explicitly for a test site on a scoped LAN. Keep the original host port.
+services:
+  app:
+    environment:
+      MINIMOM_ENVIRONMENT: lan_trial
+      MINIMOM_PUBLIC_ORIGIN: http://${LAN_IP:?Set a private IPv4 address}:${SITE_PORT:?Set a port}
+  proxy:
+    environment:
+      SITE_HOST: ${LAN_IP:?Set a private IPv4 address}
+      SITE_PORT: ${SITE_PORT:?Set a port}
+    ports:
+      - "${LAN_IP:?Set a private IPv4 address}:${SITE_PORT}:8443"
+    volumes:
+      - ./Caddyfile.http:/etc/caddy/Caddyfile:ro
+    secrets: !reset []

@@ -19,7 +19,7 @@ from ..identity.service import current, digest, end_session, log_event, new_sess
 from ..identity.tables import LoginSession, LoginTicket, Membership, Person, Workshop, key, now
 from .fields import Code, Id, Input, Login, Name, Password, ensure
 from .roles import grants_for
-from .scene_defaults import additional_models, seed_models
+from .scene_defaults import additional_models, installation_models, seed_models
 from .tables import Account, Area, Factory, SceneModel, Workspace
 
 router = APIRouter(prefix=API, tags=["accounts"])
@@ -117,7 +117,12 @@ async def initialize(db: AsyncSession, data: Setup, request_id: str, *, adopt: b
     await db.execute(ProductCategory.__table__.insert(), list(seed_categories(data.workshop)))
     db.add(Area(factory_id=data.workshop, code="A01", name=data.name, kind="machining"))
     db.add_all(
-        SceneModel(**item) for item in (*seed_models(data.workshop), *additional_models(data.workshop))
+        SceneModel(**item)
+        for item in (
+            *seed_models(data.workshop),
+            *additional_models(data.workshop),
+            *installation_models(data.workshop),
+        )
     )
     _, member, _ = await create_staff(
         db, data.workshop, data.manager, data.code, data.login, hashed, ["admin"], None

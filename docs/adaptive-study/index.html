@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>MiniMOM · 自适应进给对照试验</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#142f3c;background:#f2f5f6;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1160px;margin:auto;padding:32px 24px}
+header{border-top:4px solid #007465;padding:15px 0}
+.eyebrow,small,footer{color:#506778;font-size:13px}
+a{color:#075e58;text-underline-offset:3px}
+h3{font-size:16px;margin:15px 0 6px}
+.eyebrow{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:650}
+h1{font-size:clamp(24px,3.3vw,34px);line-height:1.4;margin:12px 0 6px}
+h2{font-size:19px;margin:0 0 12px}
+p{margin:6px 0}
+section{background:#fff;border:1px solid #dbe3e6;border-radius:12px;padding:22px 24px;margin-bottom:16px}
+nav,.row,.controls,.legend{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row{justify-content:space-between}
+.controls{align-items:flex-end;margin:16px 0 10px;gap:12px}
+label{flex:1 0 142px;font-size:13px;color:#425966}
+button,select{font:inherit;color:#183d4e;background:white;border:1px solid #bdcdd3;padding:7px 12px;border-radius:6px;cursor:pointer;max-width:100%}
+button:hover,select:hover{border-color:#087569}
+button[aria-pressed=true]{background:#095e56;color:white;border-color:#095e56;font-weight:600}
+select{display:block;width:100%;margin-top:4px;font-size:14px;padding-left:6px}
+:focus-visible{outline:3px solid #22a5ab;outline-offset:2px}
+.quiet{color:#355767;font-size:13px;padding:5px 12px}
+.hint{background:#eaf5f3;border-left:3px solid #168071;padding:10px 14px;margin:15px 0 0}
+.warning{background:#fff3e6;border-color:#c57530}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{border-bottom:1px solid #e2e9ed;text-align:right;padding:8px 12px}
+th{font-size:13px;font-weight:500;color:#435b6c;background:#f5f8f9}
+th:first-child,td:first-child{text-align:left}
+td:first-child{font-weight:600}
+.tag{display:inline-block;height:10px;width:10px;border-radius:2px;margin-right:8px}
+.legend{gap:18px;margin:12px 0 2px;font-size:13px}
+.legend span{white-space:nowrap}
+svg{display:block;width:100%;min-width:560px;height:auto}
+svg text{font:13px system-ui,"Microsoft YaHei",sans-serif;fill:#48606f}
+svg .guide{stroke:#dce5e7}
+svg .ref{stroke:#b95131;stroke-dasharray:6 4}
+.strip{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin:8px 0;min-width:580px}
+.strip span{display:block;background:#eff3f5;text-align:center;padding:7px 0;font-size:13px;border-radius:4px}
+.strip span[data-changed=true]{background:#d8efea;color:#04584c;font-weight:600}
+#auditResult{margin:12px 0}
+details{margin-top:18px}
+summary{color:#075e58;cursor:pointer;font-weight:600}
+details p{font-size:14px}
+footer{margin-top:12px}
+@media(max-width:660px){main{padding:15px 10px}section{padding:14px 12px}nav button{font-size:14px;padding:6px 9px}label{flex-basis:115px}th,td{padding:7px 9px}table{font-size:14px}.legend{gap:8px}}
+@media print{body{background:white}main{padding:0}section{break-inside:avoid}button,select{border:0}button[aria-pressed=false],.quiet{display:none}}
+</style>
+<main>
+<header>
+  <div class="eyebrow"><span>MiniMOM　/　加工监护研究</span><span>离线试算　·　合成数据　·　无机床连接</span></div>
+  <h1>同一条刀路，什么时候应该调进给？</h1>
+  <p>比较当件调倍率、下一件改进给和两者组合。用一段 200 mm 的直线粗铣观察负载和用时，另用独立例子检查程序变更范围。</p>
+  <small><a href="#cases">检查程序变更</a>　·　<a href="#alternatives">试算主轴转速与刀库预选</a></small>
+</header>
+<noscript>需要启用本地 JavaScript 才能运行试算。</noscript>
+<section>
+  <div class="row"><h2>01　下一件的余量分布</h2><button class="quiet" id="reset">重置试算</button></div>
+  <nav id="stock" aria-label="选择下一件工况">
+    <button data-id="repeat">与历史重复</button>
+    <button data-id="extra">新增局部余量</button>
+    <button data-id="shift">重切区后移</button>
+    <button data-id="flat">重切区消失</button>
+  </nav>
+  <p id="context"></p>
+  <div class="controls">
+    <label>历史样本间隔<select id="history"><option>10</option><option>50</option><option>100</option><option>250</option><option>1000</option></select></label>
+    <label>在线样本间隔<select id="period"><option>10</option><option>50</option><option>100</option><option>250</option><option>1000</option></select></label>
+    <label>样本到指令的延迟<select id="lag"><option>0</option><option selected>30</option><option>100</option><option>250</option><option>500</option></select></label>
+    <label>首次采样偏移<select id="phase"><option value="0">周期起点</option><option value="25">¼ 个周期</option><option value="50">½ 个周期</option><option value="75">¾ 个周期</option></select></label>
+    <label>虚拟进给上限<select id="cap"><option value="100">100% · 只降载</option><option value="110">110% · 试探提速</option></select></label>
+  </div>
+  <small>历史数据来自 5 件基准加工。在线采样和历史采样可以独立调整，便于比较机内记录与低频联网数据。执行机构另有 35 ms 的一阶响应时间常数。</small>
+  <div class="hint" id="insight" role="status"></div>
+</section>
+<section>
+  <h2>02　按行进位置比较</h2>
+  <div class="scroll">
+    <table aria-label="各方案指标对照">
+      <thead><tr><th>执行方式</th><th>本段用时</th><th>相对原用时</th><th>超限行程</th><th>超限时间</th><th>负载峰值</th></tr></thead>
+      <tbody id="results"></tbody>
+    </table>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div class="scroll">
+    <svg id="plot" role="img" aria-label="上图为合成负载，下图为实际进给相对基准的比例。阴影标出本件重切区。" viewBox="0 0 966 380"></svg>
+  </div>
+  <small>阴影为本件重切区。虚线为合成负载观察线 70，超限指模型负载大于 70。曲线重合时后绘制的线会覆盖前一条。用时变化为正表示更慢。</small>
+  <h2 style="margin-top:18px">历史数据得到的分段进给</h2>
+  <div class="scroll"><div class="strip" id="plan"></div></div>
+  <small id="support"></small>
+  <details>
+    <summary>模型如何计算，哪些结论不能外推？</summary>
+    <p>基准进给 3,000 mm/min。历史同一位置取 5 件各自的峰值再取中位数，按扣除空转项后的线性关系估算进给，受上下限约束。每件每段至少要有 3 个不同时间的样本，任一段不足就不展示整套计划。这里假定程序身份和位置已正确对齐。</p>
+    <p>合成负载为 10 加上位置相关系数乘以实际进给比的 0.85 次方。在线算法依据延迟读数调整绝对上限，目标为 62，死区为 ±2，低负载时逐步恢复。组合方案取分段计划与在线上限中较小的值。各方案共用 70% 的虚拟下限。按 1 ms 步长推进，统计基于完整的模型信号，不依赖控制器看见了哪些采样。</p>
+    <p>没有模拟拐角、前瞻、刀具挠曲、颤振、切入切出或真实安全功能。预设进给在段首才改变，真实控制器的预读与减速方式可能不同。本页不预测零件质量、真实峰值、刀具寿命或收益，数字不可作为机床参数。</p>
+  </details>
+</section>
+<section>
+  <h2>03　只改进给就够了吗？</h2>
+  <p>独立的四段教学例子。入口和坐标系固定，只允许第 2 段已有的进给值变化。点击查看几种常见误判。</p>
+  <nav id="cases" aria-label="选择几何检查案例">
+    <button data-id="simple">单段改值</button><button data-id="leak">后段继承</button>
+    <button data-id="bend">中途偏移 1 µm</button><button data-id="split">增加共线点</button><button data-id="macro">存在宏调用</button>
+  </nav>
+  <div id="auditResult" role="status"></div>
+  <div class="scroll">
+    <table aria-label="四段教学记录">
+      <thead><tr><th>动作序位</th><th>原终点 XYZ · µm</th><th>候选终点 XYZ · µm</th><th>原进给</th><th>候选进给</th></tr></thead>
+      <tbody id="blocks"></tbody>
+    </table>
+  </div>
+  <small>本例只检查固定格式的记录。进给单位为 mm/min。“继承”表示沿用上一段的进给。宏的运动未知。程序结构改变即停止自动判定，即使几何看起来相同。</small>
+</section>
+<section id="alternatives">
+  <h2>04　除了 F，哪些改变能缩短节拍？</h2>
+  <h3>主轴转速与每齿进给</h3>
+  <p>独立算例采用直径 10 mm、4 个有效刀齿、120 mm 匀速直线，按每分钟进给计算。比较单改转速和同步修改进给。</p>
+  <label>候选转速<select id="rpm">
+    <option value="4800">4,800 r/min</option><option value="5400">5,400 r/min</option>
+    <option value="6000">6,000 r/min</option><option value="6600">6,600 r/min</option><option value="7200" selected>7,200 r/min</option>
+  </select></label>
+  <div class="scroll">
+    <table aria-label="转速和进给试算">
+      <thead><tr><th>工况</th><th>转速 r/min</th><th>进给 mm/min</th><th>每齿 mm</th><th>切速 m/min</th><th>匀速段用时</th></tr></thead>
+      <tbody id="cutting"></tbody>
+    </table>
+  </div>
+  <p id="cutNote" class="hint" role="status"></p>
+  <small>仅演示算术关系，未验证速度上限、刀具寿命、转速建立时间、机床扭矩、切削力或稳定性。调转速影响刀齿轨迹，不是等轨迹证明。</small>
+  <h3>刀库预选能节省多少等待？</h3>
+  <p>假设刀库寻刀需 2.4 s，另一项独立准备与其并行，必须两者就绪才可继续。实际换刀顺序和耗时不变。</p>
+  <div class="controls">
+    <label>可提前寻刀的窗口<select id="advance">
+      <option value="0">0 s</option><option value="500">0.5 s</option><option value="1000">1.0 s</option>
+      <option value="2000" selected>2.0 s</option><option value="3000">3.0 s</option>
+    </select></label>
+    <label>另一项并行准备耗时<select id="other">
+      <option value="0">0 s</option><option value="1200">1.2 s</option><option value="1900" selected>1.9 s</option>
+      <option value="2400">2.4 s</option><option value="3000">3.0 s</option>
+    </select></label>
+  </div>
+  <p id="waitNote" class="hint" role="status"></p>
+  <small>节省量只算两项都就绪前的等待。真实机床是否允许并行、是否已经自动预选，需由厂家和现场记录确认。任何安全等待和互锁均须保留。</small>
+</section>
+<footer>本页不读取、修改或导出任何真实 NC 程序。试算结果只用于技术路线比较，不构成加工许可。</footer>
+</main>
+<script src="model.js"></script>
+<script src="view.js"></script>
+</html>

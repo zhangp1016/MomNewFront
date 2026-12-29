@@ -54,9 +54,14 @@ def verify_release(root=ROOT):
 
 async def preflight(db, *, fresh=False):
     settings = db.settings
+    site = (
+        {"内网 HTTP 试用（明文）": not settings.secure}
+        if settings.environment == "lan_trial"
+        else {"生产配置及 HTTPS 地址": settings.environment == "production" and settings.secure}
+    )
     checks = {
         "独立生产包及前后端文件校验": await asyncio.to_thread(verify_release),
-        "生产配置及 HTTPS 地址": settings.environment == "production" and settings.secure,
+        **site,
         "使用包内工作台": settings.serve_ui and settings.ui_build.resolve() == ROOT / "dist-api",
         "关闭外发及预设模型": not settings.ai_allow_external and settings.ai_mode == "off",
         "未指定体验库和模拟配置": not settings.experience_directory and not settings.mdc_directory,

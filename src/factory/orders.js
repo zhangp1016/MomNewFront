@@ -1,18 +1,22 @@
+import {canMonitor} from './floor-plan.js';
 import {shiftForm} from './shift.js';
 import {bindChecks,checkForm,firstRequired,gaugeOptions,planSummary,readMeasurements} from './inspection.js';
-import {balanceLine,focusLine,orderImpact,sampleBoundary} from './fulfillment-focus.js';
-import {pageOf,quickFilters} from './list-pages.js';
-import {adjustmentForm,cancellations,firstPending,firstTag,lotLabel,orderChanges} from './adjustments.js';
+import {balanceLine,deliveryStage,focusLine,orderImpact,sampleBoundary} from './fulfillment-focus.js';
+import {pageOf} from './list-pages.js';
+import {firstHint,firstLabel,firstPending} from './first-article.js';
+import {adjustmentForm,cancellations,lotLabel,orderChanges,reviewNotice} from './adjustments.js';
+import {taskQueue,taskStatus} from './task-queue.js';
+import {mayInspect,taskScope} from './task-query.js';
+export {taskDefault,taskMatches} from './task-query.js';
 import {balance,batchStarted,batchFiles,effectiveVersions,orderBook,draftBook,orderEntry,nextStep} from './order-book.js';
 export {orderLine} from './order-book.js';
 import {renderCockpit} from '../order-cockpit.js';
-import {batchReadiness,bulk,fieldCards,localAsset,prepRows,preparation,reportLimit} from './preparation.js';
+import {batchReadiness,bulk,localAsset,prepRows,preparation,reportLimit} from './preparation.js';
 import {shippingFields,shippingForm} from './shipping.js';
-import {areaName,activeAreas,taskAreaFilter,canAt,canForOrder,canForSteps} from './areas.js';
-import {canExecute,claimable,pendingTransfer,pendingCount,transferLink,transferStatus,waitingFor} from './transfers.js';
-import {factoryTotals} from './overview.js';
-import {stateOf} from './station-data.js';
-import {orderRow,taskStates} from '../services/contracts.js';
+import {areaName,activeAreas,canAt,canForOrder,canForSteps} from './areas.js';
+import {canExecute,claimable,pendingTransfer,transferLink,waitingFor} from './transfers.js';
+import {stateOf,workBucket,workStatus} from './station-data.js';
+import {orderRow} from '../services/contracts.js';
 import {orderStates,metrics,matchesMetric} from '../services/order-query.js';
 import {dateIndex,stages} from '../order-timeline.js';
 import {bar,btn,check,count,data,esc,fields,filter,find,group,hint,input,items,lines,link,lookup,match,note,primary,removeRow,row,section,select,table,tag,text,title,tools,when,filesHtml,fileTypes,previewable} from './ui.js';
@@ -25,7 +29,7 @@ const traces={opening:'期初在制接入',scrap:'确认报废',redirect:'返工
   return:'提前归还',replace:'换用实物',
   'transfer.created':'待转出','transfer.send':'车间转出','transfer.receive':'车间接收','transfer.difference':'交接数量不符','transfer.resolve':'转出方复核'};
 export const eventName=kind=>traces[kind]||kind;
-const taskTag=t=>tag(taskStates[t.state],({running:'info',completed:'ok',pendingInspection:'warn',blocked:'danger'})[t.state]);
+const taskTag=t=>tag(workStatus(t),({running:'info',completed:'ok',pendingInspection:'warn',blocked:'danger'})[workBucket(t)]);
 const orderTag=state=>tag(state,['已完成','已交付'].includes(state)?'ok':state==='受阻'?'danger':'info');
 const progress=o=>`<progress max="${o.quantity}" value="${o.good}" aria-label="合格进度"></progress>`;
 const qualityOrders=d=>[...(d.orders||[]),...(d.inspections||[]).map(x=>({orderNo:x.orderNo,
@@ -48,7 +52,7 @@ export function waitingInspection(b,asOf){
   }
   return null;
 }
-function measured(m){
+export function measured(m){
   const limits=m.lower&&m.upper?m.lower+' ~ '+m.upper:m.lower?'≥ '+m.lower:m.upper?'≤ '+m.upper:'';
   return `<div class="fx-result">${row(m.feature+(m.sample?' · 第 '+m.sample+' 件':''),m.value+' '+m.unit)}
     ${limits?bar(tag(m.outside?'超差':'范围内',m.outside?'danger':'ok'),hint(limits+' '+m.unit)):''}
@@ -91,7 +95,8 @@ function taskDocuments(ctx,t,programLink){
 function batchPanel(ctx,b,l){
   const {d,can}=ctx;
   const actions=[];
-  const action=(key,value)=>{if(value>0)actions.push(btn('batch.decide',traces[key],b.id,'',['pass','release','ship'].includes(key)?'ui-primary':'ui-secondary',key));};
+  const restriction=!b.technicalHold&&(b.hold||releaseQty(b))&&reviewNotice(b);
+  const action=(key,value)=>{if(value>0&&!(restriction&&['pass','release'].includes(key)))actions.push(btn('batch.decide',traces[key],b.id,'',['pass','release','ship'].includes(key)?'ui-primary':'ui-secondary',key));};
   if(canAt(ctx,b.tasks.at(-1)?.stationId,'quality.decide')){
     if(!b.technicalHold){
       action('pass',b.hold);action('rework',b.hold);action('scrap',b.hold);action('unfreeze',b.frozen);
@@ -116,6 +121,7 @@ function batchPanel(ctx,b,l){
       const st=lookup(d.stations,t.stationId),label=[d.factory?.multi&&st&&areaName(d,st.areaId),t.name,t.stationCode].filter(Boolean).join(' · ');
       return `<div class="fx-pair">${can('tasks.read')&&!(b.inspectionOnly&&t===b.tasks.at(-1))?link('open-task',label,t.id):esc(label)}${taskTag(t)}</div>`;
     }).join('')+transferLink(d,b.id)+
+    (restriction?hint(restriction+'本人不可判合格或放行。'):'')+
     bar(batchFiles(ctx,l,b),...actions)+`<details class="fx-history"><summary>批次追溯 · ${b.records.length} 条</summary>${ledger(b.records)}</details>`);
 }
 // Point to the accountable end of an open handoff, then to the current operation.
@@ -148,7 +154,7 @@ function drawer(ctx,o){
     body:section('product',o.productName,orderStates[o.state],row('客户',o.customer.name)+row('要求交期',o.due)+
       (d.factory?.multi?row('涉及车间',names.join('、')||'尚未派工'):'')+
       row('合格 / 总数',o.good+' / '+o.quantity+' 件')+progress(o)+row('已交付',o.shipped+' 件')+row('欠交',o.quantity-o.shipped+' 件')+
-      (o.items?row('当前可交',o.available+' 件'):'')+(o.attention?row('优先核对',focusLine(o.attention))+row('协调岗位',o.attention.role):'')+
+      (deliveryStage(o)?row('交付进度',deliveryStage(o)):o.items?row('当前可交',o.available+' 件'):'')+(o.attention?row('优先核对',focusLine(o.attention))+row('协调岗位',o.attention.role):'')+
       (o.items?row('下一步',nextStep(d,o)[0]):'')+
       bar(...o.risks.map(r=>tag(r.label,'warn')))+(o.note?hint(o.note):''))+
       (o.items||[]).map(l=>{
@@ -175,8 +181,9 @@ export function orders(ctx){
   const rows=d.orders.map(o=>{
     const entry=orderRow(o,p);
     if(can('orders.detail')){
-      entry.order.balanceLine=balanceLine(o);
-      entry.order.attention=focusLine(o.attention);
+      entry.order.deliveryStage=deliveryStage(o);
+      entry.order.balanceLine=entry.order.deliveryStage?'':balanceLine(o);
+      if(!entry.order.deliveryStage||!['ship','release'].includes(o.attention?.code))entry.order.attention=focusLine(o.attention);
     }
     entry.areas=[...new Set(o.stations.map(st=>stationAreas.get(st.id)).filter(Boolean))];
     entry.dates.shipments=[...new Set((o.deliveries||[]).map(doc=>dateIndex(doc.shippedOn)))];
@@ -236,62 +243,14 @@ export function quality(ctx){
     drawer};
 }
 
-export function taskDefault(d){
-  const roles=d.factory?.roles||[];
-  if(roles.length!==1)return '';
-  return ({operator:'work',quality:'inspect'})[roles[0]]||'';
-}
-function inScope({s,d},t){
-  if(s.taskStation&&s.taskStation!==t.stationId||s.areaFilter&&s.areaFilter!==t.areaId||
-    !match(s.q,t.name,t.orderNo,t.product,t.stationCode,t.batchNo,t.operator,areaName(d,t.areaId)))return false;
-  return true;
-}
-export function taskMatches(ctx,t,wip){
-  return inScope(ctx,t)&&inGroup(ctx,t,wip,ctx.s.filter);
-}
-function inGroup(ctx,t,wip,key){
-  const {p,d}=ctx;
-  switch(key){
-    case 'all':return true;
-    case 'mine':return t.operatorId===p.id;
-    case 'claimable':return claimable(ctx,t);
-    case 'work':return t.state!=='completed'&&(t.operatorId===p.id||claimable(ctx,t));
-    case 'inspect':return t.state!=='completed'&&canAt(ctx,t.stationId,'quality.decide')&&
-      (firstPending(t)||stateOf(t)==='pendingInspection'||lookup(d.stations,t.stationId)?.type==='qc');
-    case 'attention':return firstPending(t)||['blocked','pendingInspection'].includes(stateOf(t));
-    case 'wip':return wip.has(t.batchId)&&t.state!=='completed';
-    default:return key?stateOf(t)===key:t.state!=='completed';
-  }
-}
-export function tasks(ctx){
-  const {d,s,can,p}=ctx;
-  const cards=s.taskCards??(globalThis.matchMedia?.('(max-width:760px)').matches&&p.stationIds!==null);
-  const wip=s.filter==='wip'?factoryTotals(d).wipIds:null;
-  const pool=d.tasks.filter(t=>inScope(ctx,t));
-  const visible=pool.filter(t=>inGroup(ctx,t,wip,s.filter));
-  const mine=visible.filter(t=>t.operatorId===p.id&&stateOf(t)==='running').length;
-  const count=pendingCount(d,s.areaFilter);
-  const personal=can('tasks.report')||can('quality.decide')?[['work','我的待办'],['mine','我的任务'],['claimable','可领取']]:[];
-  if(can('quality.decide'))personal.push(['inspect','检验任务']);
-  const chips=[['','未完成'],...personal.filter(([id])=>id!=='mine'),['attention','暂停与待检'],['all','全部任务']]
-    .map(([id,label])=>[id,label,id===s.filter?visible.length:pool.filter(t=>inGroup(ctx,t,wip,id)).length]);
-  const head=title('tasks','现场任务',`${p.name} · 共 ${visible.length} 道工序 · 我的执行中 ${mine} 项`,bar(
-      can('orders.plan')&&can('orders.detail')&&p.stationIds===null&&btn('shift.confirm','班次核对','','clipboard'),
-      btn('task-layout',cards?'任务列表':'分组工作台','',cards?'list':'layers'),
-      (d.factory?.multi||d.transfers?.length>0)&&btn('area-transfers','车间交接 · '+count,s.areaFilter||'','process',count?'ui-primary':'ui-secondary')))+
-    tools(find(s.q,'搜索工位、订单、批次或产品'),taskAreaFilter(ctx),
-      filter('工位',[['','全部工位'],...items((d.stations||[]).filter(st=>(!s.areaFilter||st.areaId===s.areaFilter)&&canAt(ctx,st.id,'tasks.read')),st=>st.code)],s.taskStation||'').replace('data-filter','data-station-filter'),
-      filter('任务状态',[['','未完成'],...personal,['all','全部任务'],['wip','在制批次'],['attention','暂停与待检'],...Object.entries(taskStates)],s.filter))+
-    quickFilters('常用任务',chips,s.filter);
-  const page=!cards&&pageOf(ctx,visible);
-  const body=cards?fieldCards(ctx,visible,head):page.wrap(head,table(['工序 / 产品','工位','订单 / 批次','操作人','进度','状态'],page.items.map(t=>{
-      const arriving=pendingTransfer(d,t.id);
-      return [t.id,text(t.name,t.product),d.factory?.multi?text(t.stationCode,areaName(d,t.areaId)):esc(t.stationCode),text(t.orderNo,t.batchNo),
-        esc(t.operator||(t.state==='waiting'?'—':'待领')),t.done+' / '+t.quantity,firstTag(t)|| (t.technicalHold&&t.state!=='completed'?tag('技术暂停','danger'):arriving?transferStatus(arriving):taskTag(t))];
-    }),s.id,'暂无符合条件的任务','请核对工位权限或等待计划员下达批次。'));
+export function tasks(context){
+  const ctx=taskScope(context);
+  const {d,s,p,can}=ctx;
+  ctx.lots=new Map(batchList(d).map(b=>[b.id,b]));
+  const body=taskQueue(ctx);
   const t=lookup(d.tasks,s.id);
   if(!t)return {body};
-  const orderVisible=can('orders.detail')&&lookup(d.orders,t.orderId);
+  const orderVisible=canAt(ctx,t.stationId,'orders.detail')&&lookup(d.orders,t.orderId);
   const reworking=['ready','running','blocked'].includes(t.state)&&t.records.some(e=>e.kind==='rework');
   const material=u=>bulk(lookup(d.resources,u.resourceId));
   const mayReturn=['running','blocked'].includes(t.state)&&t.operatorId===p.id&&canExecute(ctx,t);
@@ -304,32 +263,33 @@ export function tasks(ctx){
   const station=lookup(d.stations,t.stationId);
   const impact=orderImpact(orderVisible,t);
   const sampling=can('stations.read')&&sampleBoundary(station,t,d.channels?.find(c=>c.stationId===t.stationId));
-  const programLink=canAt(ctx,t.stationId,'programs.receive')&&station?.active&&station.type!=='qc'&&
+  const programLink=canAt(ctx,t.stationId,'programs.receive')&&canMonitor(d,station)&&station.type!=='qc'&&
     t.files.some(f=>f.kind==='program')&&bar(link('task-program','查看程序交接',t.id));
   const actions=[];
   if(arriving&&claim)actions.push(primary('task.act','接收并领取',t.id,'check','claim'));
   if(handoff)actions.push(btn('open-transfer','查看交接单',handoff.id,'process'));
-  if(canAt(ctx,t.stationId,'tasks.assign')&&['ready','running','blocked'].includes(t.state))actions.push(btn('task.assign',t.operatorId?'转派任务':'分派任务',t.id,'users'));
+  const canAssign=station.active!==false&&canAt(ctx,t.stationId,'tasks.assign');
+  if(canAssign&&['ready','running','blocked'].includes(t.state))actions.push(btn('task.assign',t.operatorId?'转派任务':'分派任务',t.id,'users'));
   if(!arriving&&claim)actions.push(primary('task.act','领取任务',t.id,'check','claim'));
   if(running)actions.push(btn('task.act','暂停',t.id,'pause','ui-secondary','block'),countReady>0&&primary('task.report','报工',t.id,'check'));
   if(t.state==='blocked'&&t.operatorId===p.id&&canExecute(ctx,t))actions.push(primary('task.act','恢复作业',t.id,'play','resume'));
-  if(t.state==='pendingInspection'&&canAt(ctx,t.stationId,'quality.decide')&&lookup(batchList(d),t.batchId))
+  if(t.state==='pendingInspection'&&mayInspect(ctx,t)&&ctx.lots.get(t.batchId)?.hold)
     actions.push(primary('open-quality','检验与放行',t.batchId,'shield'));
-  if(firstPending(t)&&t.state==='running'&&canAt(ctx,t.stationId,'quality.decide'))actions.push(primary('task.first','首件检验',t.id,'shield'));
+  if(firstPending(t)&&mayInspect(ctx,t))actions.push(primary('task.first','首件检验',t.id,'shield'));
   const lastReport=t.records.find(e=>e.kind==='report');
-  const canFix=lastReport&&!t.technicalHold&&t.state!=='ready'&&(canAt(ctx,t.stationId,'tasks.assign')||mayReturn||t.operatorId===p.id)&&
+  const canFix=lastReport&&!t.technicalHold&&t.state!=='ready'&&(canAssign||t.operatorId===p.id&&canExecute(ctx,t))&&
     !t.records.some(e=>e.revision>lastReport.revision&&!['resume','block','handover','assign','use','return','replace','stock.return'].includes(e.kind));
   if(t.technicalHold){
     actions.length=0;
     if(t.state==='running'&&t.operatorId===p.id&&canExecute(ctx,t))actions.push(btn('task.act','暂停',t.id,'pause','ui-secondary','block'));
   }
   return {body,drawer:{title:'任务详情',ref:t.batchNo,symbol:'tasks',body:
-    (t.firstArticle==='pending'?section('shield','首件检验',firstPending(t)?'待判定':'需首检',hint(firstPending(t)?'已报首件。检验通过后可继续加工。':'先报 1 件，由质检人员确认后再继续。')):'')+
+    (t.firstArticle==='pending'?section('shield','首件检验',firstLabel(t),hint(firstHint(t))+(firstPending(t)&&reviewNotice(t)?hint(reviewNotice(t)):'')):'')+
     (t.technicalHold?section('shield','技术暂停','暂停作业',hint(t.technicalHold)):'')+
-    section('machine',t.name+' · '+t.stationCode,taskStates[t.state],row('产品',t.product)+row('图版 / 工艺',t.drawing+' / '+t.version)+row('操作人',t.operator||'待领')+
+    section('machine',t.name+' · '+t.stationCode,taskStatus(ctx,t)[0],row('产品',t.product)+row('图版 / 工艺',t.drawing+' / '+t.version)+row('操作人',t.operator||'未分配')+
       (received?row('交接实收',received.received+' 件'):'')+
       (!t.technicalHold&&waitingFor(d,t)?hint(waitingFor(d,t)):'')+
-      (running?row('当前可报',countReady+' 件')+(countReady?'':hint('请先核对领用数量和量具有效期。')):'')+
+      (running?row('当前可报',countReady+' 件')+(countReady||firstPending(t)?'':hint('请先核对领用数量和量具有效期。')):'')+
       row('已报工',t.done+' / '+t.quantity+' 件')+
       (impact?row('交付衔接',impact):'')+(sampling&&stateOf(t)==='blocked'?hint(sampling):'')+
       (t.purpose?row('批次用途',lotLabel(t)):'')+bar(canFix&&link('task.correct','更正最近报工',t.id,lastReport.id),link('locate','车间定位',t.stationId,t.id),orderVisible&&link('open-order',t.orderNo,t.orderId))+
@@ -430,12 +390,13 @@ export function productionForm(ctx,kind,id,extra){
   }
   if(kind==='batch.decide'){
     const b=lookup(batchList(d),id);
+    if(['pass','release'].includes(extra)&&reviewNotice(b))throw Error(reviewNotice(b));
     const n={pass:b.hold,rework:b.hold,scrap:b.hold,freeze:b.good-b.frozen-b.shipped,unfreeze:b.frozen,release:releaseQty(b),ship:b.available}[extra];
     const inspect=['pass','rework','scrap'].includes(extra);
     const config=fields(traces[extra]+' · '+b.batchNo,kind,count('quantity','处理数量 · 最多 '+n+' 件',extra==='scrap'?'':n,n)+
       (extra==='rework'?select('reworkTaskId','返工起始工序',[['','请选择返工工序'],...b.tasks.filter(t=>b.tasks.slice(b.tasks.indexOf(t)).every(step=>canAt(ctx,step.stationId,'quality.decide'))).map(t=>[t.id,t.name+' · '+t.stationCode])],'',true)+hint('单独生成返工批，沿原工艺从选定工序执行到复检。跨授权范围请由有权限的人员处理。'):'')+
       (extra==='scrap'?hint('确认后保留报废记录，由计划员按同图版补投。请核对数量及处置依据。'):'')+
-      (extra==='ship'?shippingFields(p,n):'')+
+      (extra==='ship'?shippingFields(p,n,b.drawing):'')+
       (extra==='pass'?checkForm(d,b,'final'):extra==='release'?planSummary(b.inspection):'')+
       (inspect?lines(b.inspection&&extra==='pass'?'补充实测（选填）':'检验实测（选填）','add-measure','')+hint('可记录多个尺寸。填写上下限后，超差项不能判为合格。'):'')+
       note(extra==='ship'?'交付凭证 / 备注':'处理意见',['freeze','unfreeze','rework','scrap'].includes(extra)),id,traces[extra],form=>{
@@ -457,14 +418,20 @@ export function productionForm(ctx,kind,id,extra){
     (extra==='claim'?preparation(d,task).filter(r=>r.short).map(r=>hint(r.code+' · '+r.label+'，缺 '+r.short+' '+(r.unit||''))).join(''):'')+
     note(extra==='claim'?'领取备注':'处理原因',extra!=='claim'),id,'确认'+traces[extra],form=>({...data(form),action:extra}));
   if(kind==='task.report'){
+    if(task?.state!=='running'||task.operatorId!==p.id||task.technicalHold||!canExecute(ctx,task))
+      throw Error('任务状态或负责人已变更，不能继续本次报工。');
     const n=reportLimit(d,task);
     if(!n)throw Error('请先核对领用数量和量具有效期。');
     const docs=task.files.filter(previewable);
-    return fields('工序报工 · '+task.name,kind,
+    const draft=extra?.draft;
+    const config=fields('工序报工 · '+task.name,kind,
       hint(p.name+' · '+task.stationCode+' · '+task.batchNo+' · '+task.product+' · 已报 '+task.done+' / '+task.quantity+' 件')+
-      count('quantity','本次完成 · 最多 '+n+' 件','',n)+bar(btn('report-all',n===task.quantity-task.done?'全部剩余 · '+n+' 件':'本次可报 · '+n+' 件'))+
-      '<p class="fx-hint fx-wide" aria-live="polite" data-report="'+task.done+'" data-total="'+task.quantity+'">填写本次实际完成的件数。</p>'+note()+
-      (docs.length?'<div class="fx-wide">'+filesHtml(ctx,docs,task.id)+'</div>':''),id,'提交报工');
+      count('quantity','本次完成 · 最多 '+n+' 件',draft?.quantity??'',n)+bar(btn('report-all',n===task.quantity-task.done?'全部剩余 · '+n+' 件':'本次可报 · '+n+' 件'))+
+      '<p class="fx-hint fx-wide" aria-live="polite" data-report="'+task.done+'" data-total="'+task.quantity+'">填写本次实际完成的件数。</p>'+note('备注',false,draft?.note)+
+      (docs.length?'<div class="fx-wide" data-report-files>'+filesHtml(ctx,docs,task.id)+'</div>':''),id,'提交报工');
+    return {...config,reopen:form=>[kind,id,{draft:{
+      quantity:form.elements.namedItem('quantity').value,note:form.elements.namedItem('note').value
+    }}]};
   }
   if(kind==='task.refund'){
     const u=lookup(task.uses,extra);

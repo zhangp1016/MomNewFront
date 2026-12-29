@@ -1,3 +1,4 @@
+import {exercise} from '../services/site.js';
 import {pageOf} from './list-pages.js';
 import {bar,btn,confirm,data,esc,fields,find,group,hint,icon,input,items,link,listOptions,lookup,match,primary,row,section,select,table,tag,text,title,tools} from './ui.js';
 import {terminal} from './api.js';
@@ -37,7 +38,8 @@ export function homeArea(d,choice){
   if(list.some(a=>a.id===choice))return choice;
   return d.factory.factoryWide&&list.length>1?null:list[0]?.id||null;
 }
-const key=p=>['minimom.home',p.workshop.id,p.id].join('.');
+// Preserve the existing preference on both original sites. Each practice has its own copy of those IDs.
+const key=p=>['minimom.home',exercise,p.workshop.id,p.id].filter(Boolean).join('.');
 export function rememberArea(p,id){
   try{localStorage.setItem(key(p),id||'');}catch{/* Optional preference. */}
 }

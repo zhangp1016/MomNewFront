@@ -1,3 +1,4 @@
+import {newUuid} from './uuid.js';
 import {request,sitePath} from './api.js';
 import {btn,esc,icon,input,link,lookup,select,tag} from './ui.js';
 import {monitorKinds,operatingMode,signalLabel,timeLabel} from './measurements.js';
@@ -23,8 +24,10 @@ export function signalStrip(st){
 
 export function liveCaption(st){
   if(st.quality!=='valid')return '—';
-  const {rpm,loadPct}=st.readings||{};
-  return (rpm==null?'—':rpm)+' r/min · '+(loadPct==null?'—':loadPct+'%');
+  const {rpm,loadPct,mode}=st.readings||{};
+  const label=mode==='edit'?'程序编辑':operatingMode(mode);
+  const prefix=mode!=='auto'&&label!=='—'?label+' · ':'';
+  return prefix+(rpm==null?'—':rpm)+' r/min · '+(loadPct==null?'—':loadPct+'%');
 }
 
 export function paintStations(d){
@@ -191,7 +194,7 @@ export async function startTrial(ctx,scenario){
   if(!channel||channel.stationId!==s.id||!d.observations.adapter?.simulated||d.observations.adapter.remote||
     !can('devices.configure')||!can('guard.review')||!Object.hasOwn(scenarios,scenario))return;
   return request(sitePath(p)+'/device-simulation',{method:'POST',person:p,
-    body:{nonce:crypto.randomUUID(),scenario,stationId:s.id,channelId:channel.id}});
+    body:{nonce:newUuid(),scenario,stationId:s.id,channelId:channel.id}});
 }
 
 function outcome(run){

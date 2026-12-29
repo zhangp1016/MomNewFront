@@ -248,7 +248,7 @@ async def test_independent_batches_and_shared_inventory_under_contention(site):
 async def test_hidden_inventory_cannot_be_edited_by_scoped_staff(site):
     app, admin = site
     sid = await write(admin, "station.save", **STATION)
-    fields = dict(type="machine", name="立式加工中心", code="VMC", unit="台")
+    fields = dict(type="machine", name="立式加工中心", code="VMC", unit="台", stationType="mill")
     rid = await write(admin, "resource.save", **fields)
     device = dict(resourceId=rid, code="VMC-1", location="车间", source="购买")
     aid = await write(admin, "asset.save", stationId=sid, **device)
@@ -651,7 +651,9 @@ async def factory_flow(app, admin):
     assert raw.content == b"ABC" and "attachment" in raw.headers["content-disposition"]
     files = await get(f"/products/{product}/engineering")
     assert files["item"]["revisions"][0]["name"] == "阀块.step"
-    machine = await add("resource.save", code="VMC", name="立加", type="machine", unit="台")
+    machine = await add(
+        "resource.save", code="VMC", name="立加", type="machine", unit="台", stationType="mill"
+    )
     stock = await add("resource.save", code="AL", name="铝坯", type="material", unit="件")
     await add(
         "asset.save", resourceId=machine, code="EQ01", stationId=station, source="采购", location="车间"

@@ -2,6 +2,7 @@ import {request,sitePath} from './api.js';
 import {lookup,when} from './ui.js';
 import {observationTime,timeLabel} from './measurements.js';
 import {pending} from './guard-policy.js';
+import {windowChanged} from './station-events.js';
 import {labReady,paintStations} from './collection.js';
 import {watchingBoard,paintBoard,closeBoard} from './machine-board.js';
 
@@ -62,7 +63,7 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     if(s.view!=='workshop')closeBoard();
     const sid=s.view==='monitor'?s.id:'';
     const st=lookup(d.stations,sid);
-    const watch=can('stations.read')&&(sid?st?.active&&st.type!=='qc':
+    const watch=can('stations.read')&&(sid?st?.active&&!['manual','qc'].includes(st.type):
       overviewViews.includes(s.view)&&d.channels?.length);
     const window=sid&&s.monitor.tab==='trend'&&s.monitor.analysis==='efficiency'&&can('tasks.read')?
       (s.monitor.statisticsWindow||900):0;
@@ -117,7 +118,10 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
   }
   function update(d,sid,next){
     const previous=d.observations;
-    if(sid)d.observations={...next,stationId:sid};
+    if(sid){
+      next={...next,stationId:sid};
+      d.observations=next;
+    }
     let layout=false;
     for(const row of next.stations){
       const st=lookup(d.stations,row.id);
@@ -128,14 +132,14 @@ export function deviceFeed({context,blocked,render,paint,handle,changed}){
     }
     if(!sid)paintBoard(d,next);
     if(sid){
-      const signature=payload=>JSON.stringify([payload?.channel,payload?.incidents,payload?.issues,
+      const signature=payload=>JSON.stringify([payload?.channel,payload?.incidents,payload?.issues,payload?.service,
         payload?.trials,payload?.health?.connected,payload?.health?.disabled,labReady(payload),
         ['guard','archive'].includes(context().s.monitor.tab)?payload?.guard:
           [payload?.guard?.ready,payload?.guard?.runs?.filter(pending)]]);
       const tab=context().s.monitor.tab;
       const a=previous?.samples.at(-1),b=next.samples.at(-1);
       if(signature(next)!==signature(previous)||a?.tool!==b?.tool||a?.program!==b?.program||
-        a?.alarm!==b?.alarm||a?.incident?.ref!==b?.incident?.ref||
+        a?.alarm!==b?.alarm||a?.incident?.ref!==b?.incident?.ref||windowChanged(context(),previous,next)||
         (tab==='program'||tab==='trend'&&context().s.monitor.analysis==='joint')&&a?.block!==b?.block)layout=true;
     }
     if(expire()||layout)render();

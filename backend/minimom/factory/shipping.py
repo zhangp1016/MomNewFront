@@ -38,6 +38,21 @@ async def issue_note(
             .order_by(Batch.number, Batch.id)
         )
     ).all()
+    if not rows and only is None and {"orders.detail", "packages.read"} <= job.actor.grants:
+        # A matching batch can be fully shipped, frozen or not yet released. Never
+        # suggest substituting a different drawing for a valid but exhausted one.
+        matched = await job.db.scalar(
+            select(Batch.id)
+            .join(Version, Batch.version_id == Version.id)
+            .where(
+                Batch.workshop_id == job.shop,
+                Batch.line_id == line.id,
+                Batch.withdrawn.is_(None),
+                Version.drawing == drawing,
+            )
+            .limit(1)
+        )
+        ensure(matched, "delivery_drawing")
     left = quantity
     allocations = []
     allocated = []

@@ -1,8 +1,11 @@
+import {newUuid} from './uuid.js';
 import {siteRoot} from '../services/site.js';
 import {prepareIndex} from './operation-pages.js';
 import {identity} from '../services/contracts.js';
 
 const errors={
+  practice_full:'本机的独立练习已达上限，请继续已有练习，或联系管理员归档。',
+  practice_unavailable:'练习样板暂不可用。请继续已有练习或联系管理员检查样板。',
   check_receipt:'提交结果待核对。先查回执，避免重复登记。',
   conversation_missing:'会话已删除、到期或不在当前授权范围内。',conversation_changed:'这条会话已在别处更新，请从历史重新打开。',
   conversation_full:'这条会话已达到 50 轮，请新建会话。',invalid_pins:'常用动作不能重复，最多选 4 项。',assistant_sensitive:'请移除问题中的密钥、密码或令牌。',
@@ -16,6 +19,7 @@ const errors={
   program_expired:'交接单已过期，请撤销原单并重新核对目标设备及批准版。',
   program_unavailable:'目标工序、批准版本或已安装设备已变化，请核对交接信息。',model_consent:'模型配置有变化，请刷新后确认服务类型。',
   point_sample_stale:'核对帧已过期或设备已离线，请重新打开采集诊断取样。',mapping_changed:'点表已经变化，请重新核对采集配置。',
+  service_detail:'请填写处理记录，登记换刀时还需填写刀号。',service_date:'请检查保养日期。下次保养不能早于工厂当前日期。',
   invalid_comparison:'请核对执行状态，只记录本帧具有有效读数的点位。',
   channel_exists:'此工位已有采集通道。请先核对现有采集配置。',channel_closed:'此采集通道已经停用。',
   sample_clock:'请核对采集时间与时区。',sample_conflict:'相同采样序号的内容不一致。',
@@ -26,12 +30,27 @@ const errors={
   program_scope:'请把加工程序分配给具体工序，不能作为通用文件。',missing_documents:'工序必需资料不齐，请补齐后再送审。',
   duplicate_file:'请勿重复选择共用资料与工序专用资料。',too_many_files:'每个工艺版本最多关联 80 份文件。',
   preview_unavailable:'该原件不支持在线预览，请联系工艺员提供 PDF、图片或文本作业卡。',
-  factory_required:'需全厂管理权限才能维护共享外观。',scene_default:'请保留系统预置的工位外观。',scene_source:'请使用本规格有效的自包含 GLB 2.0 文件。两份外观须为同一版本。',
+  factory_required:'请切换到全厂范围并确认管理权限。',scene_default:'系统预置只读，可从选用列表隐藏。',scene_source:'请使用本规格有效的自包含 GLB 2.0 文件。两份外观须为同一版本。',
+  preset_hidden:'该预置已从选用列表隐藏，请改选其他外观或先恢复选用。',engineering_only:'只有工程模型可以发布给接入软件。',
+  invalid_model_client:'所选软件未启用，请刷新后重新选择。',license_confirmation:'请先核对文件授权范围并确认发布。',
   scene_in_use:'该外观仍被车间布局引用，请先替换或移除。',scene_source_in_use:'请先停用引用此文件的外观。',scene_unavailable:'外观已停用或不适用于此元素。',
   appearance_type:'外观结构与设备或安装工位不符，请核对设备类型。',appearance_pinned:'已安装设备的外观由资源库管理，请在资源详情中更换。',
+  station_type_required:'请先在设备规格中确认设备类型。',station_type_mismatch:'目标工位不接受该设备类型，请选择匹配的工位。',
+  installation_type_unavailable:'类型已停用或不存在，请刷新后重新选择。',
+  installation_type_duplicate:'类型名称已存在，请修改名称。',station_prefix_duplicate:'该工位编号前缀已使用，请更换前缀。',
+  installation_structure:'已被引用的设备类型不能更改结构。请新增类型或先解除引用。',
+  installation_rule_invalid:'请核对设备与工位的作业方式。人工、检验和加工工位分别匹配。',
+  installation_rule_in_use:'已有设备依赖该匹配规则，请先移机或卸下设备，已有关系保持不变。',
+  installation_type_limit:'该类别已达 200 种类型上限。',station_route_in_use:'工位仍被工艺路线引用。请先调整工艺，或选择保留空工位。',
+  station_type_in_use:'已有实物安装在其他类型的工位上，请先核对安装关系。',
+  station_type_appearance:'规格默认外观或单机外观与所选类型不符，请先核对并解除不匹配的外观。',
+  invalid_station_type:'请核对设备规格与适用工位类型。',storage_required:'请填写具体存放点。',
+  uninstall_required:'此设备仍在工位上，请明确选择卸下设备并填写存放点。',
   appearance_override:'所选工位有单机例外，请先在实物详情中恢复沿用规格。',appearance_in_use:'当前外观仍为规格默认或单机指定，请先更换。',
   appearance_unchanged:'当前选择已生效。若要更新已安装的设备，请勾选对应工位。',
   layout_outside:'模型占地超出车间边界，请调整位置或尺寸。',layout_overlap:'模型占地重叠或工位间距不足 2 米，请调整位置。',
+  layout_asset_duplicate:'同一台设备只能安装一次，请检查布局草稿。',layout_asset_installed:'设备已安装，请先核对原工位。',
+  layout_asset_appearance:'设备外观已变化，请在资源库核对规格或单机外观后重新摆放。',
   layout_stations:'请核对工位清单与模型类型。',layout_duplicate:'同一设施重复提交，请核对布局。',
   password_unchanged:'新密码不能与当前密码相同。',incorrect_password:'当前密码不正确，请重新输入。',
   shift_date:'请选择已开始的班次，跨夜班按开始日期查询。',shift_reason:'纸单与系统数量存在差异，请记录核对情况。',opening_step:'请选择已完成前序交接的接续工序并核实原单。',
@@ -88,14 +107,16 @@ const errors={
   stock_consumed:'已扣减的材料或耗材不能按器具归还。',requirement_limit:'本批用量超过上限，请减少下达数量。',
   version_locked:'已提交的版本不可修改，请新建版本。',over_allocated:'下达数量超过订单行剩余数量。',file_size:'请上传 10 MB 以内的非空文件。',
   invalid_name:'文件名中不能有路径。',file_denied:'当前身份不能使用所选文件。',file_damaged:'文件校验失败，请联系管理员。',
-  resource_identity:'实物编号、所属规格、计量单位和分类不可变更。',resource_in_use:'请先停用该规格下的实物。',asset_busy:'实物正在使用或领用数量不正确。',
+  number_rules:'编号规则不完整，请刷新后再试。',number_prefix:'不同编号对象需要使用不同前缀。',number_exhausted:'当前前缀的流水号已用完，请更换前缀。',
+  resource_identity:'实物编号、所属规格、计量单位和管理方式不可变更。',resource_in_use:'请先停用该规格下的实物。',asset_busy:'实物正在使用或领用数量不正确。',
   resource_disabled:'资源已停用。',single_asset:'逐件管理的实物数量应为 1。',machine_bound:'此工位已有设备，请先卸下原设备。',invalid_expiry:'有效期不能早于业务日期。',
   invalid_asset:'所选实物不可用。',invalid_requirement:'资源需求重复或已停用。',wrong_station:'该实物已分配到其他工位。',gauge_overdue:'量具未校准或已过期。',
   stock_shortage:'库存不足，请核对材料批次。',missing_resources:'尚未领齐该工序要求的资源。',part_required:'需选择本版本的零件模型。',
   machine_required:'请先核对工位已安装的设备及对应型号。',stock_required:'请选择毛坯模型。',model_mismatch:'请使用相同用途和目标软件的有效工程模型。',
   already_claimed:'任务已被领取或尚未就绪。',not_operator:'当前任务属于其他操作工，请先交接。',
   excess_report:'报工数量超过本工序剩余数量。',excess_inspection:'数量超过待检数量。',excess_freeze:'超过可冻结数量。',excess_unfreeze:'超过冻结数量。',
-  excess_release:'超过可放行数量。',excess_delivery:'超过可交付数量，未登记本次交付。',
+  excess_release:'超过可放行数量。',excess_delivery:'超过该图版剩余可交数量，请核对放行与交付记录。',
+  delivery_drawing:'订单行没有匹配该图版的有效批次，请核对图版后再交付。',
   revision_conflict:'其他人已更新车间数据，请刷新并核对后再提交。',idempotency_conflict:'此提交号已使用，请核对最新记录。',
   storage_not_ready:'数据库尚未就绪，请检查迁移状态。',module_not_connected:'尚未初始化这个车间。',not_found:'记录不存在或超出授权范围。',
   offline:'无法连接服务，请检查网络后重试。',timeout:'响应超时，请保留表单并重试同一笔提交。'
@@ -185,7 +206,7 @@ export function saveBlob(blob,name){
 
 export async function takeProgram(person,revision,issue,returned=false){
   const path=sitePath(person)+(returned?'/program-returns/'+encodeURIComponent(issue.id):'/program-download');
-  const body=returned?undefined:{revision,nonce:crypto.randomUUID(),command:{kind:'program.take',id:issue.id}};
+  const body=returned?undefined:{revision,nonce:newUuid(),command:{kind:'program.take',id:issue.id}};
   const blob=await request(path,{method:returned?'GET':'POST',person,body,binary:true});
   const expected=returned?issue.returned:issue.target;
   if(crypto.subtle){

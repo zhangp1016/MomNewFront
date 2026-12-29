@@ -1,7 +1,7 @@
 import {planSummary} from './inspection.js';
 export {resources} from './resource-ledger.js';
-import {installationFields} from './installation-form.js';
-import {bar,btn,check,choices,confirm,count,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,icon,input,items,link,lookup,note,primary,purposes,resourceTypes,row,section,select,stateTag,tag,when} from './ui.js';
+import {intakeForm} from './resource-intake.js';
+import {bar,btn,check,choices,confirm,data,esc,fields,fileInput,filesHtml,fileTypes,group,hint,icon,input,items,link,lookup,note,primary,purposes,row,section,select,stateTag,tag,when} from './ui.js';
 
 import {routeEditor} from './route-editor.js';
 import {productFiles} from './product-files.js';
@@ -10,7 +10,6 @@ import {approvalBook,decisions,drawingForm,productBook,receiptBook} from './prod
 import {renderCatalog,star} from './product-catalog.js';
 import {productForm} from './product-directory.js';
 import {catalogForm,modelName,manifestModels} from './model-catalog.js';
-import {bulk} from './preparation.js';
 function versionActions(ctx,v){
 
   const can=right=>canForSteps(ctx,v.operations,right);
@@ -111,11 +110,8 @@ export function products(ctx){
       p.active&&can('products.edit')&&!routes.length&&btn('version.new','配置工艺',p.id,'plus'),open)}};
 }
 
-import {activeAreas,canInArea,canForSteps,stationLabel} from './areas.js';
+import {canForSteps,stationLabel} from './areas.js';
 
-const boolSelect=active=>select('active','启用状态',[['true','启用'],['false','停用']],active??true);
-const enabled=form=>({...data(form),active:data(form).active==='true'});
-const codeField=(value,read=false)=>input('code','编号',value,'text','maxlength="40" required'+(read?' readonly':''));
 export function libraryForm(ctx,kind,id,extra){
   const {d,can,s}=ctx;
   if(kind.startsWith('drawing.'))return drawingForm({d},kind,id,extra);
@@ -143,40 +139,8 @@ export function libraryForm(ctx,kind,id,extra){
       input('balance','实盘数量（'+r.unit+'）','','number','required min="0" max="10000000" step="1"',true)+
       input('reason','盘点依据','','text','required maxlength="120"',true),id,'确认调整');
   }
-  if(kind==='resource.save'){
-    const r=lookup(d.resources,id);
-    return fields(r?'编辑规格':'新增资源规格',kind,codeField(r?.code)+input('name','名称',r?.name)+
-      select('type','资源类别',Object.entries(resourceTypes).filter(([k])=>!r||k===r.type))+
-      input('brand','品牌（选填）',r?.brand,'text','maxlength="120"')+
-      input('unit','计量单位',r?.unit??'台','text','required maxlength="16"'+(r?' readonly':''))+
-      input('specification','规格说明',r?.specification,'text','maxlength="240"',true)+boolSelect(r?.active)+
-      (!r?choices('刀具管理',check('consumable','刀片等耗材按数量扣减，未勾选时逐件追溯','yes')):hint(bulk(r)?'按数量管理':'逐件追溯')),
-      id,'保存规格',form=>({...enabled(form),consumable:r?r.consumable:new FormData(form).has('consumable')}));
-  }
-  if(kind==='asset.save'||kind==='asset.new'){
-    const r=lookup(d.resources,extra||id),a=lookup(r.assets,id);
-    const machine=r.type==='machine';
-    const areas=activeAreas(d).filter(area=>canInArea(ctx,area.id,'assets.edit'));
-    const choices=[...(d.factory.factoryWide?[['','全厂共享']]:[]),...items(areas)];
-    const defaultArea=a?a.areaId||'':lookup(areas,s.areaFilter)?.id||choices[0]?.[0]||'';
-    const site=choices.length>1?select('areaId','存放范围',choices,defaultArea,false,false):'';
-    const stations=d.stations.filter(st=>canInArea(ctx,st.areaId,'assets.edit'));
-    const station=machine?installationFields(d,r,a,stations):select('stationId','绑定工位',[['','不绑定'],
-      ...items(stations.filter(st=>st.active||st.id===a?.stationId),st=>stationLabel(d,st))],a?.stationId,false,false);
-    const title=machine?(a?'编辑实物与安装':'登记实物与安装'):a?'编辑与调拨':'登记实物或批次';
-    const form=fields(title,'asset.save',codeField(a?.code,!!a)+input('source','来源',a?.source)+input('location','存放位置',a?.location)+
-      site+(machine?boolSelect(a?.active)+station:station+(!a&&bulk(r)?count('quantity','入库数量 · '+r.unit):'')+boolSelect(a?.active)),
-      a?.id,'保存',el=>{
-        const values=enabled(el);
-        const stationId=machine&&!values.active?null:values.stationId||null;
-        // A hidden area selector must not turn a removed machine into shared stock.
-        const areaId=lookup(d.stations,stationId)?.areaId||
-          (site?values.areaId:defaultArea)||null;
-        return {...values,resourceId:r.id,areaId,stationId};
-      });
-    return machine?{...form,install:{spec:r,asset:a}}:form;
-  }
-  if(kind==='gauge.calibrate')return fields('登记校准',kind,input('certificate','证书编号')+input('validUntil','有效期至','','date'),id,'登记校准');
+  const intake=intakeForm(ctx,kind,id,extra);
+  if(intake)return intake;
   if(kind.startsWith('model.'))return catalogForm({d,s},kind,id,extra);
   if(kind==='setup.archive'){
     const v=lookup(d.versions,id),p=lookup(d.products,v.productId);

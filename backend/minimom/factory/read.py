@@ -24,10 +24,21 @@ from ..paging import Pager
 from .access import FACTORY_RIGHTS, area_order, area_rights, runs_station
 from .context import iso
 from .devices import channel_info, channels, outstanding, overview
+from .documents import may_read_task_files, task_files
 from .fields import Id, Input, ensure
 from .fulfillment import Fulfillment
+from .installation_types import defaults, profile_id
 from .layouts import layout_data
 from .library import Library
+from .model_access import (
+    AccessPreview,
+    PreviewResult,
+    check_admin,
+    manages_sharing,
+    resolve_versions,
+    sharing_info,
+)
+from .numbering import number_rules
 from .roles import templates
 from .tables import (
     Account,
@@ -37,14 +48,17 @@ from .tables import (
     Change,
     Delivery,
     Factory,
+    FileRevision,
     Handoff,
     Line,
     Order,
     OrderDraft,
+    Product,
     Station,
     Task,
     Trace,
     Usage,
+    Version,
     Workspace,
 )
 
@@ -62,7 +76,7 @@ async def begin(db: AsyncSession, workshop_id: str) -> int:
 
 
 def station_item(s: Station):
-    manual = s.kind == "qc"
+    manual = s.kind in ("qc", "manual")
     return {
         "id": s.id,
         "code": s.code,
@@ -226,9 +240,11 @@ class Book(Fulfillment, Library):
         self.appearances = await choices(self.db, self.shop, limit=10) if self.can("models.read") else {}
         data = {**self.meta, "revision": self.revision}
         await self.directory_data()
+        if self.can("resources.edit") or self.can("assets.edit"):
+            data["resourceNumbering"] = await number_rules(self.db, self.shop)
+        if manages_sharing(self.actor):
+            data["modelSharing"] = await sharing_info(self)
         if self.can("products.read"):
-            from .tables import Product
-
             data["productCatalog"] = {
                 "compact": self.compact,
                 "active": await self.db.scalar(
@@ -238,6 +254,8 @@ class Book(Fulfillment, Library):
                 ),
             }
         plant = await self.db.get(Factory, self.shop)
+        if self.can("resources.read") or self.can("stations.read"):
+            data["typeCatalog"] = plant.installation_types or defaults()
         directory = (
             await self.db.scalars(select(Area).where(Area.factory_id == self.shop).order_by(*area_order()))
         ).all()
@@ -268,6 +286,13 @@ class Book(Fulfillment, Library):
             data["channels"] = [
                 channel_info(c, self.actor.at_station(c.station_id)) for c in self.channels.values()
             ]
+            # The layout is also visible to station-only roles. Report installation
+            # without exposing resource records or treating a floor model as a machine.
+            installed = {
+                a.station_id
+                for a in self.assets.values()
+                if a.active and a.station_id and self.resources[a.resource_id].kind == "machine"
+            }
             data["stations"] = [
                 {
                     **station_item(s),
@@ -275,6 +300,9 @@ class Book(Fulfillment, Library):
                     "openCases": pending.get(s.id, 0),
                     "areaId": s.area_id,
                     "type": s.kind,
+                    "stationProfileId": profile_id(s),
+                    "creationSource": s.creation_source or "legacy",
+                    "machineInstalled": s.id in installed,
                     "x": s.x,
                     "z": s.z,
                     "angle": s.angle,
@@ -510,6 +538,21 @@ async def workspace(request: Request, actor: Principal, workshop_id: str) -> dic
         return production_response(request, data, book.index_rows)
 
 
+@router.post("/model-access/preview")
+async def preview_access(
+    request: Request, actor: Principal, workshop_id: str, data: AccessPreview
+) -> PreviewResult:
+    """Internal session only. No software credentials, downloads, or signed links are created."""
+    actor.require("workshop.edit", workshop_id)
+    check_admin(actor)
+    ensure(not request.query_params, "invalid_query", 422)
+    ensure(request.headers.get("X-MiniMOM-Scope"), "scope_required", 428)
+    async with request.app.state.database.sessions() as db:
+        revision = await begin(db, workshop_id)
+        rows = await resolve_versions(db, workshop_id, data.clientId, data.query, viewer=actor)
+        return PreviewResult(revision=revision, externalEnabled=False, models=rows)
+
+
 class AuditPage(Input):
     revision: Annotated[int, Field(ge=0)]
     page: Annotated[int, Field(ge=1, le=10_000_000)]
@@ -550,6 +593,68 @@ async def audit_page(request: Request, actor: Principal, workshop_id: str, page:
                 for rev, at, name, description in results
             ],
         }
+
+
+class TaskPreviews(Input):
+    revision: Annotated[int, Field(ge=0)]
+    taskIds: Annotated[list[Id], Field(min_length=1, max_length=100)]
+
+
+@router.post("/operations/task-previews")
+async def task_previews(request: Request, actor: Principal, workshop_id: str, page: TaskPreviews) -> dict:
+    """Fetch only this page's authorized thumbnails, outside the shared production index."""
+    actor.require("tasks.read", workshop_id)
+    ensure(not request.query_params and len(page.taskIds) == len(set(page.taskIds)), "invalid_query", 422)
+    async with request.app.state.database.sessions() as db:
+        revision = await begin(db, workshop_id)
+        ensure(page.revision == revision, "revision_conflict")
+        query = (
+            select(Task, Version, Product.code)
+            .select_from(Task)
+            .join(Batch, Batch.id == Task.batch_id)
+            .join(Version, Version.id == Batch.version_id)
+            .join(Product, Product.id == Version.product_id)
+            .join(Line, Line.id == Batch.line_id)
+            .join(Order, Order.id == Line.order_id)
+            .where(
+                Task.id.in_(page.taskIds),
+                Batch.withdrawn.is_(None),
+                Order.cancel_reason.is_(None),
+                Product.id == Line.product_id,
+                *(table.workshop_id == workshop_id for table in (Task, Batch, Version, Product, Line, Order)),
+            )
+        )
+        scope = actor.for_right("tasks.read")
+        if scope.stations is not None:
+            query = query.where(Task.station_id.in_(scope.stations))
+        rows, pinned = {}, defaultdict(list)
+        for task, version, code in await db.execute(query):
+            local = scope.at_station(task.station_id)
+            rows[task.id] = {"code": code} if "products.read" in local.grants else {}
+            if may_read_task_files(local, task):
+                for fid in task_files(version, task.operation_id, set()):
+                    if local.can_view_file(fid):
+                        pinned[fid].append((task.id, version.product_id, version.drawing))
+        images = {}
+        if pinned:
+            # Follow the exact operation and drawing locked by the lot. The current
+            # catalog cover can change after dispatch. Never load original file blobs.
+            thumbs = await db.execute(
+                select(FileRevision.id, FileRevision.product_id, FileRevision.version, FileRevision.thumbnail)
+                .where(
+                    FileRevision.workshop_id == workshop_id,
+                    FileRevision.id.in_(tuple(pinned)),
+                    FileRevision.kind == "image",
+                    FileRevision.thumbnail.is_not(None),
+                )
+                .order_by(FileRevision.created_at.desc(), FileRevision.id.desc())
+            )
+            for fid, product_id, drawing, jpeg in thumbs:
+                for tid, product, expected in pinned[fid]:
+                    if product == product_id and expected == drawing and "image" not in rows[tid]:
+                        rows[tid]["image"] = fid
+                        images[fid] = jpeg
+        return production_response(request, {"revision": revision, "tasks": rows, "images": images})
 
 
 class ProductionPage(Input):

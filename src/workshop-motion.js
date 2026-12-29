@@ -26,6 +26,23 @@ export function signalTexture(){
 }
 
 const lamps={green:0x20f299,amber:0xffbd51,red:0xff483e};
+// Only explicit lens materials follow the read-only machine state. Geometry,
+// colours and CAD node names are insufficient to identify a tower light.
+export function bindSignalLamps(root){
+  const lenses=new Map();
+  root.traverseVisible(node=>{
+    if(!node.isMesh)return;
+    for(const material of [].concat(node.material)){
+      const name=material?.userData.minimomLamp;
+      if(material?.emissive&&typeof name==='string'&&Object.hasOwn(lamps,name))lenses.set(material,name);
+    }
+  });
+  if(!lenses.size)return null;
+  return visual=>{
+    for(const [material,name] of lenses)material.emissive.setHex(name===visual?.light?lamps[name]:0);
+  };
+}
+
 export function fitSignal(parent,kind,texture,point){
   const lathe=kind==='lathe';
   const stack=new T.Group();

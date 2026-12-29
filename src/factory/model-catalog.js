@@ -1,5 +1,7 @@
 import {pageOf} from './list-pages.js';
-import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,formatSize,group,hint,input,items,link,lookup,match,primary,purposes,resourceTypes,row,section,select,table,tag,text,title,tools,when} from './ui.js';
+import {bar,btn,check,choices,confirm,data,esc,fields,filter,find,formatSize,group,hint,input,items,link,lookup,match,primary,purposes,resourceTypes,row,section,select,table,tag,text,tools,when} from './ui.js';
+import {resourceHeader} from './resource-header.js';
+import {releaseState,sharingSection} from './model-sharing.js';
 
 export const modelName=m=>[m.version,m.target,purposes[m.purpose]].join(' · ');
 export const manifestModels=m=>[m.machine.modelVersionId,m.stockVersionId,...m.tools.map(t=>t.assemblyVersionId),...m.fixtures.map(f=>f.modelVersionId)];
@@ -18,7 +20,8 @@ const downloadable=(ctx,m)=>m.active&&m.fileId&&ctx.can('documents.download');
 const label=m=>!m.active?tag('已停用'):m.preferred?tag('推荐','ok'):tag('可选','info');
 function toggle(ctx,m){
   const picked=ctx.s.selection?.includes(m.id);
-  return downloadable(ctx,m)?btn('model-select',picked?'已选择':'选择',m.id,picked?'check':'plus','ui-link'):'';
+  return downloadable(ctx,m)?btn('model-select',picked?'已选择':'选择',m.id,picked?'check':'plus','ui-link rs-pick')
+    .replace('data-do=',`aria-pressed="${!!picked}" data-do=`):'';
 }
 export function catalog(ctx){
   const {d,s,can}=ctx;
@@ -28,24 +31,36 @@ export function catalog(ctx){
   const visible=all.filter(m=>(!s.filter||m.r.type===s.filter)&&(!s.modelPurpose||m.purpose===s.modelPurpose)&&
     (!s.modelFormat||s.modelFormat===m.format)&&(!s.modelTarget||s.modelTarget===m.target)&&
     (!s.modelState?m.active:s.modelState==='all'||(s.modelState==='preferred'?m.active&&m.preferred:!m.active))&&
+    (!d.modelSharing||!s.modelRelease||(s.modelRelease==='released')===!!d.modelSharing.grants[m.id]?.length)&&
     match(s.q,m.fileName,m.r.code,m.r.name,m.r.specification,m.version,m.target,m.notes,m.source,m.sha256,m.format,...m.r.assets.map(a=>a.code)));
-  const page=pageOf(ctx,visible,m=>m.id,{name:'engineering'});
-  const rows=page.items.map(m=>[m.id,text(m.r.name,m.r.code+' · '+resourceTypes[m.r.type]),text(m.fileName||'原件未授权',m.format+' · '+m.unit+' · '+formatSize(m.size)),
-    text(m.version,purposes[m.purpose]),esc(m.target),label(m),toggle(ctx,m)]);
-  const actions=bar(btn('resource-tab','返回台账','stock','undo'),can('resources.edit')&&primary('model.upload','上传工程模型'));
-  const overview=title('layers','工程文件检索与取件','工程模型 · '+new Set(all.map(m=>m.r.id)).size+' 个规格 · '+all.length+' 份版本',actions);
-  const toolbar=tools(find(s.q,'规格、文件、版本、实物编号或校验值'),
-    filter('模型分类',[['','全部类别'],...Object.entries(resourceTypes)],s.filter),
+  const hasClient=d.modelSharing?.clients.some(c=>c.active);
+  const page=pageOf(ctx,visible,m=>m.id,{name:'engineering',
+    extra:hasClient?btn('model-preview','软件取件预演','','shield','ui-link rs-rehearse'):''});
+  const rows=page.items.map(m=>[m.id,toggle(ctx,m),text(m.r.name,m.r.code+' · '+resourceTypes[m.r.type]),
+    text(m.version+' · '+m.format,(m.fileName||'原件未授权')+' · '+formatSize(m.size)+' · '+m.unit),
+    text(purposes[m.purpose],m.target),label(m)+(d.modelSharing?`<small>${releaseState(d,m.id)}</small>`:'')]);
+  const overview=resourceHeader(ctx,'按规格、用途和版本管理原件 · '+new Set(all.map(m=>m.r.id)).size+' 个规格 · '+all.length+' 份模型',
+    can('resources.edit')&&primary('model.upload','上传工程模型','','upload'));
+  const extra=[s.filter,s.modelFormat,s.modelTarget,s.modelRelease].filter(Boolean).length;
+  const toolbar=tools(find(s.q,'搜索规格、实物编号、文件名或版本'),
     catalogFilter('modelPurpose','用途',[['','全部用途'],...Object.entries(purposes).filter(([k])=>k!=='display')],s.modelPurpose),
-    catalogFilter('modelFormat','格式',[['','全部格式'],...list(all,'format')],s.modelFormat),
-    catalogFilter('modelTarget','适用环境',[['','全部适用环境'],...list(all,'target')],s.modelTarget),
-    catalogFilter('modelState','模型状态',[['','可用版本'],['preferred','推荐版本'],['revoked','已停用'],['all','全部版本']],s.modelState));
-  const tray=selected.length?`<div class="fx-bundle"><div class="fx-pair"><b>已选 ${selected.length} 份 · ${formatSize(size)}</b>
+    catalogFilter('modelState','模型状态',[['','优先推荐'],['preferred','仅推荐版本'],['revoked','已停用'],['all','全部版本']],s.modelState),
+    btn('model-more',(s.modelMore?'收起筛选':'更多筛选')+(extra?' · '+extra:''),'','sliders')
+      .replace('data-do=',`aria-expanded="${!!s.modelMore}" data-do=`),
+    s.modelMore?`<div class="fx-actions rs-advanced">
+      ${filter('模型分类',[['','全部类别'],...Object.entries(resourceTypes)],s.filter)}
+      ${catalogFilter('modelFormat','格式',[['','全部格式'],...list(all,'format')],s.modelFormat)}
+      ${catalogFilter('modelTarget','适用环境',[['','全部适用环境'],...list(all,'target')],s.modelTarget)}
+      ${d.modelSharing?catalogFilter('modelRelease','软件发布范围',[['','全部发布状态'],['released','已发布'],['private','未发布']],s.modelRelease):''}
+      ${link('model-reset','清除筛选')}</div>`:'');
+  const tray=selected.length?`<div class="fx-bundle rs-bundle"><div class="fx-pair"><b>已选 ${selected.length} 份 · ${formatSize(size)}</b>
     ${bar(link('model-clear','清空选择'),size<=134217728&&btn('model-bundle','打包下载','','download','ui-primary'))}</div>
-    ${bar(...selected.map(m=>btn('model-select',m.r.code+' · '+m.version,m.id,'close','ui-secondary')))}
+    <details ${size>134217728?'open':''}><summary>核对已选版本</summary>
+      ${bar(...selected.map(m=>btn('model-select',m.r.code+' · '+m.version+' · '+m.target,m.id,'close','ui-secondary')))}</details>
     ${size>134217728?hint('总大小超过 128 MB，请移除部分模型后分批下载。'):''}</div>`:'';
-  const body=page.wrap(overview+tray+toolbar,table(['规格 / 分类','模型原件','版本 / 用途','适用环境','状态','取件'],rows,s.id,
-    all.length?'没有匹配的工程模型':'还没有工程模型',all.length?'可切换为全部版本，或清除筛选条件。':'先在资源台账建好规格，再上传机床、夹具、刀具、毛坯或量具的原件。'));
+  const body=page.wrap(overview+toolbar+tray,table(['取件','归属规格','版次与格式','用途与环境',d.modelSharing?'内部 / 对外':'状态'],rows,s.id,
+    all.length?'没有匹配的工程模型':'还没有工程模型',all.length?'可切换为全部版本，或清除筛选条件。':'先在资源台账建好规格，再上传机床、夹具、刀具、毛坯或量具的原件。')
+    .replace('fx-records','fx-records rs-engineering'));
   const m=lookup(all,s.id);
   if(!m)return {body};
   const r=m.r;
@@ -61,6 +76,7 @@ export function catalog(ctx){
       (duplicate.length?hint('相同内容也登记于 '+duplicate.map(o=>o.r.code+' · '+o.version).join('、')):'')+
       bar(link('open-resource','资源台账',r.id),can('resources.edit')&&m.fileId&&m.active&&link('model.prefer',m.preferred?'取消推荐':'设为推荐',m.id,m.preferred?'off':'on'),
         can('resources.edit')&&m.fileId&&m.active&&link('model.revoke','停用本版',m.id)))+
+      sharingSection(d,m)+
       section('history','同用途版本',related.length+' 份',related.map(v=>group(v.version,v.fileName||'原件未授权',label(v),
         bar(v!==m&&link('select','查看此版',v.id),toggle(ctx,v)))).join(''))+
       section('process','装夹引用',refs.length+' 条',refs.map(entry=>{
@@ -74,20 +90,20 @@ export function catalog(ctx){
 export function catalogForm({d},kind,id,extra){
   if(kind==='model.prefer')return confirm('推荐版本',kind,id,extra==='off'?'取消推荐':'设为推荐',
     extra==='off'?'取消推荐后仍可按版次获取原件。':'同规格、同用途和适用环境只推荐一个版本。已有工艺引用保持不变。',{preferred:extra!=='off'});
-  if(kind==='model.revoke')return confirm('停用模型',kind,id,'确认停用','保留历史引用和原件，停止下载与新增引用。');
+  if(kind==='model.revoke')return confirm('停用模型',kind,id,'确认停用','保留历史引用和原件，停止下载、新增引用和软件发布。');
   if(kind!=='model.upload')return;
   const old=lookup(d.resources,id)?.models.find(m=>m.id===extra);
   const specs=d.resources.filter(r=>r.active&&(!id||id===r.id));
   if(!specs.length)throw Error('请先在资源台账新建或启用规格。');
   return fields(old?'上传新版本':'上传工程模型',kind,
-    select('resourceId','归属规格',items(specs,r=>r.code+' · '+r.name+' / '+resourceTypes[r.type]),id,true)+
-    input('version','模型版本','','text','required maxlength="40" placeholder="如 V1.0"')+
-    select('purpose','用途',Object.entries(purposes).filter(([k])=>k!=='display'&&(!old||k===old.purpose)),old?.purpose)+
-    input('target','适用环境 / 版本',old?.target||'通用','text',old?'required readonly':'required maxlength="120"')+
-    select('unit','模型单位',[['mm','毫米'],['m','米']],old?.unit)+input('source','文件来源',old?.source)+input('license','授权范围',old?.license)+
+    select('resourceId','归属规格 *',[...(!id?[['','请选择归属规格']]:[]),...items(specs,r=>r.code+' · '+r.name+' / '+resourceTypes[r.type])],id,true)+
+    input('version','模型版本 *','','text','required maxlength="40" placeholder="如 V1.0"')+
+    select('purpose','用途 *',Object.entries(purposes).filter(([k])=>k!=='display'&&(!old||k===old.purpose)),old?.purpose)+
+    input('target','适用环境 / 版本 *',old?.target||'通用','text',old?'required readonly':'required maxlength="120"')+
+    select('unit','模型单位 *',[['mm','毫米'],['m','米']],old?.unit)+input('source','文件来源 *',old?.source)+input('license','授权范围 *',old?.license)+
     input('notes','基准、装配关系或使用说明（选填）',old?.notes||'','text','maxlength="240"',true)+
-    input('file','模型原件 · 最大 64 MB','','file','required',true)+
-    choices('版本推荐',check('preferred','推荐本版，替换同规格、用途和环境的旧推荐','yes'))+
-    hint('支持 STEP、STL、原生工程文件和 ZIP 包。按版本归档，不会替换车间或全景外观。'),
+    input('file','模型原件 * · 最大 64 MB','','file','required',true)+
+    choices('内部推荐（选填）',check('preferred','推荐本版，替换同规格、用途和环境的旧推荐','yes'))+
+    hint('* 为必填。支持 STEP、STL、原生工程文件和 ZIP 包。新版本默认不对外发布，车间外观与归档引用保持不变。'),
     '','保存模型',form=>({...data(form),preferred:new FormData(form).has('preferred')}));
 }

@@ -24,7 +24,7 @@ export function matches(d,query,can=()=>false){
   for(const r of d.resources||[])add('resources','资源','layers',r.id,r.code,r.name,r.brand,...r.assets.flatMap(a=>[a.code,a.location]),
     ...(r.active&&can('models.read')?(r.models||[]).filter(m=>m.purpose==='display'&&m.validation!=='revoked'&&/\.glb$/i.test(m.fileName)).map(m=>m.fileName):[]));
   if(can('models.read'))for(const m of d.sceneModels||[]){
-    if(!m.builtin&&!m.resourceId)add('resources','三维外观','product',m.id,m.code,m.name);
+    if(m.type!=='manual')add('resources','三维外观','product',m.id,m.code,m.name,m.version);
   }
   if(can('models.read'))for(const r of d.resources||[])for(const m of r.models||[]){
     if(m.purpose==='display'||!r.active||m.validation==='revoked')continue;
@@ -42,7 +42,7 @@ export function quickFind(dialog,context,go){
   function openSelected(i){
     const hit=results[i];
     if(hit){dialog.close();go(hit.view,hit.id,'',hit.kind==='工程模型'?{resourceTab:'engineering',modelTarget:'',modelState:'',modelFormat:'',modelPurpose:''}:
-      hit.kind==='三维外观'?{resourceTab:'models',filter:'all'}:{});}
+      hit.kind==='三维外观'?{resourceTab:'visuals'}:{});}
   }
   function mark(i){
     index=i;

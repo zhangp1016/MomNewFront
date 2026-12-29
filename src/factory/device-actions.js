@@ -2,9 +2,10 @@ import {bar,btn,confirm,data,esc,fields,fileInput,hint,icon,input,link,lookup,ro
 import {channelFor,installedAt} from './installation.js';
 import {binding,stationInfo} from './station-data.js';
 import {findings,monitorKinds} from './measurements.js';
+import {serviceEditor} from './machine-service.js';
 
 export function captureSetting(d,can,asset,station){
-  if(!installedAt(asset,station)||station.type==='qc')return '';
+  if(!installedAt(asset,station)||['manual','qc'].includes(station.type))return '';
   const channel=channelFor(d,station,asset);
   const labels=channel?row('采集来源',channel.source)+
     (channel.adapter?row('点位配置',channel.adapter.profile+(channel.adapter.remote?' · '+channel.adapter.protocol:' · '+channel.adapter.points+' 项')):'')+
@@ -37,8 +38,9 @@ export function deviceForm(ctx,kind,id,extra){
     const channel=lookup(d.channels,id);
     return confirm('撤销只读通道',kind,id,'撤销通道','将立即停用「'+channel.source+'」的采集密钥。历史证据保留。重新开通时将生成新密钥。');
   }
-  if(!['guard.report','guard.act','program.issue','program.act','program.return'].includes(kind))return;
+  if(!['device.service','guard.report','guard.act','program.issue','program.act','program.return'].includes(kind))return;
   const info=stationInfo(ctx,lookup(d.stations,s.id),s.taskId);
+  if(kind==='device.service')return serviceEditor(ctx,info,id);
   const {task,asset,station,observations}=info;
   const possible=info.work.filter(t=>['running','blocked'].includes(t.state));
   const taskSelect=()=>possible.length?select('taskId','疑似受影响的工序',[['','范围待核实'],

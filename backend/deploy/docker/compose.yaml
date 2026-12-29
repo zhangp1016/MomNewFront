@@ -1,0 +1,95 @@
+name: minimom-trial
+services:
+  db:
+    image: postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-minimom.sh:ro
+    networks: [database]
+    secrets: [postgres_password, app_password]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U minimom -d minimom"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    stop_grace_period: 60s
+
+  app:
+    image: ${APP_IMAGE:?Select a built MiniMOM image}
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MINIMOM_ENVIRONMENT: production
+      MINIMOM_SERVE_UI: "true"
+      MINIMOM_PUBLIC_ORIGIN: https://${SITE_HOST:?Set site hostname}:${SITE_PORT:?Set site port}
+      MINIMOM_AI_MODE: "off"
+      MINIMOM_AI_ALLOW_EXTERNAL: "false"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [database, frontend]
+    secrets: [app_password]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, urllib.request
+          origin = os.environ["MINIMOM_PUBLIC_ORIGIN"]
+          request = urllib.request.Request("http://127.0.0.1:8100/health/ready", headers={"Host": origin.split("//")[1]})
+          urllib.request.urlopen(request, timeout=3).close()
+      interval: 20s
+      start_period: 20s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 45s
+
+  proxy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${SITE_PORT}:8443"
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp, /config, /data]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [frontend, edge]
+    secrets: [site_crt, site_key]
+
+volumes:
+  pgdata:
+    name: minimom-trial-pg17
+    external: true
+
+networks:
+  edge: {}
+  frontend:
+    internal: true
+  database:
+    internal: true
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  app_password:
+    file: ./secrets/app_password
+  site_crt:
+    file: ./secrets/site.crt
+  site_key:
+    file: ./secrets/site.key

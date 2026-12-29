@@ -1,5 +1,4 @@
-/* The work area owns the height. Only results scroll, never the page or pager.
-   Keep the original table cell, thumbnail and task card dimensions. */
+/* The work area owns the height. Only results scroll, never the page or pager. */
 .fx .fx-main.lp-list,.fx #orders.fx-main.lp-list {
   min-height:0; overflow:clip; padding-block:clamp(10px,1.65vh,20px) 8px;
 }
@@ -13,26 +12,90 @@
   min-height:0; min-width:0; flex:1 1 0; overflow:auto; overflow-anchor:none; overscroll-behavior:contain;
   scrollbar-color:var(--field-border) transparent; scrollbar-width:thin; scrollbar-gutter:stable;
 }
-.fx-main.lp-list:not(#orders)>.table-wrap.lp-window,.lp-list>.fx-model-grid,.lp-list>.fx-field-board {
+.fx-main.lp-list:not(#orders)>.table-wrap.lp-window,.lp-list>.fx-field-board {
   border-top:0; border-radius:0 0 12px 12px; padding-block:0 0; align-content:start;
 }
 .lp-list .lp-window:focus-visible,.lp-list :is(.lp-track,.cockpit-cards):focus-visible { outline:2px solid var(--accent-line); outline-offset:-2px; }
 .lp-list .lp-window table { border-collapse:separate; border-spacing:0; }
 .lp-window thead,.lp-window .cockpit-date-heading { position:sticky; top:0; z-index:3; }
 .lp-window thead th { background:var(--th-bg); }
-.lp-window .lp-last { box-shadow:inset 3px 0 var(--icon-accent); background:color-mix(in srgb,var(--accent-soft) 56%,transparent); }
-.lp-window .cockpit-table .lp-last td:first-child,.lp-window .lp-last.cockpit-date-row>button { background:var(--accent-soft); }
+/* Highlight the whole last-viewed record. Keep keyboard focus and hover distinct. */
+.lp-window .lp-last:not(:hover) {
+  --last-surface:color-mix(in srgb,var(--accent-soft) 56%,var(--panel-surface));
+  background:var(--last-surface);
+}
+.lp-window :is(.pc-cards article,.rs-spec-card,.cockpit-card,.tk-card).lp-last:not(:hover) {
+  border-color:color-mix(in srgb,var(--selected-border) 50%,var(--panel-rule));
+}
+.lp-window .cockpit-table .lp-last:not(:hover) td:first-child,.lp-window .lp-last.cockpit-date-row:not(:hover)>button {
+  background:var(--last-surface);
+}
 .lp-chips {
   display:flex; align-items:center; gap:6px; padding:0 16px 12px; overflow-x:auto; scrollbar-width:thin;
   background:var(--panel-surface); border-inline:1px solid var(--panel-rule);
 }
-.lp-chips button {
+:is(.lp-chips,.rs-status) button {
   display:flex; align-items:center; gap:7px; min-height:34px; padding:5px 11px;
   flex:none; white-space:nowrap; font-size:14px; color:var(--muted); border-radius:8px;
 }
-.lp-chips b { font-weight:550; font-size:12px; background:color-mix(in srgb,currentColor 8%,transparent); border-radius:5px; padding:1px 6px; }
-.lp-chips button:is(:hover,[aria-pressed=true]) { background:var(--accent-soft); color:var(--icon-accent); }
-.lp-chips button[aria-pressed=true] { font-weight:650; }
+:is(.lp-chips,.rs-status) b { font-weight:550; font-size:12px; font-variant-numeric:tabular-nums; background:color-mix(in srgb,currentColor 8%,transparent); border-radius:5px; padding:1px 6px; }
+:is(.lp-chips,.rs-status) button:is(:hover,[aria-pressed=true]) { background:var(--accent-soft); color:var(--icon-accent); }
+:is(.lp-chips,.rs-status) button[aria-pressed=true] { font-weight:650; }
+.lp-view-switch { display:flex; gap:2px; flex:none; padding:3px; background:var(--panel-inset); border-radius:9px; }
+.lp-view-switch button {
+  display:flex; align-items:center; gap:6px; min-height:32px; padding:5px 12px; white-space:nowrap;
+  font-size:14px; font-weight:600; color:var(--muted); border-radius:7px;
+}
+.lp-view-switch button[aria-pressed=true] { color:var(--icon-accent); background:var(--panel-surface); box-shadow:0 1px 5px #1129471c; }
+.lp-view-switch button:hover { color:var(--icon-accent); }
+.lp-view-switch button:focus-visible { outline:2px solid var(--icon-accent); outline-offset:-2px; }
+/* Use the actual results width, including when the tree or drawer is open.
+   Keep empty tracks so a filter or the last page never stretches a sparse row. */
+:is(.pc-cards,.rs-spec-grid,.tk-grid) {
+  --card-min:clamp(304px,10% + 200px,400px);
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-min)),1fr));
+  align-content:start; gap:clamp(12px,1.25cqw,20px);
+}
+:is(.pc-cards,.rs-spec-grid,.tk-grid)>:is(article,button) {
+  width:min(100%,480px); min-width:0; padding:clamp(14px,1cqw,18px) clamp(14px,1.2cqw,18px);
+  container:record / inline-size;
+}
+/* Products scroll in .pc-results. These two grids are their own scroll windows. */
+:is(.rs-spec-grid,.tk-grid) {
+  padding:3px 14px 14px; background:var(--panel-surface);
+  border:1px solid var(--panel-rule); border-top:0; border-radius:0 0 12px 12px;
+}
+.pc-cards article,.rs-spec-card,.tk-card {
+  display:grid; min-width:0; text-align:left; color:inherit; font-size:13px; line-height:1.5;
+  border:1px solid var(--panel-rule); border-radius:12px; background:var(--panel-surface); cursor:pointer;
+}
+.rs-spec-grid .rs-spec-card,.tk-grid .tk-card { gap:clamp(10px,.75cqw,12px); }
+/* Adapt to the space left after filters, pager, directory and drawer. */
+.lp-list .pc-results:has(.pc-cards) { container:product-cards / size; }
+@container product-cards (height < 410px) or (630px <= height < 760px) {
+  .pc-cards article { padding-block:12px; gap:9px; }
+  .pc-cards article>:is(.pc-photo,.pc-part) { height:clamp(112px,50cqh - 205px,150px); }
+}
+@container product-cards (height < 410px) {
+  .pc-cards article>:is(.pc-photo,.pc-part) { height:clamp(100px,100cqh - 255px,132px); }
+}
+.lp-list :is(.rs-spec-grid,.tk-grid).lp-window { container:work-cards / size; }
+@container work-cards (435px <= height < 515px) {
+  .rs-spec-grid .rs-spec-card,.tk-grid .tk-card { padding-block:12px; gap:8px; }
+  .rs-spec-grid .rs-card-art { height:90px; }
+  .tk-grid .tk-card .tk-art { max-width:90px; }
+}
+:is(.pc-cards article,.rs-spec-card,.tk-card):is(:hover,[data-selected=true]) { border-color:var(--selected-border); background:var(--accent-soft); }
+:is(.rs-spec-card,.tk-card):focus-visible { outline:2px solid var(--icon-accent); outline-offset:1px; }
+@container workspace (max-width:1030px) {
+  .lp-view-switch button { padding-inline:10px; }
+  .lp-view-switch .ui-icon { display:none; }
+}
+@container workspace (max-width:670px) {
+  .lp-view-switch button { min-height:36px; padding-inline:9px; }
+  :is(.rs-spec-grid,.tk-grid) { padding-inline:8px; }
+  :is(.pc-cards,.rs-spec-grid,.tk-grid)>:is(article,button) { padding:12px; }
+}
 .lp-list .fx-page-nav {
   flex:none; display:flex; align-items:center; justify-content:space-between; gap:16px;
   border:0; color:var(--muted); font-size:13px; padding:10px 2px 2px; white-space:nowrap;
@@ -75,8 +138,36 @@
 }
 .lp-list .cockpit-card { flex:none; }
 .lp-list .cockpit-board:has(>.cockpit-lane:only-child) .cockpit-cards { align-content:start; }
-.fx .lp-list .fx-field-board { grid-auto-flow:column; grid-auto-columns:minmax(min(245px,90%),1fr); grid-template-columns:none; padding:0 14px 10px; }
-.lp-track { display:flex; flex-direction:column; gap:10px; }
+/* Size from the four open-task lanes, independent of how many survive a filter.
+   A fifth (completed) lane can still share a desktop board when space permits. */
+.fx .lp-list .fx-field-board {
+  --task-card-max:420px;
+  --board-columns:4;
+  --board-gap:14px;
+  --board-column:min(var(--task-card-max),calc((100% + var(--board-gap)) / var(--board-columns) - var(--board-gap)));
+  gap:var(--board-gap); grid-auto-flow:column; grid-auto-columns:minmax(min(245px,90%),var(--board-column));
+  grid-template-columns:none; justify-content:start; padding:0 14px 10px;
+}
+/* Allow 245px per lane, 14px between lanes and 30px for the board edges. */
+@container workspace (width < 1052px) {
+  .fx .lp-list .fx-field-board { --board-columns:3; grid-auto-columns:var(--board-column); }
+}
+@container workspace (width < 793px) {
+  .fx .lp-list .fx-field-board { --board-columns:2; }
+}
+@container workspace (width < 534px) {
+  .fx .lp-list .fx-field-board { --board-columns:1; }
+}
+/* A single lane keeps its heading and scroll window. Fill rows from the left
+   with the same column width, including extra columns on wide screens. */
+.fx .lp-list .fx-field-board:has(>section:only-child) { grid-auto-columns:minmax(0,1fr); }
+.fx-field-board>section:only-child .lp-track {
+  display:grid; grid-template-columns:repeat(auto-fill,var(--board-column)); align-content:start;
+}
+.fx-field-board>section:only-child .lp-more {
+  grid-column:1/-1; justify-self:center; width:min(100%,var(--task-card-max));
+}
+.lp-track { display:flex; flex-direction:column; gap:var(--board-gap); }
 .lp-list .lp-more { flex:none; align-self:stretch; font-size:13px; padding-inline:4px; min-height:38px; }
 .lp-track .fx-task-card { flex:none; }
 
@@ -99,7 +190,6 @@
 .lp-list .pc-list .lp-head { max-height:52%; }
 .lp-list .pc-page>.fx-heading { flex:none; max-height:30%; overflow:auto; }
 .lp-list .pc-list .pc-results { position:relative; }
-.lp-list .pc-cards { align-content:start; }
 .lp-list .lp-head .fx-bundle>.fx-actions { max-height:68px; overflow:auto; scrollbar-width:thin; }
 @container orders (width < 1350px) {
   .fx .lp-list .order-filter-toggle.ui-secondary { display:flex; }
@@ -202,7 +292,7 @@
   .lp-list .fx-page-nav .lp-count { flex-basis:100%; }
 }
 @media (pointer:coarse) {
-  .lp-list :is(.lp-chips,.fx-page-nav) button,.lp-list .fx-page-nav :is(select,input),.lp-neighbors button { min-height:40px; }
+  .lp-list :is(.lp-chips,.rs-status,.fx-page-nav) button,.lp-list .fx-page-nav :is(select,input),.lp-neighbors button { min-height:40px; }
   .lp-list .fx-page-nav button { width:40px; }
 }
 
@@ -214,7 +304,7 @@
 .lp-compact summary strong { font-size:16px; }
 .lp-compact summary span { display:flex; align-items:center; gap:5px; color:var(--icon-accent); white-space:nowrap; }
 .lp-compact[open] summary svg:last-child { transform:rotate(180deg); }
-.lp-list>.lp-compact>div {
+.lp-list>.lp-compact>div,.tk-compact>.lp-compact>div {
   position:absolute; z-index:10; inset:46px 10px auto; max-height:calc(100% - 55px);
   background:var(--panel-surface); padding:10px; border-radius:12px; border:1px solid var(--panel-border);
   box-shadow:var(--shadow-modal); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; display:block;
@@ -237,9 +327,6 @@
 .lp-compact .cockpit-filters select { min-width:0; max-width:100%; flex:1; }
 .fx .lp-compact .order-filter-toggle.ui-secondary { display:none; }
 .lp-compact .fx-tools { padding:4px; border:none; }
-.lp-compact+.pc-page .pc-directory { display:none; }
-.lp-compact .pc-page .pc-toolbar .pc-sidebar { display:none; }
-.lp-compact .pc-page .pc-toolbar .pc-mobile-manage { display:inline-flex; }
 .lp-compact+.pc-page .pc-list { padding-top:4px; }
 .lp-list:has(.lp-compact) .cockpit-date-controls { margin-bottom:5px; }
 @media (max-height:450px) {
@@ -257,6 +344,7 @@
 .lp-list .fx-book-page>.lp-items,.lp-list .fx-approval {
   flex:1 1 0; overflow:auto; min-height:0; overscroll-behavior:contain; scrollbar-width:thin;
 }
+.lp-list .fx-book-page>.lp-items,.lp-list .fx-approval>.fx-queue { scrollbar-gutter:stable; }
 .lp-list .fx-approval { grid-template-rows:minmax(0,1fr); align-items:stretch; }
 .lp-list .fx-approval>div {
   position:static; max-height:none; min-height:0; overflow:auto; align-content:start; scrollbar-width:thin; overscroll-behavior:contain;

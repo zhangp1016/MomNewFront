@@ -18,7 +18,7 @@ from minimom.factory.tables import MachineChannel, ProgramIssue
 
 pilot = _site
 PATH = BASE + "/device-observations"
-RESOURCE = dict(code="VM", name="立加", type="machine", unit="台")
+RESOURCE = dict(code="VM", name="立加", type="machine", unit="台", stationType="mill")
 ASSET = dict(code="M-1", source="验收", location="A")
 PROGRAM = b"%\n(approved file for comparison only)\n%"
 
@@ -69,6 +69,41 @@ def send(client, auth, *samples):
 
 async def panel(a, sid):
     return await checked(a.get(SHOP + "/devices", params={"stationId": sid}))
+
+
+async def test_service_log_follows_installed_asset_and_does_not_imply_a_channel_or_stock_move(pilot):
+    app, a = pilot
+    sid, aid, spec = await machine(a)
+    args = dict(stationId=sid, assetId=aid, note="清洁导轨")
+    assert (await panel(a, sid))["service"]["entries"] == []
+    await write(a, "device.service", category="plan", nextDue="2000-01-01", expected=422, **args)
+    await write(a, "device.service", category="replace", expected=422, **args)
+    await write(a, "device.service", category="check", nextDue="2099-01-01", expected=422, **args)
+    await write(a, "device.service", category="plan", nextDue="2099-01-01", **args)
+    nonce = uuid4().hex
+    change = dict(category="replace", tool="T06", nonce=nonce, **args)
+    key = await write(a, "device.service", **change)
+    assert await write(a, "device.service", **change) == key
+    before = await panel(a, sid)
+    assert before["channel"] is None and before["samples"] == []
+    log = before["service"]
+    assert log["nextDue"] == "2099-01-01" and len(log["entries"]) == 2
+    assert log["lastReplacement"] == {"tool": log["entries"][0]["tool"], "at": log["entries"][0]["at"]}
+    assert log["entries"][0]["tool"] == "T06" and log["entries"][0]["id"] == key
+    async with http(app) as staff:
+        await person(app, a, staff, ["operator"], [sid])
+        await write(staff, "device.service", category="check", expected=403, **args)
+        assert (await panel(staff, sid))["service"]["entries"] == log["entries"]
+    await write(a, "device.service", category="service", **args)
+    after = (await panel(a, sid))["service"]
+    assert after["nextDue"] is None
+    assert after["lastReplacement"] == log["lastReplacement"]
+    await write(a, "asset.save", id=aid, **ASSET, resourceId=spec, stationId=None)
+    assert (await panel(a, sid))["service"] is None
+    other = await write(a, "asset.save", **{**ASSET, "code": "M-2"}, resourceId=spec, stationId=sid)
+    await write(a, "device.service", category="check", expected=409, **args)
+    fresh = (await panel(a, sid))["service"]
+    assert fresh["assetId"] == other and fresh["entries"] == []
 
 
 async def test_isolate_replay_before_any_machine_and_strict_ingest(pilot):
@@ -146,6 +181,8 @@ async def test_readings_history_and_case_access_follow_selected_workshop(pilot):
     async with http(app) as gateway:
         await checked(send(gateway, auth, sample(1, -5, rpm=1550)))
     case = await write(admin, "guard.report", stationId=sid, category="sensor", note="一车间传感器")
+    maintenance = dict(stationId=sid, assetId=aid, category="check", note="一车间检查结果")
+    await write(admin, "device.service", **maintenance)
     scope = (await choose(admin, first))["scopeRevision"]
     history = dict(stationId=sid, channelId=auth[0], anchor=int(time() * 1000))
     assert (await panel(admin, sid))["samples"][0]["rpm"] == 1550
@@ -157,6 +194,8 @@ async def test_readings_history_and_case_access_follow_selected_workshop(pilot):
     await checked(admin.get(SHOP + "/devices", headers={"X-MiniMOM-Scope": scope}), 403)
     await write(admin, "guard.act", id=case, action="request", note="越范围", expected=403)
     await write(admin, "device.close", id=auth[0], expected=403)
+    await write(admin, "device.service", expected=403, **maintenance)
+    assert (await panel(admin, other)).get("service") is None
     await choose(admin, first)
     assert (await panel(admin, sid))["incidents"][0]["state"] == "open"
     assert (await checked(admin.get(SHOP + "/device-history", params=history)))["samples"][0]["rpm"] == 1550

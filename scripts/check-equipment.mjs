@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+
+// Reproduce an old, unclassified machining center stored in a shop with only a QC slot.
+// check-factory always launches its own isolated server and empty database.
+export async function checkEquipment({page,q,view,click,fill,edit,snap,secret,base}){
+  await fill({password:secret,repeat:secret});
+  await q('.fx-login [type=submit]').click();
+  await click('station.template');await edit({});
+  const who=async()=>await (await page.request.get(base+'/api/v1/me')).json();
+  const endpoint=base+'/api/v1/workshops/'+(await who()).workshop.id;
+  const headers=async()=>({Origin:base,'X-MiniMOM-Scope':(await who()).scopeRevision});
+  const read=async()=>await (await page.request.get(endpoint+'/workspace',{headers:await headers()})).json();
+  const seed=async command=>{
+    const reply=await page.request.post(endpoint+'/commands',{headers:await headers(),
+      data:{revision:(await read()).revision,nonce:randomUUID(),command}});
+    assert.equal(reply.status(),200,await reply.text());
+    return (await reply.json()).id;
+  };
+  const first=(await read()).areas[0].id;
+  const second=await seed({kind:'area.save',name:'数控铣削车间',code:'A02'});
+  await seed({kind:'station.save',name:'铣削终检台',type:'qc',code:'QC-02',areaId:second,x:-6,z:0,angle:0});
+  const resourceId=await seed({kind:'resource.save',code:'SB-0001',type:'machine',name:'卧式加工中心-LS1200',unit:'台'});
+  const aid=await seed({kind:'asset.save',code:'20261224001',areaId:second,source:'自购',location:'一车间',resourceId});
+  await page.reload();
+  await view('resources');
+  await q('.rs-spec-card').filter({hasText:'LS1200'}).click();
+  const drawer=q('.fx-drawer');
+  const stock=drawer.locator('[data-section=machine]');
+  if(!await stock.evaluate(el=>el.open))await stock.locator('summary').first().click();
+  const form=q('.fx-modal [data-intake=asset]');
+  const field=name=>form.locator('[name='+name+']');
+  const mode=key=>form.locator('[data-destination='+key+']').click();
+  const save=async()=>{
+    const [reply]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/commands')),
+      form.locator('[type=submit]').click()]);
+    assert.equal(reply.status(),200,await reply.text());
+    await form.waitFor({state:'hidden'});
+    return reply.request().postDataJSON().command;
+  };
+  await click('asset.save','.fx-drawer',aid);
+  assert.equal(await field('location').inputValue(),'一车间');
+  assert.match(await form.locator('[data-location-hint]').innerText(),/补充具体区域或库位/);
+  await snap('equipment-storage');
+  await mode('install');
+  assert.equal(await field('areaId').inputValue(),second);
+  assert.equal(await field('confirmStationType').inputValue(),'');
+  await form.locator('[data-suggest-type]').click();
+  assert.equal(await field('confirmStationType').inputValue(),'hmc');
+  assert.ok(await field('stationId').isDisabled());
+  assert.ok(await form.locator('[type=submit]').isDisabled());
+  assert.doesNotMatch(await field('stationId').innerText(),/QC-02/);
+  assert.match(await form.locator('[data-location-hint]').innerText(),/暂无匹配/);
+  const handoff=form.locator('[data-do=asset-place]');
+  assert.ok(await handoff.isVisible());
+  await field('source').fill('调入');
+  assert.ok(await handoff.isHidden());
+  await field('source').fill('自购');
+  await snap('equipment-no-slot');
+  await handoff.click();
+  await q('.fx-studio[data-mode=edit] [data-install-target]').waitFor();
+  assert.match(await q('#layout-editor').innerText(),/卧式加工中心工位/);
+  assert.equal((await read()).resources[0].stationType,null);
+  await q('.fx-studio [data-tool=cancel]').click();
+  await q('.st-dialog [value=discard]').click();
+  await q('.fx-studio[data-mode=browse] [data-tool=exit]').click();
+  assert.equal((await read()).resources[0].assets[0].location,'一车间');
+  await click('asset.save','.fx-drawer',aid);
+  await mode('install');
+  await form.locator('[data-suggest-type]').click();
+  await field('areaId').selectOption(first);
+  assert.doesNotMatch(await field('stationId').innerText(),/QC-0|CNC-03|CNC-05/);
+  await field('stationId').selectOption({index:1});
+  const sid=await field('stationId').inputValue();
+  assert.ok(sid);
+  await mode('store');
+  assert.equal(await field('areaId').inputValue(),second);
+  assert.equal(await field('location').inputValue(),'一车间');
+  await mode('install');
+  assert.equal(await field('stationId').inputValue(),sid);
+  assert.equal((await read()).resources[0].stationType,null);
+  await snap('equipment-confirm');
+  const command=await save();
+  assert.equal(command.confirmEquipmentTypeId,'hmc');
+  assert.ok(!('location' in command));
+  const spec=(await read()).resources[0];
+  assert.equal(spec.stationType,'mill');
+  assert.equal(spec.equipmentTypeId,'hmc');
+  assert.equal(spec.assets[0].areaId,first);
+  assert.equal(spec.assets[0].stationId,sid);
+  assert.ok(!spec.assets[0].location.includes('一车间'));
+  await click('theme');
+  await click('asset.save','.fx-drawer',aid);
+  await mode('remove');
+  assert.equal(await field('location').inputValue(),'');
+  await form.locator('[data-reuse-point]').click();
+  assert.equal(await field('areaId').inputValue(),second);
+  assert.equal(await field('location').inputValue(),'一车间');
+  await field('location').fill('待装区 03 号位');
+  await snap('equipment-unmount-dark');
+  await save();
+  assert.equal((await read()).resources[0].assets[0].stationId,null);
+  await click('theme');
+  await click('asset-place','.fx-drawer',aid);
+  const target=q('.fx-studio[data-mode=edit] [data-install-target]');
+  await target.waitFor();
+  assert.equal(await target.locator('option').count(),1);
+  const profiles=q('[data-install-profile]');
+  const code=q('.st-fields [data-field=code]');
+  assert.equal(await profiles.inputValue(),'hmc');
+  assert.equal(await code.inputValue(),'A02-HMC-001');
+  await profiles.selectOption('mill');
+  assert.equal(await code.inputValue(),'A02-MC-001');
+  await profiles.selectOption('hmc');
+  assert.equal(await code.inputValue(),'A02-HMC-001');
+  assert.match(await target.innerText(),/新建工位/);
+  assert.match(await q('#layout-editor').innerText(),/待装区 03 号位/);
+  await snap('equipment-create-station');
+  const [reply]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/commands')),
+    q('.fx-studio [data-tool=save]').click()]);
+  assert.equal(reply.status(),200,await reply.text());
+  await q('.fx-studio[data-mode=browse]').waitFor();
+  const after=await read(),unit=after.resources[0].assets[0];
+  const st=after.stations.find(s=>s.id===unit.stationId);
+  assert.equal(st.type,'mill');
+  assert.equal(st.stationProfileId,'hmc');
+  assert.equal(st.creationSource,'equipment');
+  assert.equal(st.areaId,second);
+  assert.equal(unit.location,st.code+' · '+st.name);
+  assert.equal(unit.previousStorage.location,'待装区 03 号位');
+  assert.equal(after.stations.find(s=>s.code==='QC-02').machineInstalled,false);
+  await q('.fx-studio [data-tool=exit]').click();
+  await stock.getByText(new RegExp(st.code)).first().waitFor();
+
+  // Removing an optional default must leave both the classification and installed asset intact.
+  const preset=after.sceneModels.find(m=>m.builtin&&m.shape==='horizontal');
+  assert.equal(after.resources[0].appearanceId,preset.id);
+  await page.reload();
+  await view('resources');
+  await q('.rs-spec-card').filter({hasText:'LS1200'}).click();
+  await click('appearance-clear','.fx-drawer');
+  await edit({});
+  const cleared=(await read()).resources[0];
+  assert.ok(!cleared.appearanceId);
+  assert.equal(cleared.stationType,'mill');
+  assert.equal(cleared.assets[0].stationId,unit.stationId);
+  await click('resource.save','.fx-drawer',resourceId);
+  assert.equal(await q('.fx-modal [name=stationType]').inputValue(),'hmc');
+  await click('cancel','.fx-modal footer');
+
+  // A historical vertical placeholder with no explicit choices gets a read-only
+  // suggestion. Only a confirmed sync can change the true footprint.
+  const legacy=await seed({kind:'resource.save',code:'SB-0040',type:'machine',name:'卧式加工中心 LX90',unit:'台',stationType:'mill'});
+  const spare=(await read()).stations.find(st=>st.areaId===first&&st.type==='mill'&&st.id!==sid).id;
+  await seed({kind:'asset.save',code:'LX-90',areaId:first,source:'自购',stationId:spare,resourceId:legacy});
+  const before=await read(),bay=d=>d.layouts.find(l=>l.areaId===first).stations.find(s=>s.id===spare);
+  assert.equal(before.stationPreviews[spare].modelId,preset.id);
+  await page.reload();await view('resources');
+  await q('.rs-spec-card').filter({hasText:'LX90'}).click();
+  await q('.fx-drawer').getByText(/车间暂按规格名称示意/).waitFor();
+  await click('resource.save','.fx-drawer',legacy);
+  const specEditor=q('.fx-modal [data-intake=spec]');
+  await specEditor.locator('[data-type-suggestion]').click();
+  assert.equal(await specEditor.locator('[name=stationType]').inputValue(),'hmc');
+  await specEditor.locator('[name=syncTypeAppearance]').check();
+  await snap('equipment-confirm-legacy');
+  const [result]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/commands')),
+    specEditor.locator('[type=submit]').click()]);
+  assert.equal(result.status(),200,await result.text());
+  const synced=await read();
+  assert.equal(synced.resources.find(r=>r.id===legacy).equipmentTypeId,'hmc');
+  assert.equal(synced.stationPreviews[spare],undefined);
+  assert.equal(bay(synced).modelId,preset.id);
+  for(const field of ['x','z','angle'])assert.equal(bay(synced)[field],bay(before)[field]);
+}

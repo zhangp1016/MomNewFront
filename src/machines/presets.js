@@ -3,11 +3,14 @@ import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Generic shapes model the visible structure only. No simulated axis positions or telemetry.
-export const hasPresetShape=shape=>['compact','flat','drill','gantry'].includes(shape);
+export const hasPresetShape=shape=>['compact','flat','drill','gantry','horizontal','generic','manual'].includes(shape);
 
 export function presetShape(shape,id,width,depth,{inspection=false}={}){
   if(!hasPresetShape(shape))throw Error('未知预置结构');
-  const parts=build(shape,id);
+  return assembleMachine(build(shape,id),width,depth,inspection);
+}
+
+export function assembleMachine(parts,width,depth,inspection){
   const groups=new Map();
   // Batch static pieces by finish, keeping the same geometry for preview, layout and inspection.
   for(const mesh of parts.children){
@@ -38,11 +41,10 @@ export function presetShape(shape,id,width,depth,{inspection=false}={}){
   return root;
 }
 
-function build(type,id){
+// Shared by the built-in presets and the offline training model exporter.
+export function machineParts(id){
  const group=new T.Group()
  const body=0xdce6ee,silver=0x9caaba,light=0xeef3f6,base=0x213348,ink=0x111e2d,dark=0x35465a,warm=0xffa121
- const flat=type==='flat'
- const color=type==='compact'?0x0a847d:0x2870ad
  const mats=new Map()
  const mark=(part,...meshes)=>{for(const mesh of meshes)mesh.userData.minimomPart=part}
  function mat(key){
@@ -94,7 +96,11 @@ function build(type,id){
  const beacon=(x,y,z)=>{
   cyl(ink,x,y+.019,z,.068,.038)
   cyl(dark,x,y+.079,z,.025,.103)
-  for(let i=0;i<3;i++){cyl([0x516765,0x847a63,0x865257][i],x,y+.158+.075*i,z,.048,.065);cyl(ink,x,y+.196+.075*i,z,.049,.009)}
+   for(const [i,name] of ['green','amber','red'].entries()){
+     const lens=cyl([0x516765,0x847a63,0x865257][i],x,y+.158+.075*i,z,.052,.065)
+     lens.material.userData.minimomLamp=name
+     cyl(ink,x,y+.196+.075*i,z,.055,.009)
+   }
  }
  const foot=(w,d)=>{
   for(let x of [-1,1])for(let z of [-1,1])cyl(ink,x*(w/2-.22),.065,z*(d/2-.16),.11,.13)
@@ -110,7 +116,143 @@ function build(type,id){
     jaw.rotation.x=a;mark('spindle',jaw)
   }
  }
- if(flat){
+ return {group,body,silver,light,base,ink,dark,warm,mark,add,box,cyl,txt,vents,panel,beacon,foot,chuck}
+}
+
+// Horizontal spindle facing a B-axis tombstone. The second pallet sits outside the
+// enclosure at the loading station. Only actual inspection targets carry part IDs.
+function horizontalCenter(id){
+ const {group,body,light,base,ink,dark,silver,warm,mark,box,cyl,txt,vents,panel,beacon,foot}=machineParts(id)
+ const teal=0x0d7882,enamel=0xb8c9d5,trim=0x124458,steel=0x718294
+ const front=1.36,back=-1.36
+ foot(3.76,2.72)
+ box(steel,0,.55,0,3.78,.14,2.73)
+ box(base,0,.74,0,3.79,.3,2.71,.028)
+ box(teal,0,.838,front,3.74,.06,.03)
+ box(enamel,0,1.66,back+.25,3.72,1.96,.49,.045)
+ box(steel,-.14,1.58,back+.58,2.62,1.62,.23)
+ for(let i=0;i<15;i++)box(dark,-.125,1+i*.089,-.651,2.545,.026,.039,0)
+ // Segmented side covers, recessed cooler grilles and rear power cabinet.
+ for(const s of [-1,1]){
+  box(body,s*1.64,1.69,0,.49,1.91,2.72,.04)
+  for(let j=0;j<3;j++){
+   const z=-.87+j*.86
+   box(dark,s*1.884,1.678,z,.014,1.545,.825,0)
+   box(j===0?enamel:light,s*1.897,1.678,z,.017,1.517,.802,0)
+   box(steel,s*1.915,1.705,z+.29,.02,.191,.045,0)
+   if(j===0)for(let k=0;k<9;k++)box(base,s*1.91,1.08+k*.047,z,.012,.02,.59,0)
+   if(j===2){
+    box(ink,s*1.912,1.8,z,.025,.75,.615)
+    box(trim,s*1.93,1.8,z,.014,.675,.544)
+   }
+  }
+  box(teal,s*1.888,2.562,.016,.034,.098,2.61)
+ }
+ box(body,.13,1.434,-1.635,3.24,2.31,.56,.046)
+ box(dark,.13,1.17,-1.919,.035,1.639,.018,0)
+ for(const x of [-.82,.88])for(let n=0;n<8;n++)box(dark,x,.687+.061*n,-1.92,1.03,.022,.009,0)
+ box(enamel,0,2.638,.01,3.78,.145,2.681,.045)
+ for(const x of [-.94,.94]){
+  box(steel,x,2.726,-.212,1.55,.059,1.345)
+  for(let j=0;j<12;j++)box(base,x-.638+.116*j,2.76,-.22,.041,.018,1.174,0)
+ }
+ box(base,0,2.451,front-.09,3.782,.393,.214,.031)
+ box(teal,0,2.592,front+.031,3.759,.081,.04)
+ box(steel,0,2.298,front+.031,3.744,.024,.039)
+ box(light,-.14,2.372,.79,2.288,.06,.154)
+ txt('HMC',-.91,2.437,front+.023,.75,.145)
+ for(let i=0;i<3;i++)box(i===0?warm:teal,-1.688+i*.067,2.436,front+.03,.041,.13,.016,0).rotation.z=-.31
+ beacon(1.62,2.709,.81)
+ // Protected Z slide and horizontal spindle nose. +X points towards the headstock.
+ box(trim,1.205,1.614,.232,.45,1.53,1.715,.048)
+ for(const z of [.066,.94])box(steel,.959,1.594,z,.058,1.339,.09)
+ const axis=(c,x,r,l)=>cyl(c,x,1.652,.534,r,l,'x')
+ mark('spindle',box(teal,.967,1.652,.534,.667,.784,.801,.052),
+   axis(base,.604,.354,.176),axis(steel,.491,.296,.121),axis(silver,.401,.246,.09),axis(ink,.327,.177,.089))
+ for(let i=0;i<8;i++){
+  const a=i*Math.PI/4
+  mark('spindle',cyl(dark,.352,1.652+.203*Math.cos(a),.534+.203*Math.sin(a),.019,.019,'x'))
+ }
+ mark('tool',axis(silver,.199,.107,.182),axis(dark,.105,.085,.097),axis(0xb99452,-.034,.051,.207))
+ for(const z of [.233,.847]){
+  cyl(teal,.464,1.946,z,.026,.432,'x')
+  cyl(warm,.223,1.946,z,.04,.07,'x')
+ }
+ // Rotary pallet with the fixture faces visible through the broad loading door.
+ const x=-.653,z=.534
+ mark('table',cyl(ink,x,.955,z,.632,.151),cyl(silver,x,1.046,z,.571,.072),
+   box(steel,x,1.135,z,.89,.126,.89),box(dark,x,1.521,z,.54,.7,.54,.02),
+   box(silver,x,1.887,z,.61,.066,.61))
+ for(const s of [-1,1]){
+  mark('table',box(enamel,x,1.55,z+s*.282,.522,.609,.028),box(enamel,x+s*.28,1.55,z,.031,.609,.522))
+  for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++)
+   mark('table',cyl(base,x+j*.154,1.55+k*.171,z+s*.301,.024,.012,'z'))
+ }
+ // Full-height glazed slider. Leave the spindle axis free of mullions.
+ for(const x of [-1.435,1.105])box(base,x,1.56,front,.119,1.447,.122)
+ for(const y of [.944,2.216])box(base,-.165,y,front,2.626,.108,.12)
+ box('window',-.165,1.578,front,2.424,1.175,.02,0)
+ box(teal,-1.696,1.57,front,.36,1.373,.113)
+ vents(-1.696,1.133,front+.061,.25,5)
+ for(const y of [1.288,1.885])box(ink,-1.427,y,1.503,.056,.066,.22)
+ cyl(silver,-1.427,1.59,1.619,.032,.672)
+ box(body,1.512,1.56,front-.073,.729,1.439,.304)
+ box(trim,1.514,1.61,front+.092,.597,1.244,.084,.035)
+ panel(1.506,1.687,1.615)
+ // External loading table and index drive, in front of the sealed work chamber.
+ const load=1.86
+ box(ink,x,.222,load,1.306,.326,1.114,.038)
+ box(teal,x,.498,load,1.447,.454,1.168,.048)
+ box(dark,x,.739,load,1.482,.128,1.219,.035)
+ cyl(ink,x,.859,load,.532,.134)
+ cyl(silver,x,.943,load,.499,.061)
+ box(steel,x,1.009,load,.844,.091,.846)
+ for(let j=-2;j<=2;j++)box(ink,x+j*.156,1.059,load,.021,.009,.824,0)
+ for(const s of [-1,1]){
+  for(const dz of [-.325,.325])cyl(silver,x+s*.34,1.077,load+dz,.031,.051)
+  box(base,x+s*.662,.868,load,.071,.235,1.127)
+  box(warm,x+s*.663,.986,load,.073,.031,1.127)
+ }
+ box(base,x,.508,2.453,1.167,.234,.04)
+ vents(x,.44,2.478,.982,4)
+ return group
+}
+
+function outlineModel(type,id){
+ const {group,base,body,silver,box,cyl,txt}=machineParts(id)
+ const manual=type==='manual',w=manual?2:2.4,d=manual?1.5:2
+ box(base,0,.043,0,w,.086,d,.029)
+ box(manual?0x3d6270:0x8896a6,0,.088,0,w-.09,.015,d-.09,0)
+ for(const s of [-1,1]){
+  box(0xeab65b,0,.104,s*(d/2-.081),w-.128,.014,.04,0)
+  box(0xeab65b,s*(w/2-.081),.104,0,.04,.014,d-.139,0)
+ }
+ if(manual){
+  // A floor marker rather than a fictitious machine or a maintenance fixture.
+  cyl(body,0,.108,-.32,.108,.018)
+  box(body,0,.11,-.002,.215,.023,.347)
+  for(const s of [-1,1]){
+   box(body,s*.086,.111,.313,.085,.025,.374)
+   box(body,s*.172,.111,-.016,.074,.025,.301)
+  }
+ }else{
+  box('window',0,.717,0,w-.35,1.214,d-.35,.035)
+  for(const s of [-1,1]){
+   for(const z of [-1,1])box(silver,s*(w-.35)/2,.726,z*(d-.35)/2,.038,1.239,.038)
+   box(silver,0,1.339,s*(d-.35)/2,w-.31,.043,.045)
+   box(silver,s*(w-.35)/2,1.339,0,.045,.043,d-.31)
+  }
+  txt('3D',0,.738,(d-.32)/2,1.062,.21)
+ }
+ return group
+}
+
+function build(type,id){
+ if(type==='horizontal')return horizontalCenter(id)
+ if(type==='generic'||type==='manual')return outlineModel(type,id)
+ const {group,body,silver,light,base,ink,dark,warm,mark,add,box,cyl,txt,vents,panel,beacon,foot,chuck}=machineParts(id)
+ const color=type==='compact'?0x0a847d:0x2870ad
+ if(type==='flat'){
   foot(4,.995)
   box(body,0,.61,0,4.05,.3,1.08,.03)
   box(color,0,.54,.55,4.05,.045,.026)

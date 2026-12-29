@@ -1,0 +1,96 @@
+/* The three work tabs share the same information density in inspection and analysis. */
+#monitor-bottom-content:is([data-tab=program],[data-tab=events],[data-tab=tools]) .monitor-section {
+  container:machine-work / inline-size;
+  gap:12px; font-size:14px; overflow-wrap:anywhere;
+}
+#monitor-bottom-content:is([data-tab=program],[data-tab=tools]) .monitor-facts {
+  gap:10px;
+}
+#monitor .monitor-facts [data-tone=warn] b,#monitor .mw-record-summary [data-tone=warn] { color:var(--status-warn-text); }
+#monitor :is(.mw-panes,.mw-signal,.mw-service,.mw-part,.mw-event,.mw-plan,.mw-actions,.mw-more,.mw-scope)>* { min-width:0; }
+.mw-panes {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,425px),1fr)); gap:14px; align-items:start;
+}
+.mw-box {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px;
+  border:1px solid var(--panel-rule); background:var(--panel-surface);
+  border-radius:12px; padding:15px 17px; container:work-box / inline-size;
+}
+#monitor .mw-box h3 { font-size:16px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+#monitor .mw-box h3 small,.mw-record-summary,.mw-more { font-size:13px; font-weight:400; color:var(--muted); }
+#monitor .mw-box .monitor-section-head { gap:8px; }
+#monitor .mw-box .monitor-section-head:not(:first-child) { margin-top:6px; }
+#monitor .mw-box .monitor-files { grid-template-columns:minmax(0,1fr); gap:6px; }
+#monitor .mw-box .monitor-files .fx-item { padding-block:9px; margin:0; }
+.mw-signal,.mw-event,.mw-part,.mw-service {
+  display:grid; align-items:center; gap:10px; padding-block:11px; border-bottom:1px solid var(--panel-rule);
+}
+.mw-signal { grid-template-columns:auto minmax(0,1fr) auto; }
+.mw-event { grid-template-columns:minmax(110px,14%) minmax(0,1fr) auto; column-gap:16px; }
+.mw-box .mw-event { grid-template-columns:minmax(96px,21%) minmax(0,1fr); }
+.mw-box .mw-event .mw-actions { grid-column:1/-1; }
+.mw-part { display:flex; flex-wrap:wrap; }
+.mw-part>div { margin-right:auto; }
+.mw-service { gap:6px; }
+.mw-service>div,.mw-plan,.mw-actions,.mw-step,.mw-alarm,.mw-scope,.mw-more,.mw-record-summary {
+  display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap;
+}
+.mw-service>div { justify-content:space-between; }
+#monitor .mw-service p { margin:0; }
+.mw-box :is(.mw-service,.mw-part,.mw-signal,.mw-event) { padding-block:3px 11px; }
+.mw-box :is(.mw-service,.mw-part,.mw-signal,.mw-event):last-child { padding-bottom:0; border-bottom:0; }
+.mw-box details>summary { cursor:pointer; color:var(--ma); font-size:13px; }
+.mw-box details[open]>summary { margin-bottom:10px; }
+.mw-origin { display:grid; justify-items:start; gap:6px; min-width:0; }
+#monitor .mw-readings {
+  margin-top:5px; padding:8px 12px; border-radius:9px; background:var(--panel-surface);
+  border:1px solid var(--panel-rule); font-size:13px;
+}
+#monitor .mw-readings>summary { cursor:pointer; color:var(--ma); }
+#monitor .mw-readings .fx-result { margin-top:8px; }
+#monitor .mw-readings .fx-result .fx-row { flex-wrap:wrap; }
+.mw-actions,.mw-more { justify-content:flex-end; }
+.mw-plan,.mw-alarm { border-radius:8px; padding:10px 12px; background:var(--panel-inset); }
+.mw-plan b { margin-right:auto; }
+.mw-alarm { color:var(--status-warn-text); background:var(--status-warn-bg); }
+.mw-alarm span { margin-right:auto; }
+.mw-step { color:var(--ma); font-size:13px; }
+.mw-step .ui-icon { width:16px; flex:none; }
+.fx #monitor :is(.mw-event,.mw-signal,.mw-service,.mw-part) small {
+  display:block; color:var(--muted); font-size:13px; font-weight:400; margin-top:3px;
+}
+.mw-signal time { color:var(--muted); font-size:13px; }
+.mw-box .mw-scope { margin-left:auto; }
+#monitor .mw-scope { background:var(--panel-inset); border-radius:8px; padding:3px; gap:2px; }
+#monitor .mw-scope button { padding:4px 9px; font-size:13px; min-height:29px; border:1px solid transparent; background:none; }
+#monitor .mw-scope [aria-pressed=true] {
+  background:var(--panel-surface); color:var(--ma); border-color:var(--panel-border);
+}
+#monitor :is(.mw-actions,.mw-part,.mw-signal,.mw-more,.mw-alarm) button {
+  background:none; border-color:transparent; color:var(--ma); padding:4px 5px; font-size:13px; min-height:30px;
+}
+#monitor :is(.mw-actions,.mw-part,.mw-signal,.mw-more,.mw-alarm) button:hover { background:var(--accent-soft); }
+#monitor .mw-box .fx-device-record { margin:0; }
+#monitor .mw-box .fx-program-ready { flex-wrap:wrap; }
+#monitor .mw-box .fx-program-ready b { overflow-wrap:anywhere; }
+#monitor .mw-box .fx-device-record :is(.fx-device-trail,.fx-actions) { max-width:100%; }
+#monitor .mw-box .fx-device-record .fx-actions:empty { display:none; }
+#monitor .mw-box .fx-device-record code { white-space:normal; }
+#monitor-bottom-content[data-tab=events] .monitor-records-head { flex-wrap:wrap; gap:9px; }
+.fx-modal [data-plan-help] { color:var(--muted); font-size:13px; }
+.fx-modal [hidden] { display:none; }
+@container machine-work (max-width:720px) {
+  #monitor .monitor-section-head h3 { max-width:100%; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+  #monitor .monitor-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .mw-event { grid-template-columns:1fr; gap:6px; }
+  .mw-event>div:first-child { display:flex; gap:7px; align-items:center; }
+  .mw-box { padding:12px; }
+  #monitor .mw-scope { margin:0; }
+}
+@container work-box (max-width:380px) {
+  .mw-box .mw-event { grid-template-columns:1fr; }
+  .mw-signal { grid-template-columns:minmax(0,1fr) auto; gap:4px; }
+  .mw-signal time { grid-column:1/-1; }
+  .mw-box .mw-event>div:first-child { display:flex; gap:8px; align-items:center; }
+  #monitor .mw-box .fx-program-ready button { margin-left:auto; }
+}

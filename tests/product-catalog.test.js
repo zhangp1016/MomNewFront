@@ -17,6 +17,61 @@ function context(){
     d:{factory:{areaId:null},productCategories:nodes,products:[product],versions:[],productCatalog:{active:1}}};
 }
 
+test('产品库默认卡片，两种视图共用筛选、选中产品和分页布局',()=>{
+  const ctx=context(),{s}=ctx,c=s.catalog,layouts=[];
+  s.resourceCards=false;
+  s.id=product.id;
+  Object.assign(c,{category:'leaf',q:'短轴',selected:[product.id],result:{
+    total:1,page:1,size:20,items:[{...product,versions:[],cover:{jpeg:'cGhvdG8='}}]
+  }});
+  ctx.lists={product:(_,cards,id)=>{layouts.push([cards,id]);return '';}};
+  const before=productQuery(c);
+  for(const cards of [true,false,true]){
+    const html=renderCatalog(ctx);
+    assert.match(html,/role="group" aria-label="产品显示方式"/);
+    assert.deepEqual([...html.matchAll(/data-do="product-style" data-id="(\w+)" aria-pressed="(\w+)"/g)].map(m=>m.slice(1)),
+      [['cards',String(cards)],['table',String(!cards)]]);
+    assert.ok(html.includes(cards?'class="pc-cards"':'class="pc-rows"'));
+    assert.equal(html.includes('class="pc-facts"'),cards);
+    assert.equal(html.match(/class="pc-photo"/g)?.length,1);
+    assert.match(html,/data-id="1" data-selected="true"/);
+    assert.match(html,/data-pc-check="1"[^>]*checked/);
+    assert.equal(productQuery(c),before);
+    s.cards=!cards;
+  }
+  assert.deepEqual(layouts,[[true,'1'],[false,'1'],[true,'1']]);
+});
+
+test('产品卡保留图号和料号，分类去重，无封面时使用示意图',()=>{
+  const ctx=context();
+  ctx.s.catalog.result={total:1,page:1,size:10,items:[{...product,tags:['短轴','短轴类','车削'],versions:[]}]};
+  const html=renderCatalog(ctx);
+  assert.match(html,/>短轴 · 车削<\/span>/);
+  assert.match(html,/class="pc-part"/);
+  assert.match(html,/<dt>图号<\/dt><dd>Z-33<\/dd>/);
+  assert.match(html,/<dt>料号<\/dt><dd>KH-21<\/dd>/);
+  assert.match(html,/查看档案/);
+});
+
+test('产品档案和目录独立开关，切换产品不改变目录和筛选',()=>{
+  const ctx=context(),{s}=ctx,c=s.catalog;
+  Object.assign(c,{directory:'customer',customer:'甲厂',expanded:['root','sub']});
+  const query=productQuery(c);
+  for(const id of ['',product.id,'2','']){
+    s.id=id;
+    for(const collapsed of [false,true]){
+      c.collapsed=collapsed;
+      const html=renderCatalog(ctx);
+      assert.equal(html.includes('class="pc-directory"'),!collapsed);
+      assert.equal(html.includes('role="separator"'),!collapsed);
+      assert.ok(html.includes('data-do="pc-collapse" aria-expanded="'+!collapsed+'"'));
+      assert.ok(html.includes(collapsed?'展开目录':'收起目录'));
+      assert.ok(html.includes(collapsed?'data-dir="none"':'data-dir="customer"'));
+      assert.equal(productQuery(c),query);
+    }
+  }
+});
+
 test('catalog query omits client state and retains literal all and punctuation in user fields',()=>{
   const c={...catalogDefaults(),q:'  all ',customer:'A+B & C',category:'sub',tag:'all',selected:['private'],directoryQuery:'ignored'};
   assert.deepEqual(Object.fromEntries(new URLSearchParams(productQuery(c))),{

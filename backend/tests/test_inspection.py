@@ -31,6 +31,8 @@ async def test_independent_review_and_immutable_measurement_plan(site):
         tid = task["id"]
         await write(a, "task.act", id=tid, action="claim")
         await write(a, "task.report", id=tid, quantity=1)
+        assert (await workspace(a))["tasks"][0]["reviewConflict"] == "reported"
+        assert "reviewConflict" not in (await workspace(q))["tasks"][0]
         first = dict(id=tid, decision="accept", reason="首件按图")
         assert await write(a, "task.first", **first, expected=403) == "independent_inspection"
         assert await write(q, "task.first", **first, expected=422) == "missing_measurements"
@@ -67,6 +69,7 @@ async def test_independent_review_and_immutable_measurement_plan(site):
             await write(a, "batch.decide", id=bid, action="release", quantity=3, expected=403)
             == "independent_inspection"
         )
+        assert (await workspace(a))["orders"][0]["items"][0]["batches"][0]["reviewConflict"] == "reported"
         await write(q, "batch.decide", id=bid, action="release", quantity=3)
         lot = (await workspace(a))["orders"][0]["items"][0]["batches"][0]
         measures = [m for r in lot["records"] for m in r["measurements"]]

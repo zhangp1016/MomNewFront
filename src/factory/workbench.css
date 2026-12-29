@@ -56,11 +56,6 @@
 .fx .fx-field-board { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr)); gap:14px; padding:14px; border-radius:0 0 12px 12px; background:var(--panel-surface); border:1px solid var(--panel-rule); }
 .fx-field-board section { display:grid; gap:10px; align-content:start; }
 .fx .fx-field-board h2 { margin:3px 0; font-size:15px; }
-.fx .fx-task-card { display:grid; gap:8px; width:100%; border-radius:10px; border:1px solid var(--panel-rule); padding:13px; background:var(--panel-inset); color:var(--muted); font-size:13px; text-align:left; white-space:normal; overflow-wrap:anywhere; }
-.fx .fx-task-card:is(:hover,[aria-pressed=true]) { border-color:var(--icon-accent); background:var(--accent-soft); }
-.fx .fx-task-card strong,.fx .fx-task-card b { color:var(--text); font-size:14px; }
-.fx .fx-task-card progress { width:100%; }
-.fx .fx-task-card>.fx-tag { white-space:normal; justify-self:start; }
 .fx .fx-line b,.fx .fx-item small { overflow-wrap:anywhere; min-width:0; }
 .fx .fx-segment { max-width:100%; flex-wrap:wrap; }
 .fx .fx-segment button { white-space:nowrap; }

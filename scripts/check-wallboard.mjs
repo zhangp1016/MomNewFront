@@ -53,6 +53,9 @@ export async function checkWallboard({page,q,click,fill,edit,base,snap,secret,te
     assert(!JSON.stringify(projection).includes(field),field);
   await q('.wb-row').nth(6).waitFor();
   assert.equal(await q('.wb-source').innerText(),'模拟采集');
+  // A multi-resolution screenshot pass can outlast the test channel's freshness window.
+  // Assert the live percentage on the initial projection, before capturing the eight sizes.
+  assert.equal(await q('.wb-ring b').first().innerText(),'60%');
   await page.evaluate(()=>document.fonts.ready);
   const fits=async(w,h)=>{
     await page.setViewportSize({width:w,height:h});
@@ -71,7 +74,6 @@ export async function checkWallboard({page,q,click,fill,edit,base,snap,secret,te
   assert.ok((await q('.wb-timeline path').nth(1).getAttribute('d')).split('M').length>=3,'signal gap must break the line');
   assert(await q('.wb-track i.gray').count());
   assert(await q('.wb-track i.red').count());
-  assert.equal(await q('.wb-ring b').first().innerText(),'60%');
   assert.equal(await q('.wb-phases>div').count(),5);
   await q('.wb-series [data-wall=days]').click();
   assert.equal(await q('.wb-day').last().locator('small').innerText(),'今天');
@@ -86,12 +88,25 @@ export async function checkWallboard({page,q,click,fill,edit,base,snap,secret,te
   assert.match(await q('.wb-period b').innerText(),/00:00|08:00|16:00/);
   await q('.wb-period select').selectOption('day');
   await q('.wb-series [data-wall=stations]').click();
-  await q('[data-wall=issues-next]').click();
-  await q('.wb-issue').filter({hasText:'待接收'}).waitFor();
-  await q('[data-wall=issues-prev]').click();
+  // A signal expiring while the cursor moves can legitimately reset the list to
+  // the highest priority alert. Traverse one frozen set, then test live refresh.
   const pause=q('[data-wall=pause]');
   await pause.click();
   await q('.wb-status').filter({hasText:'已暂停'}).waitFor();
+  const issuePage=q('[data-wall-page=issues] span');
+  const [startPage,totalPages]=(await issuePage.innerText()).split(' / ').map(Number);
+  assert.ok(totalPages>=2&&startPage>0&&startPage<=totalPages);
+  let foundHandoff=false;
+  for(let offset=0;offset<totalPages;offset++){
+    const expected=(startPage-1+offset)%totalPages+1;
+    assert.equal(await issuePage.innerText(),expected+' / '+totalPages);
+    if(await q('.wb-issue').filter({hasText:'待接收'}).first().isVisible())foundHandoff=true;
+    await q('[data-wall=issues-next]').click();
+  }
+  assert.ok(foundHandoff,'handoff must appear on an issue page');
+  assert.equal(await issuePage.innerText(),startPage+' / '+totalPages);
+  await q('[data-wall=issues-prev]').click();
+  assert.equal(await issuePage.innerText(),(startPage===1?totalPages:startPage-1)+' / '+totalPages);
   const frame=await q('.wb-devices').innerText();
   await tick(2);
   await page.waitForResponse(r=>r.url().endsWith('/wallboard'));

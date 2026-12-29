@@ -73,8 +73,8 @@ export function kpis({stats:s,output},delivery){
   const last=output.at(-1);
   return metric('machine','有效采集',s.channels?n(s.valid)+'<em> / '+n(s.channels)+'</em>':'—','台',
     s.valid?'运行 '+n(s.running)+'　告警 '+n(s.alarms):s.channels?'无有效读数':'未接入采集',s.channels>s.valid?'amber':s.channels?'good':'muted')+
-    metric('play','执行中工序',n(s.active),'道','待开工 '+n(s.ready)+(s.first?'　首件待验 '+n(s.first):' 道'))+
-    metric('alert','暂停与待检',n(s.blocked+s.inspect),'道','暂停 '+n(s.blocked)+'　待检 '+n(s.inspect),s.blocked+s.inspect?'amber':'good')+
+    metric('play','执行中工序',n(s.active),'道','待开工 '+n(s.ready)+' 道')+
+    metric('alert','暂停与待检',n(s.blocked+s.inspect),'道','暂停 '+n(s.blocked)+'　待检 '+n(s.inspect)+(s.first?'（含首件 '+n(s.first)+'）':''),s.blocked+s.inspect?'amber':'good')+
     metric('process','待交接',n(s.transfers),'批','数量差异 '+n(s.disputes)+' 批',s.disputes?'red':'blue')+
     (delivery?metric('truck','未交付订单',n(delivery.open),'单','逾期 '+n(delivery.overdue)+'　今日到期 '+n(delivery.today),delivery.overdue?'red':'blue'):
       metric('chart','今日净报工',n(last.net),'件次','报工 '+n(last.reported)+'　冲减 '+n(last.corrected)));

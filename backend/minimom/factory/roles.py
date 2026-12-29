@@ -35,7 +35,14 @@ ROLES = {
         | STOCK
         | DOCS
         | ISSUE
-        | {"products.edit", "drawings.receive", "resources.edit", "assets.edit", "guard.configure"},
+        | {
+            "products.edit",
+            "drawings.receive",
+            "resources.edit",
+            "assets.edit",
+            "guard.configure",
+            "maintenance.record",
+        },
     ),
     "planner": (
         "计划员",
@@ -51,7 +58,15 @@ ROLES = {
         | ORDERS
         | TECH
         | STOCK
-        | {"guard.review", "guard.report", "orders.plan", "layout.edit", "documents.read", "tasks.assign"},
+        | {
+            "guard.review",
+            "guard.report",
+            "orders.plan",
+            "layout.edit",
+            "documents.read",
+            "tasks.assign",
+            "maintenance.record",
+        },
     ),
     "operator": (
         "操作工",

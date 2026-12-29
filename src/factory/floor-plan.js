@@ -1,10 +1,34 @@
 import {canInArea,fullArea} from './areas.js';
+import {manualStation,matchesType,profile} from './type-data.js';
 // The resource catalogue owns dimensions and appearance. Only references and poses are saved.
-export const deviceKind=kind=>['mill','lathe','drill','qc'].includes(kind);
+export const deviceKind=kind=>['mill','lathe','drill','qc','manual'].includes(kind);
 export const defaultRoom={width:24,depth:22,walls:['left','back','right'],markings:true};
-export const modelTypes={mill:'铣削与加工中心',lathe:'车床',drill:'立式钻床',qc:'检验工位',rack:'物料货架',cart:'周转料车',bench:'工具工作台'};
+export const modelTypes={mill:'铣削与加工中心',lathe:'车床',drill:'立式钻床',qc:'检验工位',manual:'人工作业工位',facility:'辅助设施',rack:'物料货架',cart:'周转料车',bench:'工具工作台'};
 export const roomPlan=(d,areaId)=>d.layouts?.find(p=>p.areaId===areaId);
 export const modelOf=(d,id)=>d.sceneModels?.find(m=>m.id===id);
+export const stationPose=(d,st)=>roomPlan(d,st.areaId)?.stations.find(p=>p.id===st.id);
+
+// Render a suggested silhouette inside the saved bay. Planning, collision checks and
+// planCommand always use the real modelId until an explicit appearance sync.
+export function displayModel(d,item){
+  const base=modelOf(d,item?.modelId);
+  const hint=d.stationPreviews?.[item?.stationId||item?.id];
+  if(!base||!hint||hint.baseId!==base.id||item.reserved||item.installAssetId||item.device===false)return base;
+  const preview=modelOf(d,hint.modelId);
+  return preview?{...preview,width:base.width,depth:base.depth,provisional:true,baseId:base.id}:base;
+}
+
+// The floor model still supplies a footprint when a station is vacant. The
+// workspace reports actual installation even for roles without ledger access.
+export function vacantStation(d,st,pose){
+  if(manualStation(st))return false;
+  if(st.machineInstalled!=null)return !st.machineInstalled;
+  // Older workspaces have only explicit reservations and the visible ledger.
+  if((pose??stationPose(d,st))?.reserved)return true;
+  return Array.isArray(d.resources)&&!d.resources.some(r=>r.type==='machine'&&
+    r.assets.some(a=>a.active&&a.stationId===st.id));
+}
+export const canMonitor=(d,st)=>!!st?.active&&st.type!=='manual'&&!vacantStation(d,st);
 export const canDesign=(ctx,id=ctx.sceneArea)=>canInArea(ctx,id,'layout.edit')&&fullArea(ctx.d,id)&&ctx.d.layouts?.length>0;
 
 // An unrelated task report can advance the factory revision mid-drag. Retry only
@@ -12,12 +36,17 @@ export const canDesign=(ctx,id=ctx.sceneArea)=>canInArea(ctx,id,'layout.edit')&&
 export function unchangedLayout(before,after,command){
   const area=command.areaId;
   const refs=new Set([...command.stations,...command.fixtures].map(i=>i.modelId));
+  const installs=command.stations.filter(p=>p.installAssetId);
+  const assets=new Set(installs.map(p=>p.installAssetId)),targets=new Set(installs.map(p=>p.id).filter(Boolean));
   const inputs=d=>{
     const layout=roomPlan(d,area);
     if(!layout)return null;
     const entities=d.stations.filter(s=>s.active&&s.areaId===area)
-      .map(s=>[s.id,s.type,s.name,s.code]).sort(([a],[b])=>a.localeCompare(b));
-    return JSON.stringify([layout.revision,layout.room,layout.stations,layout.fixtures,
+      .map(s=>[s.id,s.type,s.stationProfileId,s.name,s.code,s.machineInstalled]).sort(([a],[b])=>a.localeCompare(b));
+    const bindings=installs.length?(d.resources||[]).filter(r=>r.type==='machine').flatMap(r=>
+      r.assets.filter(a=>assets.has(a.id)||targets.has(a.stationId)).map(a=>
+        [r.id,r.active,r.stationType,r.equipmentTypeId,r.appearanceId,a.id,a.code,a.active,a.areaId,a.location,a.stationId,a.state,a.appearanceId])):[];
+    return JSON.stringify([layout.revision,layout.room,layout.stations,layout.fixtures,bindings,d.typeCatalog,
       d.areas.find(a=>a.id===area)?.active,entities,d.sceneModels.filter(m=>refs.has(m.id))]);
   };
   return !!roomPlan(after,area)&&inputs(before)===inputs(after);
@@ -32,7 +61,7 @@ export function buildPlan(d,areaId,snapshot=roomPlan(d,areaId)){
   const items=[...snapshot.stations.map(p=>{
     const st=known.get(p.id),model=models.get(p.modelId);
     if(!st||!model?.active||st.type!==model.type)throw Error('工位或展示模型已经变化，无法直接恢复此版本。');
-    return {...p,key:st.id,stationId:st.id,code:st.code,name:st.name,device:true};
+    return {...p,reserved:vacantStation(d,st,p),key:st.id,stationId:st.id,stationProfileId:st.stationProfileId,code:st.code,name:st.name,device:true};
   }),...snapshot.fixtures.map(f=>{
     if(!models.get(f.modelId)?.active)throw Error('此版本包含已停用的设施模型，请先在资源库启用。');
     return {...f,key:'f-'+f.id,device:false,placed:true};
@@ -44,7 +73,7 @@ export function buildPlan(d,areaId,snapshot=roomPlan(d,areaId)){
 export function restorePlan(d,areaId,snapshot){
   const current=roomPlan(d,areaId);
   const pinned=new Set((d.resources||[]).filter(r=>r.type==='machine').flatMap(r=>
-    r.assets.filter(a=>a.active&&a.stationId&&(a.appearanceId||r.appearanceId)).map(a=>a.stationId)));
+    r.assets.filter(a=>a.active&&a.stationId).map(a=>a.stationId)));
   const old=new Map(snapshot.stations.map(i=>[i.id,i]));
   let pending=0,skipped=old.size;
   const stations=current.stations.map(st=>{
@@ -53,7 +82,7 @@ export function restorePlan(d,areaId,snapshot){
       skipped--;
       const {id,modelId,placed,x,z,angle}=prev;
       if(!placed)return {...st,placed:false};
-      return {id,modelId:pinned.has(id)?st.modelId:modelId,placed,x,z,angle};
+      return {...st,id,modelId:pinned.has(id)||st.reserved?st.modelId:modelId,placed,x,z,angle};
     }
     pending++;
     return {...st,placed:false};
@@ -63,8 +92,9 @@ export function restorePlan(d,areaId,snapshot){
 
 export function sceneItems(d,plan,invalid=new Map()){
   return plan.items.filter(i=>i.placed).map(i=>{
-    const m=modelOf(d,i.modelId);
+    const m=displayModel(d,i);
     return {id:i.key,label:i.code||i.name,name:i.name,device:i.device,kind:m.type,type:m.type,
+      reserved:!!i.reserved,pending:!!i.installAssetId,
       modelId:m.id,modelWidth:m.width,modelDepth:m.depth,fileId:m.fileId,custom:m.custom,shape:m.shape,front:m.front,
       x:i.x,z:i.z,angle:i.angle,invalid:invalid.has(i.key)};
   });
@@ -74,6 +104,10 @@ export function planCommand(areaId,plan){
   const position=({modelId,x,z,angle})=>({modelId,x,z,angle});
   return {kind:'layout.save',areaId,room:plan.room,
     stations:plan.items.filter(i=>i.device).map(i=>({...position(i),placed:i.placed,
+      ...(i.installAssetId?{installAssetId:i.installAssetId}:i.reserved?{reserved:true}:{}),
+      ...(i.installAssetId&&i.confirmStationType?{confirmStationType:i.confirmStationType}:{}),
+      ...(i.installAssetId&&i.confirmEquipmentTypeId?{confirmEquipmentTypeId:i.confirmEquipmentTypeId}:{}),
+      ...(!i.stationId&&i.stationProfileId?{stationProfileId:i.stationProfileId}:{}),
       ...(i.stationId?{id:i.stationId}:{code:i.code.trim(),name:i.name.trim()})})),
     fixtures:plan.items.filter(i=>!i.device).map(i=>({...position(i),id:i.id,name:i.name.trim()}))};
 }
@@ -91,12 +125,28 @@ function touches(a,b){
 const outside=(b,room)=>Math.abs(b.x)+extent(b,1,0)>room.width/2+1e-7||
   Math.abs(b.z)+extent(b,0,1)>room.depth/2+1e-7;
 export function problems(d,plan){
-  const errors=new Map(),boxes=[],codes=new Set(d.stations.map(s=>s.code));
+  const errors=new Map(),boxes=[],codes=new Set(d.stations.map(s=>s.code)),assets=new Set();
   const set=(item,msg)=>{if(!errors.has(item.key))errors.set(item.key,msg);};
+  const conflict=(item,other)=>{
+    const name=other.code||other.name;
+    if(item.installAssetId&&other.device){
+      const type=modelOf(d,other.modelId).type;
+      if(other.installAssetId)return name+' 已有待安装设备 · 占地冲突';
+      if(d.typeCatalog&&item.equipmentTypeId){
+        if(!matchesType(d,item.equipmentTypeId,other))return name+' 与设备类型不匹配 · 占地冲突';
+      }else if(type!==modelOf(d,item.modelId).type)return name+' 为'+modelTypes[type]+'，类型不匹配 · 占地冲突';
+    }
+    return '与 '+name+' 占地冲突';
+  };
   for(const item of plan.items){
     const model=modelOf(d,item.modelId);
     if(!item.name.trim())set(item,'请填写名称');
     if(!model?.active){set(item,'请更换已停用的模型');continue;}
+    if(item.installAssetId){
+      if(!item.placed||assets.has(item.installAssetId))set(item,'请检查设备的摆放和重复安装');
+      if(d.typeCatalog&&!matchesType(d,item.equipmentTypeId,item))set(item,'设备与工位类型不匹配，请重新选择目标');
+      assets.add(item.installAssetId);
+    }
     if(!item.placed)continue;
     if(item.device&&!item.stationId){
       if(!item.code.trim())set(item,'请填写工位编号');
@@ -107,8 +157,8 @@ export function problems(d,plan){
     if(outside(b,plan.room))set(item,'超出车间边界');
     for(const other of boxes){
       if(!touches(b,other))continue;
-      set(item,'与 '+(other.code||other.name)+' 占地冲突');
-      set(other,'与 '+(item.code||item.name)+' 占地冲突');
+      set(item,conflict(item,other));
+      set(other,conflict(other,item));
     }
     boxes.push(b);
   }
@@ -123,9 +173,17 @@ export function freePosition(d,plan,item){
   const room=plan.room,m=modelOf(d,item.modelId);
   const b=box(item,m);
   const others=plan.items.filter(i=>i.placed&&i.key!==item.key).map(i=>box(i,modelOf(d,i.modelId)));
+  // The floor texture has a 4.4 m aisle in the default 24 m room. Prefer its sides
+  // for new machines, but keep the nearest valid position for crowded layouts.
+  const half=extent(b,1,0),side=room.width*(2.2/24)+half+.25;
+  const preferSide=item.installAssetId&&room.markings&&side+half<=room.width/2;
+  let fallback=null;
   const fits=(x,z)=>{
     const next={...b,x,z};
-    return !outside(next,room)&&!others.some(other=>touches(next,other));
+    if(outside(next,room)||others.some(other=>touches(next,other)))return false;
+    if(!preferSide||Math.abs(x)>=side)return true;
+    fallback??={x,z};
+    return false;
   };
   if(fits(item.x,item.z))return {x:item.x,z:item.z};
   // Try adjacent half-metre grid positions before moving to the other side of the room.
@@ -137,21 +195,24 @@ export function freePosition(d,plan,item){
       }
     }
   }
-  return null;
+  return fallback;
 }
 
-export function newElement(d,plan,model,uid,source,areaId=d.factory?.areaId){
+export function newElement(d,plan,model,uid,source,areaId=d.factory?.areaId,slot){
   const device=deviceKind(model.type);
+  const template=device&&(slot||profile(d,source?.stationProfileId||model.type));
   // Station codes are unique across the factory, even when the account sees only one workshop.
   const area=(d.factory?.multi||d.factory?.factoryWide===false)&&d.areas?.find(a=>a.id===areaId);
-  const prefix=(area?.code?area.code.slice(0,29)+'-':'')+({mill:'VMC',lathe:'CNC',drill:'DR',qc:'QC'}[model.type]||'');
-  const used=new Set([...d.stations,...plan.items].map(i=>i.code));
+  const suffix=template?.prefix||({mill:'VMC',lathe:'CNC',drill:'DR',qc:'QC',manual:'OP'}[model.type]||'');
+  const prefix=(area?.code?area.code.slice(0,33-suffix.length)+'-':'')+suffix;
+  const used=new Set([...d.stations,...plan.items].flatMap(i=>[i.code,i.newSlot?.code]));
   let n=1;
   while(device&&used.has(prefix+'-'+String(n).padStart(3,'0')))n++;
   const serial=plan.items.filter(i=>i.modelId===model.id).length+1;
   return {key:(device?'n-':'f-')+uid,id:uid,device,modelId:model.id,placed:true,
+    ...(template?{stationProfileId:template.id}:{}),
     code:device?prefix+'-'+String(n).padStart(3,'0'):undefined,
-    name:device?(source?.name||model.name):model.name+' '+serial,
+    name:device?(template?template.name+' '+String(n).padStart(3,'0'):source?.name||model.name):model.name+' '+serial,
     x:source?.x??0,z:source?.z??0,angle:source?.angle??0};
 }
 

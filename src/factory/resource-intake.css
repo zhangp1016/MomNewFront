@@ -1,0 +1,112 @@
+/* Only the resource forms use these wider panels and the number-mode switch. */
+.fx .fx-modal:has([data-intake]) { width:min(660px,95vw); }
+.fx .fx-modal:has([data-intake="rules"]) { width:min(780px,95vw); }
+.fx [data-intake] [hidden] { display:none; }
+[data-intake] .fx-fields { gap:15px 18px; min-height:0; padding:18px 24px 22px; }
+[data-intake] header>.ui-icon:first-child { width:24px; height:24px; }
+[data-intake] footer { flex-wrap:wrap; padding-inline:22px; }
+[data-intake] .ri-direct { margin-right:auto; order:-1; }
+[data-intake] .fx-fields>*,.ri-supplement>div>*,.ri-rule>* { min-width:0; }
+.ri-intro,.ri-summary,.ri-receipt,.ri-picker>div:first-child,.ri-results>div { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.ri-intro,.ri-hint,.ri-identity,.ri-summary small,.ri-supplement small,.ri-rules small,.ri-results small,.ri-type small,.ri-location-hint small,.ri-summary strong.ri-pending { color:var(--muted); }
+.ri-intro { font-size:13px; }
+.ri-legend { flex-shrink:0; }
+.ri-legend i { font-style:normal; color:var(--status-danger-text); }
+[data-intake] .fx-field:has(:required:not(:disabled))>span::after,.ri-number:has(input[name=code]:required)>label::after { content:' *'; color:var(--status-danger-text); }
+.ri-number { display:grid; grid-template-columns:1fr auto; align-items:center; gap:5px; }
+.ri-number label { color:var(--text-label); }
+.fx .ri-number button { padding:0; min-height:22px; }
+.ri-number :is(input,small,.ri-auto) { grid-column:1/-1; }
+.fx [data-intake] :is(.ri-number input,.ri-rule input,.ri-rule select,.ri-picker input) {
+  background:var(--input-bg); border:1px solid var(--field-border); color:var(--text); border-radius:8px;
+  padding:8px 11px; min-height:40px; min-width:0; width:100%; font:inherit;
+}
+.fx [data-intake] input:read-only,.ri-auto { color:var(--text-label); background:var(--panel-inset); }
+.ri-auto { display:flex; gap:8px; align-items:center; padding:9px 12px; min-height:40px; border-radius:8px; overflow-wrap:anywhere; }
+.ri-auto .ui-icon { color:var(--icon-accent); flex:none; }
+.fx [data-intake] :is(input,select):focus-visible { outline:2px solid var(--icon-accent); outline-offset:1px; }
+.fx [data-intake] :is(input[name=code],.ri-rule input):invalid:not(:placeholder-shown) { border-color:var(--status-danger-text); }
+.ri-number small,.fx [data-prefix-error] { color:var(--status-danger-text); }
+.ri-hint { margin-top:-5px; }
+.ri-identity,.ri-summary,.ri-picker,.ri-matches { border-radius:10px; background:var(--panel-inset); padding:12px 14px; }
+.ri-summary { justify-content:flex-start; background:var(--accent-soft); }
+.ri-summary .ui-icon { flex-shrink:0; width:22px; height:22px; color:var(--icon-accent); }
+.ri-summary>div { min-width:0; }
+.ri-summary strong { margin-left:auto; color:var(--status-ok-text); font-size:13px; flex-shrink:0; }
+.ri-summary b { font-size:15px; }
+.ri-summary small,.ri-results small { margin-top:2px; }
+.ri-picker { display:grid; gap:10px; }
+.ri-results { overflow:auto; max-height:210px; scrollbar-width:thin; }
+.ri-results>div { padding-block:7px; }
+.ri-results>div+div { border-top:1px solid var(--panel-rule); }
+.ri-results>div>:last-child { flex-shrink:0; }
+.ri-supplement,.ri-station,.ri-destination { border-top:1px solid var(--panel-rule); padding-top:12px; }
+.ri-station>.fx-check { padding:0; background:none; margin:0 0 6px; cursor:pointer; font-weight:600; }
+.ri-station [data-station-fields] { display:grid; gap:10px; margin-top:6px; }
+.ri-station small { color:var(--muted); }
+.ri-supplement summary { cursor:pointer; font-weight:600; color:var(--text-label); padding-block:2px; }
+.ri-supplement summary small { display:inline; font-weight:400; margin-left:8px; }
+.ri-supplement>div { display:grid; grid-template-columns:1fr 1.7fr; gap:14px; margin-top:10px; }
+.ri-type,.ri-install,.ri-destination { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.ri-type { gap:5px; }
+.ri-type>div,.ri-locked,.ri-location-hint { display:flex; gap:4px 10px; flex-wrap:wrap; align-items:center; }
+.fx :is(.ri-type,.ri-location-hint) .ui-link { padding:0; min-height:22px; font-size:13px; }
+.fx .ri-location-hint [data-reuse-point] { white-space:normal; text-align:left; overflow-wrap:anywhere; }
+.ri-locked { font-size:14px; margin-bottom:-4px; color:var(--text-label); }
+.ri-locked b { color:var(--text); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ri-modes { display:flex; gap:4px; padding:4px; background:var(--panel-inset); border-radius:10px; }
+.fx .ri-modes button { flex:1; display:flex; align-items:center; justify-content:center; gap:7px; min-height:35px;
+  border-radius:7px; border:1px solid transparent; background:none; padding:5px; color:var(--text-label); font-weight:600; cursor:pointer; }
+.fx .ri-modes button:enabled:hover { color:var(--icon-accent); }
+.fx .ri-modes button[aria-pressed=true] { color:var(--icon-accent); background:var(--panel-surface); border-color:var(--panel-rule); box-shadow:0 1px 4px #16274910; }
+.fx .ri-modes button:disabled { opacity:.55; cursor:not-allowed; }
+.ri-dest-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px; }
+.ri-dest-pair .fx-field,.ri-type .fx-field { min-width:0; }
+.ri-destination [data-retire] small { display:block; margin-top:6px; color:var(--muted); }
+.ri-location-hint [data-error=true] { color:var(--status-danger-text); }
+.ri-location-hint [data-warning=true] { color:var(--status-warn-text); }
+.ri-install:empty,.ri-route:empty { display:none; }
+.ri-route { background:var(--accent-soft); border-radius:9px; padding:11px 14px; font-size:13px; }
+.ri-route>div { display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px; align-items:baseline; line-height:20px; }
+.ri-route span { display:flex; align-items:center; gap:9px; color:var(--text-label); min-width:69px; position:relative; }
+.ri-route span::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--muted); }
+.ri-route b { overflow-wrap:anywhere; font-weight:550; }
+.ri-route>div+div { margin-top:7px; }
+.ri-route>div+div span::after { content:""; position:absolute; bottom:17px; left:3px; width:2px; height:13px; background:var(--field-border); }
+.ri-route>div:last-child span::before { background:var(--icon-accent); }
+.ri-route>div+div b { color:var(--icon-accent); }
+.ri-install .rs-binding small:first-child { margin-top:0; }
+.ri-receipt { gap:5px; padding:7px 9px; background:var(--panel-surface); border-radius:8px; flex-wrap:wrap; }
+.ri-receipt span { display:flex; align-items:center; gap:4px; font-size:13px; color:var(--status-ok-text); }
+.ri-receipt .ui-icon { flex:none; }
+.ri-rule { display:grid; grid-template-columns:1.45fr 1.2fr .86fr 1.1fr 1.45fr; gap:12px; padding-block:7px; align-items:center; }
+.ri-rules p { color:var(--text-label); margin-bottom:12px; }
+.ri-rule.ri-head { font-size:13px; color:var(--muted); border-bottom:1px solid var(--panel-rule); }
+.ri-rule output { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; color:var(--icon-accent); }
+.fx .ri-rule b { font-weight:550; }
+.fx [data-intake] .ri-rule :is(input,select) { min-height:36px; padding:6px 8px; }
+.ri-rules small:not(:empty) { margin-top:8px; }
+@media(max-width:730px){
+  .ri-rule { grid-template-columns:minmax(0,1fr) minmax(75px,.7fr) minmax(96px,.9fr); gap:6px; padding:10px 0; border-top:1px solid var(--panel-rule); }
+  .ri-rule.ri-head { display:none; }
+  .ri-rule b { grid-column:1/3; }
+  .ri-rule output { grid-column:3; grid-row:1; text-align:right; font-size:13px; }
+  .ri-rule input { grid-column:1; }
+  [data-intake] .fx-fields { padding:14px 16px; gap:13px; }
+  [data-intake] footer { gap:8px; padding:11px 14px; }
+  .fx [data-intake] footer :is(.ui-primary,.ui-secondary) { padding-inline:10px; }
+}
+@media(max-width:560px){
+  [data-intake] .fx-fields,.ri-supplement>div,.ri-dest-pair { grid-template-columns:minmax(0,1fr); }
+  .fx .ri-modes button { padding-inline:2px; gap:3px; font-size:13px; }
+  .ri-modes:has(>:nth-child(3)) .ui-icon { display:none; }
+  .ri-route { padding-inline:10px; }
+  .ri-route>div { gap:4px; }
+  .ri-intro { align-items:baseline; }
+  [data-intake] .ri-direct { flex-basis:100%; justify-content:flex-start; }
+  [data-intake] footer { gap:6px; }
+  .fx [data-intake] footer :is(.ui-primary,.ui-secondary) { padding-inline:8px; font-size:13px; }
+  .ri-summary { gap:8px; padding:10px; }
+  .ri-summary .ui-icon { display:none; }
+  .ri-supplement summary small { margin-left:4px; }
+}

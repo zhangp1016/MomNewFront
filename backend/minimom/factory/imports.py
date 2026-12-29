@@ -13,16 +13,29 @@ from ..identity.api import Principal
 from .context import Action, Job
 from .engineering import SaveProduct
 from .fields import ensure
+from .installation_types import catalog
 from .production import CreateOrder, Item
 from .read import begin
 from .resources import SaveAsset, SaveResource
 from .tables import Asset, Order, Product, ProductCategory, Resource, Version
 
 router = APIRouter(prefix=API + "/workshops/{workshop_id}", tags=["factory"])
+LEGACY_RESOURCES = ["规格编号", "规格名称", "类别", "单位", "实物编号", "数量", "存放位置", "来源"]
 COLUMNS = {
     "orders": ["订单编号", "客户", "客户单号", "交期", "产品编号", "数量", "备注"],
     "products": ["产品编号", "产品名称", "图号", "材料", "客户", "分类"],
-    "resources": ["规格编号", "规格名称", "类别", "单位", "实物编号", "数量", "存放位置", "来源"],
+    "resources": [
+        "规格编号",
+        "规格名称",
+        "类别",
+        "单位",
+        "实物编号或批次号",
+        "数量",
+        "存放位置",
+        "来源",
+        "管理方式",
+        "设备类型",
+    ],
 }
 TYPES = {
     "制造设备": "machine",
@@ -31,6 +44,7 @@ TYPES = {
     "刀具与刀柄": "toolAssembly",
     "检测与量具": "gauge",
 }
+STATION_TYPES = {"铣削与加工中心": "mill", "车床": "lathe", "立式钻床": "drill", "人工检验工位": "qc"}
 
 
 async def prepare_orders(job, rows):
@@ -136,7 +150,16 @@ class ImportRows(Action):
             rows = [[v.strip() for v in row] for row in reader if any(v.strip() for v in row)]
         except csv.Error:
             ensure(False, "csv_format", 422)
-        ensure(rows and rows[0] == COLUMNS[self.target], "csv_format", 422)
+        legacy = self.target == "resources" and rows and rows[0] == LEGACY_RESOURCES
+        prior_mode = self.target == "resources" and rows and rows[0] == COLUMNS["resources"][:-1]
+        prior_types = (
+            self.target == "resources" and rows and rows[0] == [*COLUMNS["resources"][:-1], "适用工位类型"]
+        )
+        ensure(
+            rows and (legacy or prior_mode or prior_types or rows[0] == COLUMNS[self.target]),
+            "csv_format",
+            422,
+        )
         ensure(2 <= len(rows) <= 101, "csv_rows", 422)
         if self.target == "orders":
             return await prepare_orders(job, rows[1:])
@@ -156,8 +179,18 @@ class ImportRows(Action):
             ):
                 categories.setdefault(row.name, []).append(row.id)
         else:
+            equipment = {e["name"]: e for e in (await catalog(job))["equipment"] if e["active"]}
             specs = {
-                r.code: (r.name, r.kind, r.unit, r.active, r.consumable, r.id)
+                r.code: (
+                    r.name,
+                    r.kind,
+                    r.unit,
+                    r.active,
+                    r.consumable,
+                    r.station_kind,
+                    r.equipment_type_id or r.station_kind,
+                    r.id,
+                )
                 for r in await job.db.scalars(
                     select(Resource).where(
                         Resource.workshop_id == job.shop, Resource.code.in_([r[0] for r in rows[1:]])
@@ -173,7 +206,7 @@ class ImportRows(Action):
                 "problem": "",
             }
             checks.append(item)
-            if len(row) != len(COLUMNS[self.target]) or any(not v for v in (row[:5] if products else row)):
+            if len(row) != len(rows[0]) or any(not v for v in (row[:5] if products else row[:9])):
                 item["problem"] = "列数或必填项不正确"
                 continue
             if row[col] in seen:
@@ -199,22 +232,67 @@ class ImportRows(Action):
                         )
                     )
                 else:
-                    code, name, kind, unit, asset, qty, location, source = row
+                    code, name, kind, unit, asset, qty, location, source = row[:8]
                     if kind not in TYPES or not qty.isascii() or not qty.isdecimal() or len(qty) > 8:
                         item["problem"] = "类别或数量格式有误"
                         continue
-                    spec = SaveResource(
-                        kind="resource.save", code=code, name=name, type=TYPES[kind], unit=unit
-                    )
-                    expected = (name, spec.type, unit, True)
                     prior = specs.get(code)
-                    if prior and prior[:4] != expected:
-                        item["problem"] = "同规格的名称、类别、单位或启用状态不一致"
+                    # Eight-column files inherit the original spec's mode. New tools in
+                    # those files have always been individually tracked.
+                    consumable = bool(prior and prior[4])
+                    if not legacy:
+                        mode = row[8]
+                        consumable = TYPES[kind] == "toolAssembly" and mode == "按批次扣减"
+                        batch = TYPES[kind] == "material" or consumable
+                        if mode != ("按批次扣减" if batch else "逐件追溯"):
+                            item["problem"] = "管理方式与类别不符，请核对逐件追溯或按批次扣减"
+                            continue
+                    station_type = prior[5] if prior else None
+                    equipment_type = prior[6] if prior else None
+                    if not legacy and not prior_mode:
+                        if TYPES[kind] == "machine" and prior_types:
+                            station_type = STATION_TYPES.get(row[9])
+                            if not station_type:
+                                item["problem"] = (
+                                    "请选择适用工位类型，填写铣削与加工中心、车床、立式钻床或人工检验工位"
+                                )
+                                continue
+                            equipment_type = equipment_type or station_type
+                        elif TYPES[kind] == "machine":
+                            entry = equipment.get(row[9])
+                            if not entry:
+                                item["problem"] = "请填写已启用的设备类型名称，可在「类型与匹配」中查看"
+                                continue
+                            station_type, equipment_type = entry["family"], entry["id"]
+                        elif row[9]:
+                            item["problem"] = "只有制造设备可填写设备类型"
+                            continue
+                    elif TYPES[kind] == "machine" and not station_type:
+                        item["warning"] = "旧模板仅登记暂存，安装前须补充适用工位类型"
+                    spec = SaveResource(
+                        kind="resource.save",
+                        code=code,
+                        name=name,
+                        type=TYPES[kind],
+                        unit=unit,
+                        consumable=consumable,
+                        **({"stationType": station_type} if station_type else {}),
+                        **(
+                            {"equipmentTypeId": equipment_type}
+                            if equipment_type and not (legacy or prior_mode or prior_types)
+                            else {}
+                        ),
+                    )
+                    expected = (name, spec.type, unit, True, consumable, station_type, equipment_type)
+                    if prior and prior[:-1] != expected:
+                        item["problem"] = (
+                            "同规格的名称、类别、单位、启用状态、管理方式或适用工位类型不一致，请先核对规格"
+                        )
                         continue
                     if prior is None:
-                        specs[code] = (*expected, False, None)
+                        specs[code] = (*expected, None)
                         commands.append(spec)
-                    if int(qty) != 1 and spec.type != "material" and not specs[code][4]:
+                    if int(qty) != 1 and spec.type != "material" and not consumable:
                         item["problem"] = "逐件管理实物的数量必须为 1"
                         continue
                     commands.append(

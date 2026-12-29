@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自适应进给时延试算 · MiniMOM</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f6;color:#173541;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1090px;margin:auto;padding:40px 24px}
+header{border-top:4px solid #087774;padding-top:16px}
+small,footer,p{color:#486471}
+h1{font-size:clamp(25px,4vw,36px);margin:4px 0}
+h2{font-size:18px;margin:0 0 16px}
+p{margin:6px 0 18px}
+article{display:grid;grid-template-columns:1fr 1.12fr;gap:20px;align-items:start}
+section,form{padding:24px;background:white;border:1px solid #d3dfe2;border-radius:14px}
+label{display:grid;grid-template-columns:1fr 100px 58px;align-items:center;gap:8px;margin:10px 0}
+input,button{font:inherit;color:inherit;background:white;border:1px solid #a6bdc4;border-radius:7px;padding:6px 10px}
+input{min-width:0;text-align:right;width:100%}
+input:invalid{border-color:#b85118}
+button{font-size:14px;cursor:pointer}
+button:hover{background:#e5f6f4}
+button:focus-visible,input:focus-visible{outline:3px solid #47bdb6}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 8px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+strong{display:block;font-size:clamp(22px,3vw,30px);letter-spacing:-.6px;overflow-wrap:anywhere}
+.track{display:flex;background:#edf2f4;height:18px;border-radius:4px;overflow:hidden;margin:5px 0 14px}
+.track i{background:#35638a}
+.track i:first-child{background:#0c8179}
+.track i:last-child{background:#d08134}
+#window{background:#354b5b}
+dt,dd{margin:0;padding:6px 0;border-bottom:1px solid #e2ebed}
+dl{display:grid;grid-template-columns:1fr auto}
+dd{text-align:right}
+dt i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:8px}
+#verdict{background:#e7f6f3;color:#10544e;border-radius:8px;padding:13px 15px}
+#verdict.warn{background:#fff0de;color:#883909}
+footer{font-size:14px;margin-top:18px}
+@media(max-width:800px){article{grid-template-columns:1fr}main{padding:22px 12px}section,form{padding:16px}label{grid-template-columns:1fr 84px 52px;font-size:14px}}
+</style>
+<main>
+<header>
+<small>MiniMOM　/　加工监护　/　离线工程试算</small>
+<h1>进给开始下降前，刀具会走多远？</h1>
+<p>用允许行程反推响应期限，再检查采样和执行会占用多少时间。初始值均为假设，页面不连接机床。</p>
+</header>
+<article>
+<form id="params">
+<h2>工况与时间预算</h2>
+<label>变化前实际进给<input id="feed" required type="number" min="0.001" max="1000000" step="any" value="3000"><small>mm/min</small></label>
+<label>允许继续前进<input id="distance" required type="number" min="0.001" max="100000" step="any" value="5"><small>mm</small></label>
+<label>有效新样本间隔<input id="period" required type="number" min="0.001" max="60000" step="any" value="10"><small>ms</small></label>
+<label>连续判定点数<input id="count" required type="number" min="1" max="10000" step="1" value="3"><small>点</small></label>
+<label>滤波、传输和计算<input id="processing" required type="number" min="0" max="60000" step="any" value="12"><small>ms</small></label>
+<label>发出请求至实际开始降速<input id="actuation" required type="number" min="0" max="60000" step="any" value="28"><small>ms</small></label>
+<label>测量误差与预留余量<input id="reserve" required type="number" min="0" max="60000" step="any" value="10"><small>ms</small></label>
+<nav aria-label="切换样本间隔">
+<button type="button" data-ms="10">10 ms</button>
+<button type="button" data-ms="100">100 ms</button>
+<button type="button" data-ms="250">250 ms</button>
+<button type="button" data-ms="1000">1 s</button>
+<button type="reset">重置全部</button>
+</nav>
+<small>前四个按钮仅替换采样间隔。单点响应可把判定点数改为 1。其余时间需按同一工况填写，不要把未知时延当作零。</small>
+</form>
+<section aria-live="polite">
+<h2>按较晚采到首点的情况估算</h2>
+<div id="result">
+<div class="stats">
+<div>工艺允许时间<strong id="limit"></strong></div>
+<div>降速前匀速行程<strong id="travel"></strong></div>
+</div>
+<dl>
+<dt><i style="background:#0c8179"></i>采样与判定等待</dt><dd id="sampling"></dd>
+<dt><i style="background:#35638a"></i>处理与执行</dt><dd id="other"></dd>
+<dt><i style="background:#d08134"></i>预留余量</dt><dd id="margin"></dd>
+</dl>
+<small>工艺允许时间</small>
+<div class="track"><i id="window"></i></div>
+<small id="total"></small>
+<div class="track"><i id="b1"></i><i id="b2"></i><i id="b3"></i></div>
+<p id="range"></p>
+</div>
+<div id="verdict"></div>
+</section>
+</article>
+<footer>
+<b>计算口径</b>　允许时间（ms）＝允许行程（mm）× 60,000 ÷ 进给（mm/min）。假定变化持续、等间隔采样、无丢样，N 点判定要等约 (N−1)T 至 NT。降速前行程按较晚响应计算，不含人为预留余量。条形图使用相同比例尺。<br>
+<b>适用边界</b>　仅做方案初筛。网络抖动、短暂漏检、滤波重叠及降速后的运动另行核实。结果无法证明控制稳定性、安全性或实际停止距离。
+</footer>
+</main>
+<script>
+const el = id => document.getElementById(id)
+const form = el('params')
+const fmt = n => n !== 0 && Math.abs(n) < 0.001 ? '<0.001' :
+  n.toLocaleString('zh-CN', {maximumFractionDigits: 3})
+const ms = n => fmt(n) + ' ms'
+function estimate(feed, distance, period, count, processing, actuation, reserve) {
+  const limit = distance * 60000 / feed
+  const sampling = period * count
+  const other = processing + actuation
+  const late = sampling + other
+  const total = late + reserve
+  return {limit, sampling, other, late, early: (count-1)*period + other,
+    total, spare: limit-total, travel: late*feed/60000}
+}
+function render() {
+  const valid = form.checkValidity()
+  el('result').hidden = !valid
+  const verdict = el('verdict')
+  if (!valid) {
+    verdict.className = 'warn'
+    verdict.textContent = '请补全有效数值。进给、行程和周期须为正数，判定点数须为正整数，其余时间不得为负。'
+    return
+  }
+  const values = ['feed','distance','period','count','processing','actuation','reserve']
+    .map(id => el(id).valueAsNumber)
+  const {limit, sampling, other, late, early, total, spare, travel} = estimate(...values)
+  const reserve = values[6]
+  el('limit').textContent = ms(limit)
+  el('travel').textContent = fmt(travel) + ' mm'
+  el('sampling').textContent = ms(sampling)
+  el('other').textContent = ms(other)
+  el('margin').textContent = ms(reserve)
+  el('total').textContent = '含余量的时间需求　' + ms(total)
+  el('range').textContent = '预计开始降速需 ' + ms(early) + ' 至 ' + ms(late) + '，未计预留余量。'
+  const scale = Math.max(total, limit)
+  for (const [id, time] of Object.entries({window:limit,b1:sampling,b2:other,b3:reserve})) {
+    el(id).style.width = (100*time/scale) + '%'
+  }
+  verdict.className = spare <= 0 ? 'warn' : ''
+  verdict.textContent = spare > 0 ? '预算剩余 ' + ms(spare) + '。仍需用现场同步波形验证。' :
+    spare < 0 ? '超出预算 ' + ms(-spare) + '。请核实采样来源与本地执行路径。' :
+    '时间预算刚好用完，没有额外余量。'
+}
+form.addEventListener('input', render)
+form.addEventListener('submit', e => e.preventDefault())
+form.addEventListener('reset', () => setTimeout(render, 0))
+for (const button of form.querySelectorAll('[data-ms]')) {
+  button.addEventListener('click', () => { el('period').value = button.dataset.ms; render() })
+}
+render()
+</script>
+</html>

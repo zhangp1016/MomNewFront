@@ -1,6 +1,8 @@
 import {signalOf,currentSample} from './measurements.js';
 import {lookup} from './ui.js';
-import {modelOf,roomPlan} from './floor-plan.js';
+import {displayModel,stationPose,vacantStation} from './floor-plan.js';
+import {manualStation} from './type-data.js';
+import {firstLabel,firstPending} from './first-article.js';
 import {taskStates} from '../services/contracts.js';
 
 // A model describes appearance. Only an active resource asset identifies a physical machine.
@@ -18,7 +20,10 @@ const priority={running:0,blocked:1,pendingInspection:2,ready:3,queued:4,waiting
 export const stateOf=t=>t?.technicalHold&&t.state!=='completed'?'blocked':t?.state;
 // The workspace returns task records in descending revision order.
 export const pauseReason=t=>t?.technicalHold&&t?.state!=='completed'?'批次处于技术暂停，需确认换版影响。':t?.state==='blocked'?t.records?.find(r=>r.kind==='block')?.note:'';
-export const workStatus=t=>t?.technicalHold&&t?.state!=='completed'?'技术暂停':t?.state==='blocked'?'已暂停':taskStates[t?.state];
+// Station occupation still uses the stored state. Display totals use one exclusive bucket.
+export const workBucket=t=>stateOf(t)==='running'&&firstPending(t)?'pendingInspection':stateOf(t);
+export const workStatus=t=>t?.technicalHold&&t?.state!=='completed'?'技术暂停':t?.state==='blocked'?'已暂停':
+  t?.state==='running'&&firstLabel(t)||taskStates[t?.state];
 export function stationWork(d,id){
   return (d.tasks||[]).filter(t=>t.stationId===id&&t.state!=='completed')
     .sort((a,b)=>(priority[a.state]??9)-(priority[b.state]??9));
@@ -47,15 +52,16 @@ export function stationInfo({d,can},station,taskId){
   const transfer=task&&d.transfers?.find(x=>x.targetTaskId===task.id&&x.state!=='received');
   const allowed=!!task&&can('orders.detail');
   const order=allowed&&relatedOrder(d,task.orderId);
-  const pose=roomPlan(d,station.areaId)?.stations.find(i=>i.id===station.id);
-  const model=pose&&modelOf(d,pose.modelId);
-  const {asset,spec}=can('resources.read')?binding(d,station.id):{};
-  const manual=station.type==='qc';
+  const pose=stationPose(d,station);
+  const vacant=vacantStation(d,station,pose);
+  const model=pose&&!vacant&&station.type!=='manual'?displayModel(d,pose):undefined;
+  const {asset,spec}=!vacant&&can('resources.read')?binding(d,station.id):{};
+  const manual=manualStation(station);
   const stage=transfer&&!task.technicalHold?({pending:'待转出',transit:'待接收',discrepancy:'数量差异'})[transfer.state]:
     workStatus(task);
-  const issues=work.filter(t=>t.technicalHold||['blocked','pendingInspection'].includes(t.state));
-  const observations=signalOf(d,station.id);
-  const channel=d.channels?.find(c=>c.stationId===station.id);
-  return {station,manual,asset,spec,pose,model,work,past,task,order,stage,transfer,issues,missing,occupied,
-    observations,channel,statistics:d.statistics,sample:currentSample(d,station)};
+  const issues=work.filter(t=>['blocked','pendingInspection'].includes(workBucket(t)));
+  const observations=vacant||manual?undefined:signalOf(d,station.id);
+  const channel=vacant||manual?undefined:d.channels?.find(c=>c.stationId===station.id);
+  return {station,manual,vacant,asset,spec,pose,model,work,past,task,order,stage,transfer,issues,missing,occupied,
+    observations,channel,statistics:d.statistics,sample:vacant||manual?undefined:currentSample(d,station)};
 }

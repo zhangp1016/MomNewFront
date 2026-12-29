@@ -46,13 +46,13 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
     const next=main.querySelector(selector);
     if(cursor&&next){next.focus({preventScroll:true});next.setSelectionRange(...cursor);}
   }
-  // Both the list and directory are independently scrollable on desktop. The
-  // product drawer and full technical record temporarily remove one or both.
+  // Both panes scroll independently. Keep the tree position across manual
+  // collapse, full records and changes in the height of the catalog header.
   function preserve(c){
     if(c!==catalog)position={};
     if(!painted||painted.c!==c)return;
     const tree=main.querySelector('.pc-tree'),results=main.querySelector('.pc-results');
-    if(tree?.clientHeight)position.tree={key:painted.directory,top:tree.scrollTop};
+    if(tree?.clientHeight&&tree.scrollTop!==painted.treeTop)position[painted.directory]=tree.scrollTop;
     if(results?.querySelector('.pc-rows,.pc-cards')&&
       (painted.applied!==results.scrollTop||painted.outer!==main.scrollTop)){
       const y=results.getBoundingClientRect().top;
@@ -63,10 +63,12 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
   }
   function restore(){
     const {s}=ctx(),c=s.catalog;
-    if(s.view!=='products'||s.full){painted=null;return;}
     painted={c,query,directory:c.directory};
     const tree=main.querySelector('.pc-tree'),results=main.querySelector('.pc-results');
-    if(tree&&position.tree?.key===c.directory)tree.scrollTop=position.tree.top;
+    if(tree){
+      tree.scrollTop=position[c.directory]||0;
+      painted.treeTop=tree.scrollTop;
+    }
     if(results&&!c.loading&&position.list?.key===query){
       const {top,outer,id,offset}=position.list;
       const anchor=id&&[...results.querySelectorAll('tbody tr,article')].find(el=>el.dataset.id===id);
@@ -132,6 +134,7 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
   function sync(){
     const context=ctx(),{d,s}=context,c=s.catalog;
     if(painted)preserve(c);
+    painted=null;
     if(recentOpen&&(s.view!=='products'||c.view!=='recent')){
       mark(context.p,recentOpen,'open').catch(auth);
       recentOpen='';
@@ -150,7 +153,16 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
     }
     if(!s.full){
       const key=productQuery(c);
-      if(query!==key)list(context,key);
+      if(query!==key){
+        // Switching views or measuring the card grid can change only the page
+        // size. Keep a complete, current result visible if it still fits.
+        const r=c.result;
+        if(r&&!c.loading&&!c.error&&r.revision===d.revision&&c.page===1&&r.page===1&&
+          r.total===r.items.length&&r.total<=c.size&&query===productQuery({...c,size:r.size})){
+          query=key;
+          c.result={...r,size:c.size};
+        }else list(context,key);
+      }
     }else if(listing)stopList();
     const key=s.full==='approval'?'approval':(!s.full||s.full==='product')&&s.id?'product-'+s.id:'';
     if(!key){stopDetail();lastOpen='';c.detailError='';}
@@ -221,7 +233,7 @@ export function createProductBrowser({ctx,main,render,handle,toast,showForm}){
       const {s,d}=ctx(),tree=main.querySelector('.pc-tree');
       s.catalog.directoryQuery=e.target.value;
       tree.innerHTML=directoryRows(s.catalog,categoryPaths(d.productCategories));
-      tree.scrollTop=0;
+      position[s.catalog.directory]=tree.scrollTop=0;
       return;
     }
     if(!e.target.matches('[data-pc-query]'))return;

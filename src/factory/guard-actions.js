@@ -1,3 +1,4 @@
+import {newUuid} from './uuid.js';
 import {request,sitePath} from './api.js';
 import {draftFor,guardState,sameRule,templates} from './guard-policy.js';
 import {adaptivePlots,rulePlot} from './guard-chart.js';
@@ -53,7 +54,7 @@ export async function guardAction(ctx,el,{render,toast,feed}){
   const key=state.key;
   const open=tab=>{state.tab=tab;state.confirm=null;s.monitor.view='analysis';};
   const submit=async(command,notice,done)=>{
-    const body={stationId:s.id,channelId:state.channel,revision:guard.revision,nonce:crypto.randomUUID(),command};
+    const body={stationId:s.id,channelId:state.channel,revision:guard.revision,nonce:newUuid(),command};
     feed.stop();
     try{
       const result=await request(sitePath(p)+'/device-guard',{method:'POST',person:p,body});

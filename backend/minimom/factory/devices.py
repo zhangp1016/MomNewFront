@@ -39,7 +39,10 @@ class OpenChannel(Action):
     async def execute(self, job: Job):
         station = await job.station(self.stationId)
         machine = await installed(job.db, station)
-        ensure(station.kind != "qc" and machine and machine.id == self.assetId, "machine_required")
+        ensure(
+            station.kind not in ("qc", "manual") and machine and machine.id == self.assetId,
+            "machine_required",
+        )
         exists = await job.db.scalar(
             select(MachineChannel.id).where(
                 MachineChannel.workshop_id == job.shop, MachineChannel.active_station == station.id
@@ -150,7 +153,20 @@ async def ingest(
         )
         ensure(bound, "channel_denied", 401)
         samples = ordered(data.samples)
-        if request.app.state.settings.environment == "production":
+        environment = request.app.state.settings.environment
+        mapping = (channel.last_sample or {}).get("mapping") or ""
+        if environment == "lan_trial" and (request.state.trial_simulator or mapping.startswith("sim-")):
+            # Only resume an existing simulated binding, with its exact commissioned point map.
+            # A trial key cannot submit field data or be used through the public browser port.
+            ensure(
+                request.state.trial_simulator
+                and channel.source.startswith("模拟采集")
+                and mapping.startswith("sim-")
+                and all(row.get("mapping") == mapping for row in samples),
+                "simulation_only",
+                403,
+            )
+        elif environment != "local":
             ensure(
                 not any(row.get("mapping", "").startswith("sim-") for row in samples),
                 "simulation_only",
@@ -269,6 +285,7 @@ async def readings(
     board: Literal["1"] | None = None,
     fleet: Literal["1"] | None = None,
 ):
+    from .maintenance import service_log
     from .programs import issues
     from .read import begin
 
@@ -296,7 +313,9 @@ async def readings(
                 sid
                 for sid in await db.scalars(
                     select(Station.id).where(
-                        Station.workshop_id == workshop_id, Station.active, Station.kind != "qc"
+                        Station.workshop_id == workshop_id,
+                        Station.active,
+                        Station.kind.not_in(("qc", "manual")),
                     )
                 )
                 if sid != stationId and actor.can_view_station(sid)
@@ -342,11 +361,13 @@ async def readings(
             if "tasks.read" in actor.grants:
                 result["incidents"] = await incidents(db, actor, stationId, channel, at)
                 result["issues"] = await issues(Job(db, actor, rev), stationId)
+                if "resources.read" in actor.grants and station.kind not in ("qc", "manual"):
+                    result["service"] = await service_log(db, actor, station)
         elif active:
             for summary in result["stations"]:
                 current = active.get(summary["id"])
                 if current and summary.get("quality") == "valid":
-                    keys = ("rpm", "loadPct", "feedMmMin", "powerKw")
+                    keys = ("rpm", "loadPct", "feedMmMin", "powerKw", "mode")
                     if board:
                         keys += ("counter", "tool", "alarm")
                         if actor.permits(summary["id"], "engineering.read"):

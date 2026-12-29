@@ -1,4 +1,6 @@
 // Equipment and production have separate clocks. Neither stream can complete the other's work.
+import {firstStageLabel} from './first-article.js';
+
 const deviceStates={
   running:['运行','good'],idle:['待机','blue'],alarm:['告警','red'],offline:['离线','red'],
   stale:['已过期','amber'],missing:['无信号','muted'],none:['未采集','muted'],manual:['人工','muted']
@@ -30,7 +32,9 @@ function job(row){
   const key=progress?.kind||active[0]||'none';
   const [name,tone]=jobs[key]||jobs.none;
   const other=active.find(k=>k!==key);
-  return {name,tone,key,total:counts[key]||0,extra:other?jobs[other][0]+' '+counts[other]+' 道':''};
+  const display=key==='first'||key==='running'&&progress?.awaitingReport?
+    firstStageLabel(key==='first',progress?.retest):name;
+  return {name:display,tone,key,total:counts[key]||0,extra:other?jobs[other][0]+' '+counts[other]+' 道':''};
 }
 
 export function summarize(data,now){
@@ -53,12 +57,16 @@ export function summarize(data,now){
     if(alerts[status.key])add(status.key,s.code);
     add('cases',s.code,s.cases);
     const {running=0,blocked=0,first=0,technical=0,pendingInspection=0,ready=0}=s.counts;
-    stats.active+=running+first;
+    stats.active+=running;
     stats.ready+=ready;
     stats.first+=first;
     stats.blocked+=blocked+technical;
     stats.inspect+=first+pendingInspection;
-    for(const key of ['technical','blocked','first','pendingInspection'])add(key,s.code,s.counts[key]||0);
+    for(const key of ['technical','blocked','first','pendingInspection']){
+      if(!s.counts[key])continue;
+      add(key,s.code,s.counts[key]);
+      if(key==='first')issues.at(-1).label=firstStageLabel(true,s.progress?.retest);
+    }
     return {...s,area:areas.get(s.areaId),device:status,job:job(s)};
   });
   const moves=new Map();
@@ -101,7 +109,7 @@ export function runningIndicator({channels,valid,running}){
   return {value:Math.round(100*running/channels),unit:'%',label:'当前运行'};
 }
 
-// Each task occupies exactly one segment. The headline indicators can overlap (first article).
+// First pieces await inspection while still occupying the station.
 export function distributions(rows){
   const machines=[
     ['运行','green',['running']],['待机','blue',['idle']],['告警','red',['alarm']],
@@ -110,8 +118,8 @@ export function distributions(rows){
   const counts={};
   for(const row of rows)for(const [name,n] of Object.entries(row.counts))counts[name]=(counts[name]||0)+n;
   const phases=[
-    ['待前序 / 交接','slate',['waiting','queued']],['待开工','blue',['ready']],['执行含首件','green',['running','first']],
-    ['暂停','red',['technical','blocked']],['终检待判','orange',['pendingInspection']]
+    ['待前序 / 交接','slate',['waiting','queued']],['待开工','blue',['ready']],['执行中','green',['running']],
+    ['暂停','red',['technical','blocked']],['待检含首件','orange',['first','pendingInspection']]
   ].map(([name,color,keys])=>({name,color,n:keys.reduce((n,k)=>n+(counts[k]||0),0)}));
   return {machines,phases};
 }

@@ -10,6 +10,35 @@ test('按屏只扣除固定表头和网格间距，保持原有行高，超高�
   assert.equal(fitRows(360,0,[]),null);
   assert.equal(fitRows(12000,0,[16]),100);
 });
+test('三维外观只取完整行，末页只有一张卡时仍按正常列数计算容量',()=>{
+  const fit=height=>fitRows(height,0,[274],6,16);
+  assert.equal(fit(854),18);
+  assert.equal(fit(853),12);
+  assert.equal(fit(120),6);
+  assert.equal(fit(9000),96);
+});
+test('产品卡片只纳入完整行，兼顾末页、超高卡片和服务端上限',()=>{
+  const size=fitRows(905,0,Array(10).fill(367),7,12);
+  assert.equal(size,14);
+  assert.deepEqual(pageRange(18,2,size),{total:18,page:2,size:14,pages:2,start:14,end:18});
+  assert.equal(fitRows(24000,0,[150],7,12),98);
+  assert.equal(fitRows(120,0,[300],1,12,{grid:true}),1);
+  assert.equal(fitRows(600,0,[],3,12),null);
+});
+test('可变高度的卡片按行内最高项计算，剩余空间不足时不显示下一行',()=>{
+  const fit=height=>fitRows(height,0,[160,180,300,170,150,150],2,12);
+  assert.deepEqual([180,193,491,492,505,654].map(fit),[2,2,2,4,4,6]);
+});
+test('保留待审批和草稿队列的滚动预览策略',()=>{
+  const rows=[160,180,300,170,150,150];
+  const fit=height=>fitRows(height,0,rows,2,12,{includePartial:true});
+  assert.equal(fit(180),2);
+  assert.equal(fit(192),2);
+  assert.equal(fit(193),4);
+  assert.equal(fit(492),4);
+  assert.equal(fit(504),4);
+  assert.equal(fit(505),6);
+});
 test('筛选后剪裁过期页码，空数据也有固定禁用的导航',()=>{
   assert.deepEqual(pageRange(21,7,10),{total:21,page:3,size:10,pages:3,start:20,end:21});
   const empty=pageRange(0,9,8);

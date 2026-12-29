@@ -1,0 +1,418 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MiniMOM 工程模型只读交换接口（P2 草案）",
+    "version": "0.1.0-draft",
+    "description": "仅预留契约，当前 8100 未挂载路由，也不签发凭据。接入层须从验证后的身份取得工厂和软件标识，重新核对授权并记录访问结果。禁止使用员工会话、软件登记编号或内部预演结果代替机器身份。"
+  },
+  "servers": [
+    {
+      "url": "https://minimom.invalid/api/v1",
+      "description": "占位地址，无法访问"
+    }
+  ],
+  "x-enabled": false,
+  "security": [
+    {
+      "softwareIdentity": []
+    }
+  ],
+  "paths": {
+    "/model-exchange/versions/search": {
+      "post": {
+        "operationId": "queryReleasedModels",
+        "summary": "查询授权的工程模型版本",
+        "description": "只返回当前工厂中已明确发布给调用方的有效版本。筛选条件取交集。manifestId 仅缩小范围，按归档版本号匹配，不授予额外权限。排序按推荐优先、登记时间倒序、版本标识升序。分页时若 revision 改变，从 offset=0 重查。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "无匹配时 models 为空数组。canDownload 为当下权限提示。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "接入方身份无效或已停用。"
+          },
+          "422": {
+            "description": "参数无效，拒绝未知字段。"
+          }
+        }
+      }
+    },
+    "/model-exchange/original": {
+      "post": {
+        "operationId": "fetchReleasedOriginal",
+        "summary": "按固定版本取原件",
+        "description": "每次重新核对有效版本、归档范围和查询与取件权限。仅返回登记的原件，接收方按此前结果中的大小和 SHA-256 校验。不得回退到其他版本。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "原件字节流，文件名使用安全的附件名。",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "接入方身份无效或已停用。"
+          },
+          "404": {
+            "description": "版本不存在、不在清单中或无取件授权。统一响应以保护未授权资源信息。"
+          },
+          "422": {
+            "description": "参数无效，拒绝未知字段。"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "softwareIdentity": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅预留独立软件身份。凭据签发、轮换、失效与审计待 P2 接入。"
+      }
+    },
+    "schemas": {
+      "ModelQuery": {
+        "additionalProperties": false,
+        "description": "Future read-only contract. The caller must supply the authenticated factory and client separately.",
+        "properties": {
+          "resourceId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resourceid"
+          },
+          "resourceCode": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resourcecode"
+          },
+          "resourceType": {
+            "anyOf": [
+              {
+                "enum": [
+                  "machine",
+                  "fixture",
+                  "toolAssembly",
+                  "material",
+                  "gauge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resourcetype"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "enum": [
+                  "engineering",
+                  "cam",
+                  "nc-simulation"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target"
+          },
+          "modelVersionId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Modelversionid"
+          },
+          "manifestId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Manifestid"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "title": "ModelQuery",
+        "type": "object"
+      },
+      "OriginalRequest": {
+        "additionalProperties": false,
+        "description": "Retrieval is always by exact version, optionally constrained by an archived setup.",
+        "properties": {
+          "modelVersionId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Modelversionid",
+            "type": "string"
+          },
+          "manifestId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Manifestid"
+          }
+        },
+        "required": [
+          "modelVersionId"
+        ],
+        "title": "OriginalRequest",
+        "type": "object"
+      },
+      "QueryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ReleasedModel"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "models"
+        ],
+        "title": "QueryResult",
+        "type": "object"
+      },
+      "ReleasedModel": {
+        "additionalProperties": false,
+        "description": "The complete public projection. Deliberately omits internal links, file IDs and private notes.",
+        "properties": {
+          "resourceId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Resourceid",
+            "type": "string"
+          },
+          "resourceCode": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Resourcecode",
+            "type": "string"
+          },
+          "resourceType": {
+            "enum": [
+              "machine",
+              "fixture",
+              "toolAssembly",
+              "material",
+              "gauge"
+            ],
+            "title": "Resourcetype",
+            "type": "string"
+          },
+          "resourceName": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Resourcename",
+            "type": "string"
+          },
+          "modelVersionId": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Modelversionid",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          },
+          "purpose": {
+            "enum": [
+              "engineering",
+              "cam",
+              "nc-simulation"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "target": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "mm",
+              "m"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "preferred": {
+            "title": "Preferred",
+            "type": "boolean"
+          },
+          "fileName": {
+            "maxLength": 180,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "canDownload": {
+            "title": "Candownload",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resourceId",
+          "resourceCode",
+          "resourceType",
+          "resourceName",
+          "modelVersionId",
+          "version",
+          "purpose",
+          "target",
+          "unit",
+          "preferred",
+          "fileName",
+          "size",
+          "sha256",
+          "canDownload"
+        ],
+        "title": "ReleasedModel",
+        "type": "object"
+      }
+    }
+  },
+  "x-audit-fields": [
+    "requestId",
+    "factoryId",
+    "clientId",
+    "operation",
+    "modelVersionId",
+    "manifestId",
+    "revision",
+    "outcome",
+    "bytesSent",
+    "recordedAt"
+  ]
+}

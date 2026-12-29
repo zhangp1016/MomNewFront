@@ -4,7 +4,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createMachine} from './machines/machine.js';
 import {indexInspectionParts} from './machines/part-index.js';
 import {fitEquipment} from './workshop-equipment.js';
-import {signalTexture,stationVisual} from './workshop-motion.js';
+import {signalTexture,stationVisual,bindSignalLamps} from './workshop-motion.js';
 import {contactTexture,decal,disposeParts,paintedTexture} from './workshop-graphics.js';
 
 function studio(scene,manual){
@@ -78,7 +78,8 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
   const asset=manual||appearance?null:createMachine({kind,id,detail:true,glow});
   const body=appearance??asset?.root??new T.Group();
   if(manual&&!appearance)fitEquipment(body,{id,type:'qc'});
-  if(!simulation)asset?.signal.set(stationVisual('未采集'));
+  const showSignal=asset?.signal?.set??(appearance&&!manual?bindSignalLamps(body):null);
+  if(!simulation)showSignal?.(stationVisual('未采集'));
   let customSize;
   if(appearance){
     const size=new T.Box3().setFromObject(body).getSize(new T.Vector3());
@@ -230,7 +231,7 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
     trajectory(value){trajectory=value;setTrace();},
     observed(state){
       if(simulation||state===lastState)return;
-      asset?.signal.set(stationVisual(state));lastState=state;invalidate();
+      showSignal?.(stationVisual(state));lastState=state;invalidate();
     },
     sample(value,review=false){
       if(!value||!simulation)return;
@@ -239,7 +240,7 @@ export function mountMonitorModel(root,machine,onPart,onLost,{appearance,simulat
         sample=value;history=review;
         if(lastState!==sample.state){
           const state=sample.state==='执行中'?'运行':sample.state==='报警'?'告警':sample.state==='暂停'||sample.state==='已停机'?'待机':sample.state;
-          asset?.signal.set(stationVisual(state));lastState=sample.state;
+          showSignal?.(stationVisual(state));lastState=sample.state;
         }
         setTrace();
       }

@@ -1,4 +1,4 @@
-"""Factory model catalogue and atomic floor-plan edits, with no inventory side effects."""
+"""Layout edits and explicit device installations share one transaction and revision."""
 
 import math
 from typing import Annotated, Literal
@@ -9,10 +9,18 @@ from sqlalchemy.orm import undefer
 
 from .areas import area_for
 from .context import Action, Job, iso
-from .fields import Code, Id, Input, Name, ensure
-from .tables import FileRevision, LayoutRevision, Resource, ResourceModel, SceneModel, Station
+from .fields import Code, Id, Input, Name, StationKind, ensure
+from .tables import (
+    AppearanceChoice,
+    FileRevision,
+    LayoutRevision,
+    Resource,
+    ResourceModel,
+    SceneModel,
+    Station,
+)
 
-MACHINES = {"mill", "lathe", "drill", "qc"}
+MACHINES = {"mill", "lathe", "drill", "qc", "manual"}
 ROOM = {"width": 24, "depth": 22, "walls": ["left", "back", "right"], "markings": True}
 Dimension = Annotated[float, Field(ge=0.3, le=12, allow_inf_nan=False)]
 FloorSize = Annotated[float, Field(ge=8, le=80, allow_inf_nan=False)]
@@ -218,6 +226,56 @@ def validate_meshes(data):
         ensure(remaining >= 0, "scene_source")
 
 
+async def editable_preset(job, mid):
+    job.require("models.read")
+    ensure(job.actor.factory_wide and job.actor.area_id is None, "factory_required", 403)
+    preset = await job.get(SceneModel, mid)
+    ensure(preset.builtin and preset.active and preset.kind != "manual", "scene_default")
+    return preset
+
+
+class PresetVisibility(Action):
+    """Catalogue visibility never deactivates an installed or referenced template."""
+
+    right = "resources.edit"
+    kind: Literal["scene.visibility"]
+    id: Id
+    hidden: bool
+
+    async def execute(self, job: Job):
+        preset = await editable_preset(job, self.id)
+        ensure(preset.hidden != self.hidden, "invalid_state")
+        preset.hidden = self.hidden
+        return preset.id, f"系统预置 {preset.code} · " + ("从选用列表隐藏" if self.hidden else "恢复选用")
+
+
+class CopyPreset(Action):
+    right = "resources.edit"
+    kind: Literal["scene.copy"]
+    id: Id
+    code: Code
+    name: Name
+    width: Dimension
+    depth: Dimension
+
+    async def execute(self, job: Job):
+        preset = await editable_preset(job, self.id)
+        copy = await job.put(
+            SceneModel(
+                workshop_id=job.shop,
+                code=self.code,
+                name=self.name,
+                kind=preset.kind,
+                template_id=preset.id,
+                shape=preset.shape,
+                front=preset.front,
+                width=self.width,
+                depth=self.depth,
+            )
+        )
+        return copy.id, f"创建企业外观 {copy.code} · 基于 {preset.code}"
+
+
 class SceneStatus(Action):
     right = "resources.edit"
     kind: Literal["scene.status"]
@@ -227,7 +285,8 @@ class SceneStatus(Action):
     async def execute(self, job: Job):
         ensure(job.actor.factory_wide and job.actor.area_id is None, "factory_required", 403)
         model = await job.get(SceneModel, self.id)
-        ensure(not (model.builtin and model.kind in MACHINES), "scene_default")
+        # Older releases allowed facilities to be disabled. Permit recovery only.
+        ensure(not model.builtin or (self.active and model.kind not in MACHINES), "scene_default")
         ensure(model.active != self.active, "invalid_state")
         if not self.active:
             from .appearances import selected
@@ -258,6 +317,12 @@ class StationPosition(Position):
     code: Code | None = None
     name: Name | None = None
     placed: bool = True
+    # Command only. Never include an installation request in layout history.
+    installAssetId: Id | None = None
+    confirmStationType: StationKind | None = None
+    confirmEquipmentTypeId: Id | None = None
+    stationProfileId: Id | None = None
+    reserved: bool = False
 
 
 class Fixture(Position):
@@ -347,6 +412,11 @@ def current_plan(plan, stations, models):
                 x=station.x,
                 z=station.z,
                 angle=station.angle,
+                **(
+                    {"reserved": True}
+                    if prior.get("reserved") and station.kind not in ("qc", "manual")
+                    else {}
+                ),
             )
         )
     return {
@@ -390,33 +460,45 @@ class SaveLayout(Action):
         ensure(len(self.fixtures) == len({f.id for f in self.fixtures}), "layout_duplicate")
         ensure(len(set(self.room.walls)) == len(self.room.walls), "invalid_state")
         from .appearances import check_pinned
+        from .installation_types import catalog, find, profile_id
+        from .resources import install_from_layout
 
         await check_pinned(job, area.id, active, self.stations, models)
         # A restricted layout editor can retain a visible placement, but must not introduce a
         # private display model belonging to a specification outside their current catalogue.
+        previous = await latest(job.db, job.shop, area.id)
         if job.actor.stations is not None:
-            previous = await latest(job.db, job.shop, area.id)
             retained = {i["modelId"] for i in layout_items(previous)} if previous else set()
             for mid in {i.modelId for i in [*self.stations, *self.fixtures]} - retained:
                 scene = models.get(mid)
                 if scene and scene.source_id:
                     job.require("models.read")
                     await job.get(ResourceModel, scene.source_id)
-        entries = []
+        entries, placements = [], []
+        types = await catalog(job)
+        reserved = {s["id"] for s in previous["stations"] if s.get("reserved")} if previous else set()
         for pose in self.stations:
             model = models.get(pose.modelId)
             ensure(model and model.active and model.kind in MACHINES, "scene_unavailable")
             if pose.id:
                 station = active[pose.id]
                 ensure(
-                    station.kind == model.kind and pose.code is None and pose.name is None, "layout_stations"
+                    (station.kind == model.kind or pose.installAssetId)
+                    and pose.code is None
+                    and pose.name is None
+                    and (not pose.stationProfileId or pose.stationProfileId == profile_id(station)),
+                    "layout_stations",
                 )
             else:
                 ensure(pose.code and pose.name and pose.placed, "layout_stations")
+                profile = find(types["stations"], pose.stationProfileId or model.kind)
+                ensure(pose.installAssetId or profile["family"] == model.kind, "station_type_mismatch")
                 station = Station(
                     workshop_id=job.shop,
                     area_id=area.id,
                     kind=model.kind,
+                    profile_id=profile["id"],
+                    creation_source="equipment" if pose.installAssetId else "independent",
                     code=pose.code,
                     name=pose.name,
                     active=True,
@@ -425,6 +507,26 @@ class SaveLayout(Action):
                 station.x, station.z, station.angle = pose.x, pose.z, pose.angle
             if not pose.id:
                 await job.put(station)
+            ensure(
+                not (pose.confirmStationType or pose.confirmEquipmentTypeId) or pose.installAssetId,
+                "invalid_station_type",
+                422,
+            )
+            if pose.installAssetId:
+                ensure(pose.placed, "layout_stations")
+                placements.append(
+                    (
+                        station,
+                        pose.installAssetId,
+                        model,
+                        pose.confirmStationType,
+                        pose.confirmEquipmentTypeId,
+                    )
+                )
+            vacant = station.id in reserved if pose.id else pose.reserved
+            if vacant and not pose.installAssetId:
+                ensure(not model.source_id, "layout_asset_appearance")
+                vacant = station.kind not in ("qc", "manual")
             entries.append(
                 dict(
                     id=station.id,
@@ -434,24 +536,86 @@ class SaveLayout(Action):
                     x=station.x,
                     z=station.z,
                     angle=station.angle,
+                    **({"reserved": True} if vacant and not pose.installAssetId else {}),
                 )
             )
+        existing = {item["id"]: item["modelId"] for item in previous["fixtures"]} if previous else {}
         for f in self.fixtures:
             model = models.get(f.modelId)
             ensure(model and model.active and model.kind not in MACHINES, "scene_unavailable")
+            ensure(not model.hidden or existing.get(f.id) == model.id, "preset_hidden")
         plan = {
             "room": self.room.model_dump(),
             "stations": entries,
             "fixtures": [f.model_dump() for f in self.fixtures],
         }
         validate_positions(plan, models)
+        await install_from_layout(job, area, placements, models)
         job.db.add(
             LayoutRevision(
                 workshop_id=job.shop, area_id=area.id, revision=job.revision, actor=job.actor.name, plan=plan
             )
         )
         count = sum(s.placed for s in self.stations)
-        return area.id, f"{area.name} · 保存布局 · {count} 个工位 · {len(self.fixtures)} 个设施"
+        installed = f" · 安装 {len(placements)} 台设备" if placements else ""
+        return area.id, f"{area.name} · 保存布局 · {count} 个工位 · {len(self.fixtures)} 个设施{installed}"
+
+
+async def legacy_previews(book, plans, models):
+    """An old generic milling bay may still have its automatic VMC placeholder.
+
+    Only suggest a visual for unambiguous, unconfigured machines. Never rewrite
+    saved placement geometry, user choices, identity, or installation rules.
+    """
+    poses = {p["id"]: p["modelId"] for plan in plans for p in plan["stations"]}
+    shapes = {m.shape: m.id for m in models.values() if m.active and m.builtin}
+    candidates = {}
+    for asset in book.assets.values():
+        sid = asset.station_id
+        if not asset.active or sid not in poses:
+            continue
+        spec = book.resources[asset.resource_id]
+        current = models.get(poses[sid])
+        if (
+            spec.kind != "machine"
+            or spec.equipment_type_id
+            or spec.station_kind not in (None, "mill")
+            or not current
+            or not current.builtin
+            or current.kind != "mill"
+            or current.shape not in (None, "mill", "generic")
+        ):
+            continue
+        hints = [
+            shape
+            for word, shape in (
+                ("卧式加工中心", "horizontal"),
+                ("龙门加工中心", "gantry"),
+                ("立式加工中心", "mill"),
+            )
+            if word in spec.name
+        ]
+        if len(hints) == 1 and hints[0] in shapes and shapes[hints[0]] != current.id:
+            candidates[sid] = (spec.id, asset.id, shapes[hints[0]])
+    if not candidates:
+        return {}
+    choices = set(
+        (
+            await book.db.execute(
+                select(AppearanceChoice.resource_id, AppearanceChoice.asset_id)
+                .where(
+                    AppearanceChoice.workshop_id == book.shop,
+                    AppearanceChoice.resource_id.in_({rid for rid, _, _ in candidates.values()}),
+                )
+                .distinct()
+            )
+        ).all()
+    )
+    return {
+        sid: {"baseId": poses[sid], "modelId": mid}
+        for sid, (rid, aid, mid) in candidates.items()
+        if (rid, None) not in choices and (rid, aid) not in choices
+    }
 
 
 async def layout_data(book):
@@ -481,7 +645,9 @@ async def layout_data(book):
             }
         )
     catalogue_items = []
+    previews = await legacy_previews(book, plans, models)
     used = {i["modelId"] for plan in plans for i in layout_items(plan)}
+    used.update(p["modelId"] for p in previews.values())
     for m in models.values():
         if not book.can("models.read") and m.id not in used:
             continue
@@ -506,6 +672,8 @@ async def layout_data(book):
                 depth=m.depth,
                 builtin=m.builtin,
                 active=m.active,
+                hidden=m.hidden,
+                templateId=m.template_id,
                 custom=bool(m.source_id or m.facility_file_id),
                 facilityFile=bool(m.facility_file_id),
                 shape=m.shape or m.kind,
@@ -518,4 +686,4 @@ async def layout_data(book):
                 sourceId=source.id if source else None,
             )
         )
-    return {"sceneModels": catalogue_items, "layouts": plans}
+    return {"sceneModels": catalogue_items, "layouts": plans, "stationPreviews": previews}

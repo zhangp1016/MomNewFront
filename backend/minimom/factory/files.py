@@ -25,7 +25,7 @@ from ..identity.api import Principal
 from ..identity.tables import Membership
 from .access import Scope
 from .context import Action, Job
-from .documents import task_files
+from .documents import may_read_task_files, task_files
 from .fields import Code, Id, Name, Note, ensure
 from .tables import Account, Batch, FileRevision, Product, Resource, ResourceModel, Task, Version
 
@@ -261,10 +261,8 @@ async def preview(
             ensure(pair and actor.can_view_station(pair[0].station_id), "not_found", 404)
             task, version = pair
             actor = actor.at_station(task.station_id)
-            ensure(actor.can_view_file(file_id) and "tasks.read" in actor.grants, "not_found", 404)
+            ensure(actor.can_view_file(file_id) and may_read_task_files(actor, task), "not_found", 404)
             ensure(file_id in task_files(version, task.operation_id, set()), "not_found", 404)
-            if "engineering.read" not in actor.grants:
-                ensure(task.operator_id == actor.person_id and task.state != "completed", "not_found", 404)
         else:
             actor.require("engineering.read", workshop_id)
             ensure(actor.for_right("engineering.read").can_view_file(file_id), "not_found", 404)

@@ -81,6 +81,8 @@ def _compose(settings: Settings, readers: Mapping[str, Reader], *, sample=None, 
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
             if child := getattr(service.state, "experience_app", None):
+                for run in child.state.practices:
+                    await run.state.database.close()
                 await child.state.database.close()
             await db.close()
 
@@ -210,5 +212,11 @@ def mount_ui(app: FastAPI) -> None:
                 '<meta name="minimom-service" content="factory">'
                 f'<meta name="minimom-experience" content="{mode}">'
             )
+            if mode == "active":
+                markers += (
+                    f'<meta name="minimom-practice" content="{app.state.settings.exercise}">'
+                    f'<meta name="minimom-demo-day" content="{app.state.demo_day}">'
+                    f'<meta name="minimom-template-day" content="{getattr(app.state, "template_day", "")}">'
+                )
             return HTMLResponse(index.read_text().replace("</head>", markers + "</head>"))
         return FileResponse(index, media_type="text/html")

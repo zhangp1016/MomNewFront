@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import undefer
 
 from .context import Action
+from .equipment import recommended_model, shape_allowed
 from .fields import Code, Id, Name, ensure
 from .files import MAX_FILE, BinaryModel, Original
 from .layouts import (
@@ -70,11 +71,14 @@ async def selected(job, mid):
     return False
 
 
+def chosen_model(history, spec_id, asset_id):
+    override = history[spec_id, asset_id]
+    default = history[spec_id, None]
+    return (override and override[0].model_id) or (default and default[0].model_id) or None
+
+
 def managed(history, asset):
-    return any(
-        rows and rows[0].model_id
-        for rows in (history[asset.resource_id, None], history[asset.resource_id, asset.id])
-    )
+    return bool(chosen_model(history, asset.resource_id, asset.id))
 
 
 async def check_pinned(job, area, stations, poses, models):
@@ -104,12 +108,14 @@ async def check_pinned(job, area, stations, poses, models):
             ensure(not managed(history, asset), "appearance_pinned")
             # Layout-first shops may still select a compatible generic shape before cataloguing.
             scene = models.get(pose.modelId)
+            spec = await job.get(Resource, asset.resource_id)
+            ensure(not spec.equipment_type_id, "appearance_pinned")
             if scene and scene.source_id:
                 source = await job.get(ResourceModel, scene.source_id)
                 ensure(source.resource_id == asset.resource_id, "scene_source")
 
 
-async def repin(job, models, changes):
+async def repin(job, models, changes, *, vacated=None, retire=False):
     """Validate the entire room once per area, preserving poses, facilities and unplaced stations."""
     grouped = defaultdict(dict)
     for station, mid in changes:
@@ -141,11 +147,22 @@ async def repin(job, models, changes):
                 # Removing an asset cannot leave its private GLB on a vacant station.
                 old = models[pose["modelId"]]
                 target = standard_models(models)[old.kind] if old.source_id else old.id
+            # Uninstalling hardware leaves a usable bay, not a phantom machine.
+            if sid == vacated and models[target].kind != "qc":
+                pose["reserved"] = True
+                changed = True
+            elif pose.pop("reserved", False):
+                changed = True
             if target != pose["modelId"]:
                 changed = True
                 pose["modelId"] = target
+            if sid == vacated and retire:
+                pose["placed"] = False
+                changed = True
         ensure(set(updates) <= codes.keys(), "layout_stations")
-        if changed:
+        # A multi-purpose bay can change family even when the resolved preset
+        # equals the fallback in current_plan. Recheck the real footprint as well.
+        if changed or any(updates.values()):
             validate_positions(plan, models)
             job.db.add(
                 LayoutRevision(
@@ -158,7 +175,7 @@ async def repin(job, models, changes):
             )
 
 
-async def install(job, spec, asset, old, new):
+async def install(job, spec, asset, old, new, *, retire=False):
     models = await catalogue(job.db, job.shop)
     changes = []
     if old:
@@ -166,9 +183,7 @@ async def install(job, spec, asset, old, new):
     if new:
         station = await job.station(new)
         history = await choices(job.db, job.shop, spec.id)
-        override = history[spec.id, asset.id]
-        default = history[spec.id, None]
-        mid = (override and override[0].model_id) or (default and default[0].model_id) or None
+        mid = chosen_model(history, spec.id, asset.id) or await recommended_model(job, spec, models)
         if not mid:
             # A shop can lay out stations first. Preserve its chosen shape, except another
             # specification's private appearance, which must not follow a different machine.
@@ -179,9 +194,11 @@ async def install(job, spec, asset, old, new):
                 source = await job.db.get(ResourceModel, visual.source_id)
                 if source.resource_id != spec.id:
                     changes.append((station, None))
+            elif pose.get("reserved"):
+                changes.append((station, visual.id))
         else:
             changes.append((station, mid))
-    await repin(job, models, changes)
+    await repin(job, models, changes, vacated=old, retire=retire)
 
 
 class BinaryFacility(Action):
@@ -191,7 +208,7 @@ class BinaryFacility(Action):
     kind: Literal["facility.upload"]
     code: Code
     name: Name
-    type: Literal["rack", "bench", "cart"]
+    type: Literal["rack", "bench", "cart", "facility"]
     width: Dimension
     depth: Dimension
     front: Literal[0, 90, 180, 270] = 0
@@ -238,7 +255,12 @@ class Target(Action):
         models = await catalogue(job.db, job.shop)
         scene = models.get(mid)
         if mid:
-            ensure(scene and scene.active and scene.kind in MACHINES, "scene_unavailable")
+            ensure(
+                scene and scene.active and scene.kind in MACHINES and scene.kind != "manual",
+                "scene_unavailable",
+            )
+            ensure(not spec.station_kind or scene.kind == spec.station_kind, "appearance_type")
+            ensure(shape_allowed(spec.equipment_type_id, scene), "appearance_type")
             if scene.source_id:
                 source = await job.get(ResourceModel, scene.source_id)
                 ensure(
@@ -250,6 +272,7 @@ class Target(Action):
         history = await choices(job.db, job.shop, spec.id)
         previous = history[spec.id, self.assetId]
         current = previous[0].model_id if previous else None
+        ensure(not mid or not scene.hidden or mid == current, "preset_hidden")
         ensure(current != mid or self.stationIds, "appearance_unchanged")
         ensure(len(set(self.stationIds)) == len(self.stationIds), "layout_duplicate")
         changes = []
@@ -264,7 +287,8 @@ class Target(Action):
                 ensure(models[base].kind == scene.kind, "appearance_type")
             if asset.station_id:
                 station = await job.station(asset.station_id)
-                changes.append((station, mid or base or standard_models(models)[station.kind]))
+                target = mid or base or await recommended_model(job, spec, models)
+                changes.append((station, target or standard_models(models)[station.kind]))
             label += f" · {asset.code}"
         else:
             ensure(mid or not self.stationIds, "scene_unavailable")

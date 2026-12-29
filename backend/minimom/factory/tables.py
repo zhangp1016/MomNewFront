@@ -30,6 +30,7 @@ class Factory(Base):
     id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     handoff_mode: Mapped[str] = mapped_column(String(12), default="simple")
+    installation_types: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Area(Base):
@@ -106,6 +107,8 @@ class Station(Owned, Base):
     code: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(24))
+    profile_id: Mapped[str | None] = mapped_column(String(32))
+    creation_source: Mapped[str | None] = mapped_column(String(16))
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("people.id"))
     x: Mapped[float]
     z: Mapped[float]
@@ -180,12 +183,27 @@ class FileRevision(Owned, Base):
     created_at: Mapped[int] = mapped_column(BigInteger, default=now)
 
 
+class ResourceNumbering(Base):
+    __tablename__ = "resource_numbering"
+    workshop_id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
+    rules: Mapped[dict] = mapped_column(JSON)
+
+
+class ResourceSequence(Base):
+    __tablename__ = "resource_sequences"
+    workshop_id: Mapped[str] = mapped_column(ForeignKey("workshops.id"), primary_key=True)
+    prefix: Mapped[str] = mapped_column(String(12), primary_key=True)
+    last_number: Mapped[int] = mapped_column(BigInteger)
+
+
 class Resource(Owned, Base):
     __tablename__ = "resource_specs"
     __table_args__ = (UniqueConstraint("workshop_id", "code"),)
     code: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(24))
+    station_kind: Mapped[str | None] = mapped_column(String(24))
+    equipment_type_id: Mapped[str | None] = mapped_column(String(32))
     unit: Mapped[str] = mapped_column(String(16))
     brand: Mapped[str | None] = mapped_column(String(120))
     specification: Mapped[str] = mapped_column(String(240))
@@ -205,6 +223,7 @@ class Asset(Owned, Base):
     area_id: Mapped[str | None] = mapped_column(ForeignKey("workshop_areas.id"))
     source: Mapped[str] = mapped_column(String(120))
     location: Mapped[str] = mapped_column(String(120))
+    previous_storage: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     balance: Mapped[int]
     active: Mapped[bool] = mapped_column(default=True)
     valid_until: Mapped[str | None] = mapped_column(String(10))
@@ -235,6 +254,31 @@ class ResourceModel(Owned, Base):
     notes: Mapped[str | None] = mapped_column(String(240))
 
 
+class ModelClient(Owned, Base):
+    """An intended consumer, not a login or an API credential."""
+
+    __tablename__ = "model_clients"
+    __table_args__ = (
+        UniqueConstraint("workshop_id", "code"),
+        CheckConstraint("access IN ('query', 'download')", name="model_client_access"),
+    )
+    code: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(120))
+    access: Mapped[str] = mapped_column(String(12))
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class ModelGrant(Base):
+    """Explicit release of one immutable version to one client. No row means no access."""
+
+    __tablename__ = "model_grants"
+    model_id: Mapped[str] = mapped_column(ForeignKey("resource_models.id"), primary_key=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("model_clients.id"), primary_key=True, index=True)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    actor: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+
+
 class SceneModel(Owned, Base):
     """Reusable visual assets in the resource library, independent of physical inventory."""
 
@@ -250,6 +294,8 @@ class SceneModel(Owned, Base):
     source_id: Mapped[str | None] = mapped_column(ForeignKey("resource_models.id"))
     detail_source_id: Mapped[str | None] = mapped_column(ForeignKey("resource_models.id"))
     facility_file_id: Mapped[str | None] = mapped_column(ForeignKey("file_revisions.id"))
+    hidden: Mapped[bool] = mapped_column(default=False, server_default="0")
+    template_id: Mapped[str | None] = mapped_column(String(32))
     shape: Mapped[str | None] = mapped_column(String(24))
     front: Mapped[int] = mapped_column(default=0, server_default="0")
 
@@ -541,6 +587,24 @@ class MachineSample(Base):
     captured_ms: Mapped[int] = mapped_column(BigInteger)
     received_ms: Mapped[int] = mapped_column(BigInteger)
     sample: Mapped[dict] = mapped_column(JSON)
+
+
+class MachineService(Owned, Base):
+    """Manual work on one physical machine, independent of its data channel."""
+
+    __tablename__ = "machine_service"
+    __table_args__ = (Index("ix_service_asset", "asset_id", "revision"),)
+    asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"))
+    station_id: Mapped[str] = mapped_column(ForeignKey("stations.id"))
+    station_code: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[int] = mapped_column(BigInteger)
+    operator_id: Mapped[str] = mapped_column(ForeignKey("people.id"))
+    operator_name: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[int] = mapped_column(BigInteger, default=now)
+    category: Mapped[str] = mapped_column(String(16))
+    tool: Mapped[str | None] = mapped_column(String(40))
+    next_due: Mapped[str | None] = mapped_column(String(10))
+    note: Mapped[str] = mapped_column(String(240))
 
 
 class PointCheck(Owned, Base):

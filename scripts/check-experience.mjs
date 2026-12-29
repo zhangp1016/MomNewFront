@@ -4,6 +4,12 @@ import {readFile} from 'node:fs/promises';
 export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   const outside=[];
   const has=part=>page.getByText(part,{exact:false}).filter({visible:true}).first().waitFor();
+  const findProduct=async code=>{
+    await q('main [data-pc-query]').fill(code);
+    const card=q('.pc-results:not([inert])[aria-busy=false] .pc-cards article').filter({hasText:code});
+    await card.waitFor();
+    return card;
+  };
   // A long fixed page pans inside the results. The list controls stay put.
   const scrollTable=async()=>{
     const rows=q('.fx-main .table-wrap tbody tr');
@@ -77,16 +83,21 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await has('SO-0999');
   assert.doesNotMatch(await q('body').innerText(),/SO-1000/);
   await view('resources');
+  await q('main .rs-spec-card').first().waitFor();
+  await click('resource-style','main','table');
   await scrollTable();
   const desktop=page.viewportSize();
   await page.setViewportSize({width:390,height:844});
+  await q('main .lp-compact').waitFor();
+  assert.equal(await q('main .lp-compact[open]').count(),0);
   assert.ok(await q('.rs-ledger tbody tr').first().evaluate(row=>
     row.cells[0].offsetWidth>row.clientWidth*.7&&row.cells[2].offsetWidth>row.clientWidth*.3
   ),'resource cards must not inherit desktop column widths');
   await scrollTable();
   await page.setViewportSize(desktop);
   await view('products');
-  await page.getByText('四孔连接法兰',{exact:true}).first().click();
+  const flange=await findProduct('F-301');
+  await flange.getByText('四孔连接法兰',{exact:true}).click();
   await q('.pc-cover img').waitFor();
   const drawer=q('.fx-drawer');
   await drawer.getByText('HX-F-301-B-DWG.pdf',{exact:true}).first().waitFor();
@@ -147,7 +158,7 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await q('.fx-drawer').getByText('SO-1001',{exact:true}).first().waitFor();
   // Change just the program on a copy. None of the existing lots or other operations should move.
   await view('products');
-  await page.getByText('四孔连接法兰',{exact:true}).first().click();
+  await flange.getByText('四孔连接法兰',{exact:true}).click();
   await click('open-book','','product');
   await click('arc-mode','','all');
   await q('[data-arc-filter=kind]').selectOption('program');
@@ -197,7 +208,8 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await q('.pa-op').getByText('O13012',{exact:true}).waitFor();
   assert.doesNotMatch(await q('.pa-library').innerText(),/OP20-B-2/);
   await view('tasks');
-  await q('select[aria-label=任务状态]').selectOption('all');
+  await q('.tk-more select').selectOption('all');
+  await click('task-layout','main','table');
   await scrollTable();
   await click('ops-page','','2');
   await q('.fx-page-nav').filter({hasText:'21–40 / 共 58'}).waitFor();
@@ -214,6 +226,13 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   for(const [role,area,key] of [['tech','products','F-301'],['mill','tasks','SO-1011'],['qa','tasks','SO-1009']]){
     await login(role);
     await view(area);
+    if(area==='products')await findProduct(key);
+    if(role==='mill'){
+      assert.equal(await q('.tk-toolbar [data-id=work]').getAttribute('aria-pressed'),'true');
+      assert.doesNotMatch(await q('.tk-grid').innerText(),/SO-1011/);
+      await click('list-filter','.tk-toolbar','claimable');
+    }
+    if(role==='qa')assert.equal(await q('.tk-toolbar [data-id=inspect]').getAttribute('aria-pressed'),'true');
     await has(key);
     if(role==='mill'){
       await click('area-transfers');
@@ -239,6 +258,8 @@ export async function checkExperience({page,q,view,click,fill,edit,base,snap}){
   await page.setViewportSize({width:390,height:844});
   await login('turn');
   await view('tasks');
+  assert.equal(await q('.tk-toolbar [data-id=work]').getAttribute('aria-pressed'),'true');
+  assert.equal(await q('.tk-toolbar [data-id=inspect]').count(),0);
   await has('SO-1008');
   await q('.ask-launch').click();
   await assistant.locator('[data-kind=tasks]').first().waitFor();

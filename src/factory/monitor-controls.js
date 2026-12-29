@@ -177,12 +177,16 @@ export function createMonitor(s,render,handle){
         Object.assign(options,{view:'analysis',tab:'trend',analysis:'trend',traceAt:id});
         break;
       case 'eq-issue':s.taskId=id;options.tab='events';options.filter='pending';break;
-      case 'eq-filter':options.filter=id;break;
+      case 'eq-filter':options.filter=id;options.recordLimit=20;break;
+      case 'eq-more-orders':options.extraOrders=(options.extraOrders||0)+12;break;
+      case 'eq-more-records':options.recordLimit=(options.recordLimit||20)+20;break;
+      case 'eq-scope':options.batchOnly=id==='batch';options.recordLimit=20;break;
       case 'eq-list':options.history=id==='history';break;
       case 'eq-job':s.taskId=id;s.routeBatch='';options.history=false;break;
       default:return model.click(action,id);
     }
     render();
+    if(['eq-filter','eq-list','eq-scope'].includes(action))panel.querySelector('#monitor-bottom-content')?.scrollTo(0,0);
     const selected=panel.querySelector('.monitor-tabs [aria-pressed=true]');
     const target=panel.querySelector('[data-action="'+action+'"][aria-pressed=true]')||
       panel.querySelector('[data-do="eq-filter"][aria-pressed=true]')||selected;

@@ -122,6 +122,11 @@ class Factory(AsyncExitStack):
             "admin", manager="体验管理员", factoryName="星桥精密 · 体验工厂", name="精密车削车间"
         )
         self.today = date.fromisoformat(me["workshop"]["businessDate"])
+        # The offline installer derives every promised date from this first day.
+        # Use the same day for registration and scope reads across midnight.
+        # Only this in-process fixture app is affected, never the exported site.
+        self.callback(setattr, self.app.state, "sample_date", self.app.state.sample_date)
+        self.app.state.sample_date = self.today.isoformat()
         first = (await self.read())["areas"][0]["id"]
         second = await self.write("admin", "area.save", code="A02", name="数控铣削车间")
         self.areas = [first, second]
@@ -153,30 +158,20 @@ class Factory(AsyncExitStack):
             actor = "turn" if code.startswith("TC") else "mill" if code.startswith("VMC") else "qa"
             await self.write("admin", "station.assign", id=station, personId=self.persons[actor])
 
-    async def resource(self, code, name, kind, unit, spec=""):
+    async def resource(self, code, name, kind, unit, spec="", station_type=None):
         return await self.write(
-            "tech", "resource.save", type=kind, code=code, name=name, specification=spec, unit=unit
+            "tech",
+            "resource.save",
+            type=kind,
+            code=code,
+            name=name,
+            specification=spec,
+            unit=unit,
+            **({"stationType": station_type} if station_type else {}),
         )
 
-    async def assets(self):
-        state = await self.read()
-        models = {v["shape"]: v["id"] for v in state["sceneModels"] if v["builtin"]}
-        for code, name, _, _, _, _, shape in STATIONS:
-            if not shape:
-                continue
-            rid = await self.resource("MC-" + code, name, "machine", "台", "教学工位 · 未接入物理机床")
-            await self.write("tech", "appearance.save", resourceId=rid, modelId=models[shape])
-            self.equipment[code] = await self.write(
-                "tech",
-                "asset.save",
-                resourceId=rid,
-                code="EQ-" + code,
-                areaId=self.area_at[code],
-                stationId=self.stations[code],
-                source="模拟采购",
-                location=code,
-            )
-        for p in PRODUCTS:
+    async def raw_stock(self, parts):
+        for p in parts:
             rid = await self.resource(
                 "RM-" + p.code, p.title + "毛坯", "material", "件", p.material + " · " + p.stock
             )
@@ -191,6 +186,28 @@ class Factory(AsyncExitStack):
                 location="毛坯架 " + p.code,
                 source="星桥备料",
             )
+
+    async def assets(self):
+        state = await self.read()
+        models = {v["shape"]: v["id"] for v in state["sceneModels"] if v["builtin"]}
+        for code, name, station_type, _, _, _, shape in STATIONS:
+            if not shape:
+                continue
+            rid = await self.resource(
+                "MC-" + code, name, "machine", "台", "教学工位 · 未接入物理机床", station_type
+            )
+            await self.write("tech", "appearance.save", resourceId=rid, modelId=models[shape])
+            self.equipment[code] = await self.write(
+                "tech",
+                "asset.save",
+                resourceId=rid,
+                code="EQ-" + code,
+                areaId=self.area_at[code],
+                stationId=self.stations[code],
+                source="模拟采购",
+                location=code,
+            )
+        await self.raw_stock(PRODUCTS)
         for name, code in GAUGES.items():
             rid = await self.resource("QC-" + code, name, "gauge", "件")
             for idx, area in enumerate(self.areas, 1):
@@ -236,8 +253,11 @@ class Factory(AsyncExitStack):
             categories[name] = await self.write(
                 "tech", "category.save", name=name, parentId=categories[parent]
             )
+        await self.add_products(PRODUCTS, categories)
+
+    async def add_products(self, parts, categories):
         assignment = {"Z": "阶梯轴", "T": "轴套", "F": "法兰", "B": "安装板", "D": "导向块", "K": "压板"}
-        for p in PRODUCTS:
+        for p in parts:
             kind = "车铣协同" if p.pcd else "车削" if p.profile else "铣削"
             self.products[p.code] = await self.write(
                 "tech",
@@ -252,9 +272,9 @@ class Factory(AsyncExitStack):
                 tags=[kind, p.category, "教学件"],
             )
 
-    async def edition(self, p):
+    async def edition(self, p, *, retained=None, inspection=None, tooling=None, requires_sign=False):
         pid = self.products[p.code]
-        docs = self.docs[p.key] = {}
+        docs = self.docs[p.key] = dict(retained or {})
         for key, (kind, name, data) in self.files[p.key].items():
             rev = p.drawing if kind in {"drawing", "part", "image"} else p.version
             if key == "drawing":
@@ -287,15 +307,18 @@ class Factory(AsyncExitStack):
                 name=name,
                 content=base64.b64encode(data).decode("ascii"),
             )
-        await self.write(
-            "admin",
-            "drawing.effect",
-            id=docs["drawing"],
-            note="按新图号生效，旧批次保留记录" if p.drawing == "B" else "确认体验图样",
-        )
+        if not retained:
+            await self.write(
+                "admin",
+                "drawing.effect",
+                id=docs["drawing"],
+                note="按新图号生效，旧批次保留记录" if p.drawing == "B" else "已核对图号、材料及图版",
+            )
         ops = []
         for index, (name, code) in enumerate(zip(p.names, p.stations, strict=True), 1):
             req = [] if index != 1 else [dict(resourceId=self.materials[p.code], quantity=1, perPiece=True)]
+            for resource_id in (tooling or {}).get(index, ()):
+                req.append(dict(resourceId=resource_id, quantity=1))
             local = [docs["quality"]] if index == 3 else [docs[f"step{index}"], docs[f"nc{index}"]]
             needed = ["drawing", "route"] + (["inspection"] if index == 3 else ["process", "program"])
             ops.append(
@@ -314,10 +337,14 @@ class Factory(AsyncExitStack):
             drawing=p.drawing,
             version=p.version,
             operations=ops,
+            requiresSign=requires_sign,
+            **({"inspection": inspection} if inspection else {}),
             fileIds=[docs[k] for k in ("drawing", "image", "model", "route")],
         )
         if p.state != "draft":
             await self.write("tech", "version.decide", id=version, action="submit")
         if p.state == "published":
+            if requires_sign:
+                await self.write("qa", "version.decide", id=version, action="sign", note="检验项目与图样一致")
             for command in ("approve", "publish"):
                 await self.write("admin", "version.decide", id=version, action=command)

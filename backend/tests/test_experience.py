@@ -1,13 +1,16 @@
 """Training UI cannot read business records, change its session or enable a live adapter."""
 
 import json
+import secrets
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import SecretStr
 from test_factory import ADMIN, BASE, SECRET, SHOP, STATION, checked, http, me, setup, write
 
+from examples.experience.factory import Factory
 from minimom.app import create_app
 from minimom.config import Settings
 from minimom.experience import APPLICATION_ID, PROFILES, SITE
@@ -71,3 +74,32 @@ async def test_different_ui_database_and_cookie(tmp_path: Path):
             ]
             c.headers.pop("X-MiniMOM-Scope", None)
             await checked(c.post(SITE + BASE + "/account/login", json=ADMIN), 204)
+
+
+async def test_example_generation_spanning_midnight(tmp_path, monkeypatch):
+    """A new offline factory keeps its initial business day even during a scope read."""
+
+    class Clock(datetime):
+        day = 25
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, cls.day, tzinfo=tz)
+
+    monkeypatch.setattr("minimom.identity.service.datetime", Clock)
+    db = tmp_path / "seed.sqlite3"
+    app = create_app(Settings(database_url=SecretStr("sqlite+aiosqlite:///" + str(db))))
+    async with app.router.lifespan_context(app):
+        await app.state.database.migrate()
+        profiles = {name: secrets.token_urlsafe(24) for name in PROFILES}
+        async with Factory(app, profiles, {}) as demo:
+            await demo.directory()
+            identity = await demo.identify("plan")
+            assert identity["workshop"]["businessDate"] == demo.day(0) == "2026-12-25"
+            Clock.day = 26
+            rev = await demo.clients["plan"].get(SHOP + "/revision")
+            assert rev.status_code == 200, rev.text
+            assert (await demo.identify("plan"))["workshop"]["businessDate"] == demo.day(0)
+            # Commands re-read the actor after taking the workshop lock.
+            assert await demo.write("admin", "area.save", code="A03", name="夜班测试区")
+        assert app.state.sample_date is None

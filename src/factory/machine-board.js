@@ -39,7 +39,7 @@ export function openBoard(ctx,inspect){
   const dialog=document.createElement('dialog');
   dialog.className='fx-modal mc-board';dialog.setAttribute('aria-label','多机监测');
   const list=d.channels.map(channel=>({channel,st:lookup(d.stations,channel.stationId)}))
-    .filter(({st})=>st?.active&&st.type!=='qc'&&st.areaId===ctx.sceneArea)
+    .filter(({st})=>st?.active&&!['manual','qc'].includes(st.type)&&st.areaId===ctx.sceneArea)
     .sort((a,b)=>a.st.code.localeCompare(b.st.code,'zh-CN',{numeric:true}));
   const simulated=list.filter(x=>x.channel.adapter?.simulated).length;
   dialog.innerHTML=`<header>${icon('machine')}<h2>多机监测</h2><span>${esc(areaName(d,ctx.sceneArea))}</span>

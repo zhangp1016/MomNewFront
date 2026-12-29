@@ -45,6 +45,14 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
     copy.execute("PRAGMA trusted_schema = OFF")
     tables = {row[0] for row in copy.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     expected_tables = set(Base.metadata.tables)
+    if head < "0021_model_library":
+        expected_tables -= {"model_clients", "model_grants"}
+    elif not {"hidden", "template_id"} <= {r[1] for r in copy.execute("PRAGMA table_info(scene_models)")}:
+        raise SnapshotError("Missing scene catalogue columns.")
+    if head < "0018_numbering":
+        expected_tables -= {"resource_numbering", "resource_sequences"}
+    if head < "0017_service":
+        expected_tables.discard("machine_service")
     if head < "0016_commission":
         expected_tables.discard("point_checks")
     if head in (V080, V086, V090, V099, V0991, V0999, V09919, V09934, V09939, V09955, "0014_inspection"):
@@ -89,6 +97,18 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         raise SnapshotError("Missing MiniMOM tables.")
     if copy.execute("SELECT version_num FROM alembic_version").fetchall() != [(head,)]:
         raise SnapshotError("Use the MiniMOM release that created this database.")
+    if head >= "0019_equipment":
+        for table, field in (("resource_specs", "station_kind"), ("assets", "previous_storage")):
+            if field not in {row[1] for row in copy.execute(f"PRAGMA table_info({table})")}:
+                raise SnapshotError("Missing equipment location or compatibility column.")
+    if head >= "0020_types":
+        for table, fields in (
+            ("factories", {"installation_types"}),
+            ("stations", {"profile_id", "creation_source"}),
+            ("resource_specs", {"equipment_type_id"}),
+        ):
+            if not fields <= {row[1] for row in copy.execute(f"PRAGMA table_info({table})")}:
+                raise SnapshotError("Missing equipment or station profile columns.")
     if head not in (
         V080,
         V086,
@@ -111,7 +131,7 @@ def validate(copy: sqlite3.Connection, head: str) -> int:
         if len(content) != size or hashlib.sha256(content).hexdigest() != expected:
             raise SnapshotError("File verification failed.")
         count += 1
-    if head in (V09934, V09939, V09955, "0014_inspection", "0015_shift", "0016_commission"):
+    if head >= V09934:
         from .release import GATES
 
         for check, statement in GATES.items():
@@ -135,6 +155,11 @@ def snapshot(
     from_v09934: bool = False,
     from_v09939: bool = False,
     from_v09955: bool = False,
+    from_v09968: bool = False,
+    from_service: bool = False,
+    from_numbering: bool = False,
+    from_equipment: bool = False,
+    from_types: bool = False,
 ) -> str:
     url = make_url(db.settings.database_url.get_secret_value())
     if url.drivername != "sqlite+aiosqlite" or not url.database or url.database == ":memory:":
@@ -175,6 +200,16 @@ def snapshot(
                 if from_v09939
                 else V09955
                 if from_v09955
+                else "0016_commission"
+                if from_v09968
+                else "0017_service"
+                if from_service
+                else "0018_numbering"
+                if from_numbering
+                else "0019_equipment"
+                if from_equipment
+                else "0020_types"
+                if from_types
                 else db.head
             )
             verified = validate(copy, revision)
@@ -183,7 +218,7 @@ def snapshot(
             with copy:
                 copy.execute("DELETE FROM login_sessions")
                 copy.execute("DELETE FROM login_tickets")
-                if revision in (V09939, V09955, "0014_inspection", "0015_shift", "0016_commission"):
+                if revision >= V09939:
                     copy.execute(
                         "DELETE FROM assistant_credentials WHERE service_id IN "
                         "(SELECT id FROM assistant_services WHERE slot='tested')"

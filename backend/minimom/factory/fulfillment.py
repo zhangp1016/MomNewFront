@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from ..order_queries import visible
 from .context import iso
-from .documents import common_ids, task_files
+from .documents import common_ids, may_read_task_files, task_files
 from .tables import Area, Batch, Customer, Delivery, Handoff, Line, Order, Task, Trace
 
 
@@ -47,6 +47,7 @@ class Fulfillment:
             else {}
         )
         self.traces = defaultdict(list)
+        self.my_reports = set()
         self.package_batches = defaultdict(list)
         for order in sorted(await self.rows(Order), key=lambda o: (o.delivered is not None, o.due, o.number)):
             if order.cancel_reason:
@@ -72,6 +73,13 @@ class Fulfillment:
             await self.load_transfers()
         if history and (self.can("orders.detail") or self.can("tasks.read")):
             for event in sorted(await self.rows(Trace), key=lambda e: e.revision, reverse=True):
+                # Personal review eligibility must stay out of the shared production index.
+                if (
+                    not self.indexed
+                    and event.action == "report"
+                    and event.operator_id == self.actor.person_id
+                ):
+                    self.my_reports.add(event.batch_id)
                 if self.can("orders.detail") or event.task_id in self.work:
                     self.traces[event.batch_id].append(
                         {
@@ -320,6 +328,31 @@ class Fulfillment:
         public, items, _ = self.orders[order_id]
         return {**public, "revision": str(self.revision), "items": items}
 
+    def review_restriction(self, batch, task):
+        # Match quality.inspect, including upstream reports outside the final station's history.
+        plan = self.versions[batch.version_id].inspection or {}
+        if (
+            self.indexed
+            or not plan.get("independent")
+            or not self.actor.permits(task.station_id, "quality.decide")
+        ):
+            return {}
+        if batch.id in self.my_reports:
+            return {"reviewConflict": "reported"}
+        if task.operator_id == self.actor.person_id:
+            return {"reviewConflict": "assigned"}
+        return {}
+
+    def first_state(self, tid):
+        task, batch, _ = self.details[tid]
+        if not batch.first_article or task.sequence != batch.entry_sequence:
+            return {}
+        # The compact workspace keeps just the newest trace, often the re-submission.
+        retry = batch.first_article == "pending" and any(
+            e["kind"] == "first.reject" and e["taskId"] == tid for e in self.traces[batch.id]
+        )
+        return {"firstArticle": batch.first_article, "firstRetest": retry}
+
     def lot_evidence(self, lot, *, restricted=False):
         b = self.lot_rows[lot["id"]]
         origin = self.lot_rows.get(b.origin_id)
@@ -340,6 +373,7 @@ class Fulfillment:
             "firstArticle": b.first_article,
             "opening": b.opening if not restricted else None,
             "inspection": self.versions[b.version_id].inspection,
+            **(self.review_restriction(b, self.tasks[b.id][-1]) if self.tasks[b.id] else {}),
         }
 
     def live_orders(self):
@@ -357,7 +391,7 @@ class Fulfillment:
                         **lot,
                         **self.lot_evidence(lot, restricted=True),
                         "technicalHold": self.lot_rows[lot["id"]].technical_hold,
-                        "tasks": lot["tasks"][-1:],
+                        "tasks": [{**lot["tasks"][-1], **self.first_state(last_id)}],
                         "records": [e for e in self.traces[lot["id"]] if e["taskId"] == last_id],
                     },
                 }
@@ -405,6 +439,7 @@ class Fulfillment:
                                 {
                                     **b,
                                     **self.lot_evidence(b),
+                                    "tasks": [{**t, **self.first_state(t["id"])} for t in b["tasks"]],
                                     "versionId": self.lot_rows[b["id"]].version_id,
                                     "technicalHold": self.lot_rows[b["id"]].technical_hold,
                                     "records": self.traces[b["id"]],
@@ -436,7 +471,9 @@ class Fulfillment:
                         "drawing": v.drawing,
                         "step": t.sequence + 1,
                         "purpose": batch.purpose,
-                        "firstArticle": batch.first_article if t.sequence == batch.entry_sequence else None,
+                        "firstArticle": None,
+                        **self.first_state(tid),
+                        **self.review_restriction(batch, t),
                         "inspection": v.inspection
                         if t.sequence == batch.entry_sequence and batch.first_article
                         else None,
@@ -454,11 +491,7 @@ class Fulfillment:
                             for fid in (
                                 [] if self.indexed else task_files(v, t.operation_id, self.program_ids)
                             )
-                            if local.can_view_file(fid)
-                            and (
-                                "engineering.read" in local.grants
-                                or (t.operator_id == self.actor.person_id and t.state != "completed")
-                            )
+                            if local.can_view_file(fid) and may_read_task_files(local, t)
                         ],
                         "legacyPrograms": bool(self.program_ids.intersection(shared)),
                         "requiredTypes": operation.get("requiredTypes", []),

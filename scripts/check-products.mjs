@@ -47,6 +47,13 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   page.setDefaultTimeout(11500);
   const ready=()=>q('.pc-results[aria-busy=false]').waitFor();
   const row=code=>q('.pc-rows tbody tr').filter({hasText:code});
+  const card=code=>q('.pc-cards article').filter({hasText:code});
+  const activeView=()=>q('.lp-view-switch [aria-pressed=true]').getAttribute('data-id');
+  const show=async id=>{
+    await click('product-style','main',id);
+    await ready();
+    assert.equal(await activeView(),id);
+  };
   const node=name=>q('.pc-tree [data-do=pc-node]').filter({hasText:name}).first();
   const change=async (key,value)=>{await q('.pc-list [data-pc-filter='+key+']').selectOption(value);await ready();};
   const search=async (words,code)=>{
@@ -57,7 +64,7 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   const clear=async()=>{await click('pc-clear','.pc-list');await ready();};
   const fit=async (name,width,height)=>{
     await page.setViewportSize({width,height});await page.evaluate(()=>document.fonts.ready);
-    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.fx-main,.fx-fields,.pc-page,.pc-layout,.pc-list,.pc-directory,.pc-rows,.pc-filters,.pc-picker,.pc-picker section,.pc-pick-row,.pc-cards,.pc-results,.fx-drawer')]
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('.fx-main,.fx-fields,.pc-page,.pc-layout,.pc-list,.pc-directory,.pc-toolbar,.lp-view-switch,.pc-rows,.pc-filters,.pc-picker,.pc-picker section,.pc-pick-row,.pc-cards,.pc-results,.fx-drawer')]
       .filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+3).map(el=>[el.className,el.clientWidth,el.scrollWidth]));
     await snap('catalog-'+name);assert.deepEqual(overflow,[],name+' has horizontal overflow');
   };
@@ -65,8 +72,24 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await click('station.template');await edit({});
   await view('products');await ready();
   await q('.pc-list').getByText('还没有产品').waitFor();
+  assert.equal(await activeView(),'cards');
   await seed(page);
   await page.reload();await view('products');await ready();
+  assert.equal(await activeView(),'cards');
+  await card('P-0128').waitFor();
+  await show('cards');
+  await fit('default',1440,900);
+  // Adaptive pagination can replace the initial rows during a reload. Query
+  // and measure the currently attached pane in the same browser task.
+  const grip=q('.pc-divider'),treeWidth=()=>page.evaluate(()=>document.querySelector('.pc-directory').offsetWidth);
+  const automatic=await treeWidth();
+  await grip.press('ArrowLeft');
+  assert.equal(await treeWidth(),automatic-8);
+  await page.reload();await view('products');await ready();
+  assert.equal(await treeWidth(),automatic-8,'remember the user-selected directory width');
+  await grip.press('Enter');
+  assert.equal(await treeWidth(),automatic);
+  await show('table');
   await q('.pc-list [data-list-size]').selectOption('20');await ready();
   assert.equal(await q('.pc-rows tbody tr').count(),20);
   await row('P-0316').getByText('图 B · V3').waitFor();
@@ -74,6 +97,9 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await fit('library',1440,900);
   await click('theme');await fit('dark',1280,800);await click('theme');
   await fit('medium',960,720);await fit('phone',390,844);await fit('small',320,640);
+  await show('cards');await card('P-0128').waitFor();
+  await fit('cards-small',320,640);
+  await show('table');
   await q('.lp-compact summary').click();
   await click('pc-more');await fit('short',1366,590);
   assert.ok(await q('.pc-results').evaluate(el=>el.clientHeight>150));
@@ -83,12 +109,28 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await row('P-2106').scrollIntoViewIfNeeded();
   const previous=await scrollTop();assert.ok(previous>100);
   await row('P-2106').click();await q('.fx-drawer').getByText('PZ-6').waitFor();
+  await q('.pc-directory').waitFor();
   const withDrawer=await scrollTop();
   await click('open-book','','product');await click('book-close');
+  await q('.pc-directory').waitFor();
   const afterBook=await scrollTop();await click('close','.fx-drawer');
   const afterClose=await scrollTop();
   assert.ok(Math.abs(afterClose-previous)<5,'list position changed '+JSON.stringify({previous,withDrawer,afterBook,afterClose}));
   await click('pc-mode','','customer');
+  const tree=q('.pc-tree');
+  const top=await tree.evaluate(el=>{el.scrollTop=150;return el.scrollTop;});
+  assert.ok(top>0);
+  await row('P-2106').click();await q('.fx-drawer').getByText('PZ-6').waitFor();
+  assert.equal(await tree.evaluate(el=>el.scrollTop),top);
+  await click('pc-mode','','category');
+  await click('pc-mode','','customer');
+  assert.equal(await tree.evaluate(el=>el.scrollTop),top);
+  assert.ok(await q('.fx-drawer').isVisible());
+  await click('pc-collapse');
+  await click('close','.fx-drawer');
+  assert.equal(await q('[data-do=pc-collapse]').getAttribute('aria-expanded'),'false');
+  await click('pc-collapse');
+  assert.equal(await tree.evaluate(el=>el.scrollTop),top);
   await q('[data-pc-dir-filter]').fill('配套客户 10');
   assert.equal(await q('.pc-tree [data-do=pc-node]').count(),1);
   await node('配套客户 10').click();await ready();await row('P-2109').waitFor();
@@ -99,6 +141,18 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await click('pc-mode','','customer');await node('华辰液压').click();await ready();
   assert.equal(await q('.pc-rows tbody tr').count(),1);
   await row('P-0316').waitFor();await fit('customer',1440,900);
+  await row('P-0316').locator('input').check();
+  const requests=[];
+  const trackCatalog=request=>{if(request.url().includes('/product-catalog?'))requests.push(request.url());};
+  page.on('request',trackCatalog);
+  await show('cards');
+  assert.equal(await q('.pc-cards article').count(),1);
+  assert.ok(await card('P-0316').locator('input').isChecked());
+  await show('table');
+  assert.ok(await row('P-0316').locator('input').isChecked());
+  page.off('request',trackCatalog);
+  assert.deepEqual(requests,[],'changing view should not reload a complete filtered page');
+  await click('pc-deselect');
   await click('pc-collapse');await q('.pc-list [data-pc-filter=customer]').waitFor();
   await clear();await click('pc-collapse');await click('pc-mode','','category');
   await click('pc-more');await change('operation','精铣');await change('tag','试制件');
@@ -106,9 +160,12 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await change('state','ready');await row('P-0316').waitFor();
   await clear();await search('fk210 海川','P-0421');
   assert.equal(await q('.pc-rows tbody tr').count(),1);
-  await search('HC077','P-0316');await clear();
-  await click('product-style');await q('.pc-cards article').first().waitFor();await fit('cards',1440,900);
-  await click('product-style');await row('P-0316').locator('[data-do=pc-star]').click();
+  await search('HC077','P-0316');await show('cards');
+  assert.equal(await q('.pc-list [data-pc-query]').inputValue(),'HC077');
+  assert.equal(await q('.pc-cards article').count(),1);
+  await card('P-0316').getByText('试制件').waitFor();await clear();
+  await q('.pc-cards article').first().waitFor();await fit('cards',1440,900);
+  await show('table');await row('P-0316').locator('[data-do=pc-star]').click();
   await row('P-0316').locator('.pc-star[aria-pressed=true]').waitFor();
   await click('pc-view','','favorite');await ready();
   assert.equal(await q('.pc-rows tbody tr').count(),1);
@@ -154,7 +211,8 @@ export async function checkProducts({page,q,view,click,fill,edit,snap,secret}){
   await fit('new-product',1440,900);
   await click('cancel','.fx-modal');await clear();
   await page.reload();await view('products');await ready();
-  await click('pc-view','','favorite');await ready();await row('P-0316').waitFor();
+  assert.equal(await activeView(),'cards');
+  await click('pc-view','','favorite');await ready();await card('P-0316').waitFor();
   await click('quick');await q('.fx-quick input').fill('PZ-11');
   await q('.fx-quick [role=option]').filter({hasText:'P-2111'}).click();
   await q('.fx-drawer').getByText('PZ-11').waitFor();

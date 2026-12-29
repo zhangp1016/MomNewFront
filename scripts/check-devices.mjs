@@ -30,7 +30,7 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   const waitText=(sel,pattern)=>q(sel).filter({hasText:pattern}).first().waitFor();
   const asset=async ()=>{
     await view('resources');
-    await q('tr[data-do]').filter({hasText:'VMC-850'}).first().click();
+    await q('.rs-spec-card').filter({hasText:'VMC-850'}).first().click();
     await q('.fx-drawer [data-section=machine]:not([open]) > summary').click();
     await waitText('.fx-drawer','EQ-02');
   };
@@ -64,6 +64,7 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
     capturedAt:new Date(now+(seq-49)*1000).toISOString(),rpm:1800,loadPct:40+seq%13,
     powerKw:2.5,feedMmMin:120,tool:'T04',program:'O805',block:'N'+Math.floor(seq/8)*10,...overrides});
   const data=Array.from({length:50},(_,i)=>sample(i));
+  data[49].mode='jog';
   data[25].incident={ref:'CAP-1',category:'chipping',source:'只读网关',policy:'现场 V2',detail:'疑似崩刃 · 核实刀具'};
   data[27].feedback={ref:'CAP-1',source:'机床反馈',state:'stopped'};
   const report=execFileSync('.venv/bin/python',['-m','minimom.gateway','--send'],{
@@ -81,6 +82,8 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await snap('install-online-layout');
   await q('[data-tool=exit]').click();
   await view('workshop');
+  const entryForStation=q('.workshop-info .mc-station').filter({hasText:'CNC-02'});
+  await entryForStation.locator('[data-telemetry]').filter({hasText:'点动 · 1800 r/min'}).waitFor({state:'attached'});
   await open('CNC-02');
   await waitText('.fx-drawer','隔离联调网关');
   await waitText('.fx-drawer','1 项监护待核查');
@@ -309,6 +312,17 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await q('form [name=category]').selectOption('breakage');
   await edit({note:'人工上报待复核'});
   await waitText('.fx-device-record','人工上报待复核');
+  await tab('events');
+  await waitText('.mw-event','人工上报待复核');
+  assert.equal(await q('.mw-event[data-case-state=closed]').count(),0);
+  await snap('panorama-issues');
+  await eq('eq-filter','alerts');
+  await waitText('.mw-event[data-case-state=closed]','疑似崩刃');
+  await q('.mw-event[data-case-state=closed] [data-do=eq-trace]').waitFor();
+  await fit(390,850);await fit(1440,1020);
+  await snap('panorama-alarms');
+  await q('.mw-event[data-case-state=open] [data-record]').first().click();
+  await waitText('.fx-device-record','人工上报待复核');
   await tab('program');
   await eq('open-task');
   const shortcut=q('.fx-drawer [data-do=task-program]');
@@ -342,8 +356,30 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   assert.equal(await q('.fx-device-record .fx-device-trail[open]').count(),1);
   await fit(390,850);
   await fit(1440,1020);
+  const shift=Date.now();
+  await post([sample(52,{capturedAt:new Date(shift-1000).toISOString()}),
+    sample(53,{capturedAt:new Date(shift).toISOString(),tool:'T07'})]);
+  await tab('tools');
+  await waitText('.mw-signal','T04 → T07');
+  await eq('device.service');
+  const type=q('.fx-modal select[name=category]');
+  await type.selectOption('plan');
+  assert.equal(await q('.fx-modal [name=tool]').isVisible(),false);
+  await edit({nextDue:'2099-01-01',note:'检查润滑与冷却系统'});
+  await waitText('.mw-plan','2099-01-01');
+  await eq('device.service');
+  await type.selectOption('replace');
+  assert.equal(await q('.fx-modal [name=nextDue]').isVisible(),false);
+  await edit({tool:'T07',note:'人工确认更换刀片'});
+  await waitText('.mw-service','人工确认更换刀片');
+  await waitText('.mw-plan','2099-01-01');
+  await snap('panorama-service');
+  await fit(390,850);await snap('panorama-service-mobile');
+  await fit(1440,1020);
+  await q('.mw-signal [data-do=eq-trace]').first().click();
+  await waitText('.rt-inspector','#53');
   await press('view','inspection');
-  await post([{seq:52,capturedAt:new Date().toISOString(),state:'offline'}]);
+  await post([{seq:54,capturedAt:new Date().toISOString(),state:'offline'}]);
   await waitText('#monitor-state','离线');
   await waitText('.ip-live','采集通道离线');
   assert.equal(await q('.ip-live [data-live-alarm]').count(),0);
@@ -369,6 +405,10 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await snap('107-assistant');
   await ask('查看设备状态','本地规则查证');
   await q('#mom-assistant [data-close]').click();
+  await view('workshop');
+  if(!await entryForStation.isVisible())await q('.workshop-info summary').click();
+  await entryForStation.filter({hasText:'离线 · 1 项待核查'}).waitFor();
+  assert.doesNotMatch(await entryForStation.textContent(),/点动|1800 r\/min/);
   await asset();
   await network('.fx-drawer','已离线');
   await click('asset-monitor');
@@ -381,7 +421,7 @@ async function verifyDevices({page,q,view,click,edit,fill,snap,open,tab,press,eq
   await q('[data-tool=edit]').click();
   const coordinate=q('[data-field=x]');
   await coordinate.fill('-5.9');
-  await post([sample(53,{capturedAt:new Date().toISOString(),state:'idle'})]);
+  await post([sample(55,{capturedAt:new Date().toISOString(),state:'idle'})]);
   await network('#layout-editor','已联网');
   await q('#world .machine-tag[data-state="待机"]').filter({hasText:'CNC-02'}).waitFor({state:'attached'});
   assert.equal(await coordinate.inputValue(),'-5.9');

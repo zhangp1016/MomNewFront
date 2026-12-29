@@ -1,7 +1,9 @@
+import {newUuid} from './uuid.js';
 import {esc,icon,lookup,tag,listOptions} from './ui.js';
 import {buildPlan,modelOf,problems} from './floor-plan.js';
-import {appearanceSource,canConfigure,canSync,descriptions,displayName,families,familyHint,footprint,installations,intendedModel,modelLabel,presets,shapeOf,thumbnail} from './appearance-data.js';
+import {appearanceSource,canConfigure,canSync,descriptions,displayName,families,familyHint,footprint,installations,intendedModel,modelLabel,presets,recommendation,shapeOf,thumbnail} from './appearance-data.js';
 import {createPreview} from './appearance-preview.js';
+import {allowsShape,machineKey} from './type-data.js';
 
 const button=(key,label,value='',style='ui-secondary',symbol='',attributes='')=>
   `<button type="button" data-rs="${key}" data-value="${esc(value)}" class="${style}" ${attributes}>${symbol?icon(symbol):''}${esc(label)}</button>`;
@@ -17,7 +19,7 @@ const metric='type="number" min="0.3" max="12" step="0.01"';
 
 // Preview the same oriented rectangles the layout editor and server validate. A failed
 // check blocks just this selection. The default can still be saved for future installs.
-export function impactError(d,stations,model){
+export function impactError(d,stations,model,installing=false){
   if(!stations.length||!model)return '';
   const test={...d,sceneModels:[{...model,active:true},...d.sceneModels]};
   const ids=new Set(stations);
@@ -27,7 +29,7 @@ export function impactError(d,stations,model){
     for(const item of plan.items){
       if(!ids.has(item.stationId))continue;
       const station=lookup(d.stations,item.stationId);
-      if(station.type!==model.type)return station.code+' 的工位类型不匹配';
+      if(!installing&&station.type!==model.type)return station.code+' 的工位类型不匹配';
       item.modelId=model.id;
     }
     const errors=problems(test,plan);
@@ -65,19 +67,23 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
   const [aid,restore]=extra.split('|'),asset=lookup(spec?.assets,aid);
   if(!canConfigure(ctx)||!spec?.active||spec.type!=='machine'||aid&&(!asset?.active||!can('assets.edit')))
     throw Error('当前规格或实物不能配置外观。');
-  const history=asset||spec,chosen=modelOf(d,restore||history.appearanceId);
-  const hint=familyHint(d,spec),all=presets(d),refs=installations(d,spec);
+  const startUpload=restore==='upload'&&can('documents.download');
+  const history=asset||spec,chosen=modelOf(d,startUpload?history.appearanceId:restore||history.appearanceId);
+  if(chosen?.hidden&&history.appearanceId!==chosen.id)throw Error('该预置已隐藏，请恢复选用后再关联。');
+  const hint=familyHint(d,spec),all=presets(d,history.appearanceId).filter(m=>m.type!=='manual'),refs=installations(d,spec);
+  const suited=m=>!!family&&m.type===family&&allowsShape(machineKey(spec),m);
   const fixed=asset?.stationId?lookup(d.stations,asset.stationId)?.type:hint.fixed?hint.type:null;
   const defaults=intendedModel(d,spec);
-  const preferred=chosen||defaults;
+  const suggested=recommendation(d,spec);
+  const preferred=chosen||(!defaults?.hidden&&defaults)||suggested;
   let family=fixed||preferred?.type||hint.type||'';
   const own=d.sceneModels.filter(m=>m.active&&!m.builtin&&families[m.type]&&(!m.custom||m.resourceId===rid));
   const archived=spec.models.filter(m=>m.purpose==='display'&&m.validation!=='revoked'&&m.fileId&&/\.glb$/i.test(m.fileName));
   const canUpload=can('documents.download');
-  let tab=preferred&&!preferred.builtin?'owned':'system';
-  let selected=preferred?.id||all.find(m=>m.type===family)?.id||'';
-  let uploading=false,follow=false,quality='shop',showAll=false,dirty=false,saving=false,ready=false;
-  let previewKey=0,nonce=crypto.randomUUID(),timer,previewError='';
+  let tab=startUpload||preferred&&!preferred.builtin?'owned':'system';
+  let selected=preferred?.id||all.find(suited)?.id||'';
+  let uploading=startUpload,follow=false,quality='shop',showAll=false,dirty=false,saving=false,ready=false;
+  let previewKey=0,nonce=newUuid(),timer,previewError='';
   const activeStations=new Set(),preview=createPreview();
   const dialog=document.createElement('dialog');
   dialog.className='rs-editor';
@@ -89,7 +95,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
       <small>${esc([spec.code,spec.name,asset?.code,!asset&&d.factory.multi&&'全厂规格'].filter(Boolean).join(' · '))}</small>
     </div></div>
     <div class="rs-head">${options('type','设备结构',typeChoices,family)}
-      ${button('cancel','返回资源详情','','ui-link','undo')}</div>
+      ${button('cancel',ctx.s.resourceTab==='visuals'?'返回三维外观':'返回资源详情','','ui-link','undo')}</div>
   </header>
   <div class="rs-work">
     <section class="rs-options">
@@ -97,7 +103,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
         ${button('tab','系统预置','system','','layers')}${button('tab','企业自有','owned','','product')}
       </div>
       <div data-choices></div>
-      ${localForm(spec,preferred||all.find(m=>m.type===family),archived,canUpload)}
+      ${localForm(spec,preferred||all.find(suited),archived,canUpload)}
       <div data-rule></div>
     </section>
     <section class="rs-view">
@@ -135,7 +141,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
   let returnFocus;
   const file=key=>control(key).files[0];
   const source=()=>archived.find(m=>m.id===control('archive')?.value);
-  const base=()=>all.find(m=>m.type===family);
+  const base=()=>suggested&&suited(suggested)?suggested:all.find(suited);
   const newModel=()=>({id:'new',custom:true,type:family,active:true,name:control('name').value.trim(),version:control('version').value.trim(),
     width:control('width').valueAsNumber,depth:control('depth').valueAsNumber,front:Number(control('front').value),
     detailed:source()?!!control('linkedDetail').value:!control('shared').checked});
@@ -147,9 +153,9 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
   };
   control('type').disabled=!!fixed||!!asset&&!!defaults;
   const card=(m,grid=false)=>{
-    const compatible=!!family&&m.type===family;
+    const compatible=suited(m);
     const active=!uploading&&!follow&&selected===m.id;
-    const desc=m.builtin?descriptions[shapeOf(m)]:m.version||footprint(m);
+    const desc=m.hidden?'已隐藏 · 当前使用':m.builtin?descriptions[shapeOf(m)]:m.version||footprint(m);
     return `<button type="button" class="rs-option" data-rs="pick" data-value="${m.id}" ${pressed(active)} ${compatible?'':'disabled'}>
       <span>${thumbnail(m)}</span><span><b>${esc(displayName(m))}</b><small>${esc(desc)}</small></span>
       ${active?icon('check'):grid&&!compatible?'<small>不适用</small>':''}</button>`;
@@ -160,13 +166,13 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
     $('footer').hidden=showAll;
     if(showAll){
       $('.rs-all').innerHTML=`<div class="fx-pair"><div><h2>全部预置 · ${all.length} 款</h2>
-        <small>${family?'适用于当前结构的外观有 '+all.filter(m=>m.type===family).length+' 款':'请先选择设备结构'} · 辅助设施可在车间布局中添加</small></div>${button('back','返回选择','','ui-secondary','undo')}</div>
+        <small>${family?'适用于当前结构的外观有 '+all.filter(suited).length+' 款':'请先选择设备结构'} · 辅助设施可在车间布局中添加</small></div>${button('back','返回选择','','ui-secondary','undo')}</div>
         <div class="rs-grid">${all.map(m=>card(m,true)).join('')}</div>`;
       return;
     }
     $('[data-local]').hidden=!uploading;
     for(const b of dialog.querySelectorAll('[data-rs=tab]'))b.setAttribute('aria-pressed',String(b.dataset.value===tab&&!follow));
-    const system=tab==='system',choices=(system?all:own).filter(m=>m.type===family);
+    const system=tab==='system',choices=(system?all:own).filter(suited);
     $('[data-choices]').innerHTML=`<div class="fx-pair"><b>${uploading?'上传或复用外观':esc(families[family]||'选择设备结构')+' · '+choices.length+' 款'}</b>
       ${system?button('all','全部预置 '+all.length+' 款','','ui-link','layers'):
         canUpload&&!uploading?button('new','上传或复用 GLB','','ui-link','plus'):''}</div>
@@ -180,7 +186,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
     let issue='';
     if(hint.mixed&&!asset)issue='同一规格安装了多种结构，请先核对实物与工位。';
     else if(!family||!m)issue='请选择设备结构和一款外观。';
-    else if(m.type!==family)issue='外观与工位结构不匹配。';
+    else if(!suited(m))issue='外观与设备类型不匹配。';
     else if(asset?.stationId&&!canSync(ctx))issue='更新已安装设备需要布局编辑权限。';
     else if(uploading&&!source()&&(!file('light')||m.detailed&&!file('detail')))issue='请补齐展示文件。';
     else if(uploading&&(!form.checkValidity()||!m.name||!m.version))issue='请核对名称、版本和占地尺寸。';
@@ -207,9 +213,10 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
       (installs.length?`<div class="fx-pair"><b>已安装设备 · ${installs.length} 台</b>
        ${asset?'':tag('默认保留原外观','warn')}</div>
        ${installs.map(({station,asset:a,model})=>{
-         const fixed=asset||a.appearanceId||!canSync(ctx)||!m||m.id===model?.id;
+         const aligned=m&&m.id===(model?.baseId||model?.id);
+         const fixed=asset||a.appearanceId||!canSync(ctx)||!m||aligned;
          const label=[lookup(d.areas,station.areaId)?.name,'工位 '+station.code,'设备 '+a.code].filter(Boolean).join(' · ');
-         const note=asset?'随本次更新':a.appearanceId?'单机指定':!canSync(ctx)?'无同步权限':m&&m.id===model?.id?'已一致':'同步更新';
+         const note=asset?'随本次更新':a.appearanceId?'单机指定':!canSync(ctx)?'无同步权限':aligned?'已一致':'同步更新';
          return `<label class="rs-sync">${asset?'':`<input type="checkbox" data-sync="${station.id}" ${fixed?'disabled':''} ${activeStations.has(station.id)?'checked':''}>`}
            <span>${esc(label)}<small>当前 · ${esc(modelLabel(model))}</small></span><b>${note}</b></label>`;
        }).join('')}`:'<small>尚未安装，保存外观不会创建工位或实物。</small>');
@@ -269,7 +276,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
   function chooseTab(next){
     tab=next;follow=false;
     const pick=tab==='system'?all:own;
-    selected=pick.find(m=>m.id===preferred?.id&&family===m.type)?.id||pick.find(m=>m.type===family)?.id||'';
+    selected=pick.find(m=>m.id===preferred?.id&&suited(m))?.id||pick.find(suited)?.id||'';
     uploading=tab==='owned'&&!selected&&canUpload;
     reset();
   }
@@ -289,7 +296,7 @@ export function editAppearance(ctx,rid,extra,onSave,onClose){
     confirmation.hidden=false;
     $('[data-rs=continue]').focus({preventScroll:true});
   }
-  function markDirty(){dirty=true;nonce=crypto.randomUUID();}
+  function markDirty(){dirty=true;nonce=newUuid();}
   dialog.addEventListener('click',e=>{
     const b=e.target.closest('[data-rs]');
     if(!b||saving)return;

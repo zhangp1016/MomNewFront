@@ -1,9 +1,9 @@
-import {checkpoint,focusLine} from './fulfillment-focus.js';
+import {checkpoint,deliveryStage,focusLine} from './fulfillment-focus.js';
 import {orderChoice} from './product-picker.js';
 import {orderStates} from '../services/order-query.js';
 import {history,orderChanges} from './adjustments.js';
 import {shippingPage} from './shipping.js';
-import {taskStates} from '../services/contracts.js';
+import {workBucket,workStatus} from './station-data.js';
 import {areaName,canForOrder,canForSteps} from './areas.js';
 import {bar,btn,confirm,count,data,fields,group,hint,input,lines,link,lookup,note,primary,removeRow,row,tag,when} from './ui.js';
 import {book,grid,pagedPanels,panel,strip} from './book.js';
@@ -67,6 +67,7 @@ export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
   const arrange=l=>plan&&balance(l)>0&&effectiveVersions(d,l.productId).some(v=>canForSteps(ctx,v.operations,'orders.plan'))&&primary('batch.dispatch','下达批次',l.id);
   const summary=()=>panel('clipboard','履约进度',strip(['要求交期',o.due],['人工预计交付',scheduled.forecast,scheduled.forecast>o.due?'danger':''],
     ['订单数量',o.quantity+' 件'],['欠交',o.quantity-o.shipped+' 件',o.quantity>o.shipped?'warn':''],['合格',o.good+' 件','info'],['已交付',o.shipped+' 件'],['可交付',all.reduce((n,{b})=>n+b.available,0)+' 件'])+
+    (deliveryStage(o)?row('交付进度',deliveryStage(o)):'')+
     (o.attention?row('优先核对',focusLine(o.attention))+row('岗位 / 复核节点',o.attention.role+' · '+checkpoint(o.attention)):'')+
     bar(tag(orderStates[o.state],'info'),...o.risks.map(r=>tag(r.label,['blocked','overdue','hold'].includes(r.code)?'danger':'warn'))),link('book-tab','下一步 · '+next,page))+
     grid(panel('history','计划与实绩',row('客户单号',o.reference)+row('登记日期',o.registeredOn)+row('计划开工',scheduled.planStart)+row('计划完工',scheduled.planEnd)+
@@ -90,7 +91,7 @@ export function orderBook(ctx,o,{batchPanel,ledger,orderFocus}){
   const execution=()=>batchGrid((l,b)=>(b.technicalHold?hint('技术暂停 · '+b.technicalHold):'')+b.tasks.map((t,i)=>{
     const st=lookup(d.stations,t.stationId),task=lookup(d.tasks,t.id);
     return group((i+1)+'. '+t.name,[areaName(d,st?.areaId),t.stationCode,task?.operator].filter(Boolean).join(' · '),
-      tag(taskStates[t.state],t.state==='blocked'?'danger':t.state==='completed'?'ok':'info'),
+      tag(workStatus(task||t),t.state==='blocked'?'danger':t.state==='completed'?'ok':workBucket(task||t)==='pendingInspection'?'warn':'info'),
       row('工序进度',t.done+' / '+b.quantity+' 件')+bar(task&&link('open-task','任务详情',t.id),st?.active&&link('locate','车间定位',st.id,t.id)));
   }).join('')+(d.transfers||[]).filter(x=>x.batchId===b.id).map(x=>link('open-transfer',x.sourceArea+' → '+x.targetArea,x.id)).join(''));
   const quality=()=>batchGrid((l,b)=>row('待判 / 冻结 / 已放行',b.hold+' / '+b.frozen+' / '+b.released+' 件')+

@@ -4,6 +4,27 @@ import {parts,paintedTexture,decal} from './workshop-graphics.js';
 const mat=(color,metalness=.27,roughness=.45)=>new T.MeshStandardMaterial({color,metalness,roughness});
 const paint=color=>new T.MeshBasicMaterial({color,toneMapped:false});
 
+const footprints={
+  qc:[3,1.4],manual:[2,1.5],mill:[3.55,2.34],lathe:[4.07,2.08],drill:[.9,1.4],
+  rack:[1.85,.9],bench:[1.55,.85],cart:[.92,1.1],facility:[1,1]
+};
+
+// A resized copy must have the same proportions here and in the workshop.
+export function equipmentFrame(type,width,depth){
+  const [baseWidth,baseDepth]=footprints[type];
+  const w=width||baseWidth,d=depth||baseDepth;
+  const appearance=new T.Group();
+  appearance.scale.set(w/baseWidth,Math.min(1.5,Math.sqrt(w*d/baseWidth/baseDepth)),d/baseDepth);
+  return {appearance,width:w,depth:d};
+}
+
+export function facilityAppearance(model){
+  if(!['rack','cart','bench'].includes(model.type))return null;
+  const {appearance}=equipmentFrame(model.type,model.width,model.depth);
+  fitEquipment(appearance,model);
+  return appearance;
+}
+
 function nameplate(parent,id,x,y,z,w){
   const texture=paintedTexture(384,96,ctx=>{
     ctx.fillStyle='#203349';ctx.fillRect(0,0,384,96);

@@ -9,10 +9,30 @@ function corners(x,z,rx,rz,h){
   return points;
 }
 
-export function frameWorkshop({width,height,fov,mode,items=[],editing=false,walls=true,regions={},room={width:24,depth:22}}){
+// A third row can hide the machine fronts behind it in the low oblique view.
+// Count only stations in the same sightline, ignoring perimeter furniture.
+function overviewElevation(layout){
+  const stations=layout.filter(item=>item.device&&item.modelWidth>0&&item.modelDepth>0).map(item=>{
+    const a=MathUtils.degToRad(item.angle||0);
+    const halfWidth=(item.modelWidth*Math.abs(Math.cos(a))+item.modelDepth*Math.abs(Math.sin(a)))/2;
+    return {x:item.x,z:item.z,halfWidth};
+  });
+  for(const center of stations){
+    let front=false,back=false;
+    for(const other of stations){
+      if(Math.abs(center.x-other.x)>=center.halfWidth+other.halfWidth)continue;
+      if(other.z>center.z)front=true;
+      if(other.z<center.z)back=true;
+      if(front&&back)return 40;
+    }
+  }
+  return 28;
+}
+
+export function frameWorkshop({width,height,fov,mode,items=[],layout=[],editing=false,walls=true,regions={},room={width:24,depth:22}}){
   const top=mode==='top';
   const single=items.length===1&&!editing;
-  const elevation=MathUtils.degToRad(top?89.97:single?23:width<600?54:items.length?44:editing?42:28);
+  const elevation=MathUtils.degToRad(top?89.97:single?23:width<600?54:items.length?44:editing?42:overviewElevation(layout));
   const azimuth=MathUtils.degToRad(top?0:single?items[0].angle+(items[0].angle<0?-9:9):width<760?3:items.length||editing?4:0);
   const normal=new Vector3(Math.sin(azimuth)*Math.cos(elevation),Math.sin(elevation),Math.cos(azimuth)*Math.cos(elevation));
   const right=new Vector3(Math.cos(azimuth),0,-Math.sin(azimuth));

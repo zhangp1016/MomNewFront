@@ -23,7 +23,7 @@ export function placeLabels(anchors,{width,height,obstacles=[],density='standard
     const maxDrift=a.priority>=2?172:125;
     let result;
     for(const kind of variants){
-      const [w,h]=kind==='compact'&&a.reason?[142,53]:kind==='pin'&&width<600?[77,27]:sizes[kind];
+      const [w,h]=kind==='editing'&&a.placement?[134,28]:kind==='compact'&&a.reason?[142,53]:kind==='pin'&&width<600?[77,27]:sizes[kind];
       if(w>width-margin*2||h>height-margin*2)continue;
       const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
       const side=a.side&&width>=760&&['pin','compact'].includes(kind)?a.side:0;

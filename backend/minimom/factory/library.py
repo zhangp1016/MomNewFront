@@ -5,6 +5,7 @@ from sqlalchemy import or_, select
 from .categories import Directory, read_tags
 from .context import iso
 from .documents import common_ids, task_files
+from .equipment import station_point
 from .fields import ensure
 from .fulfillment import grouped
 from .tables import (
@@ -181,6 +182,10 @@ class Library:
     def effective(self, v):
         product = self.products[v.product_id]
         if not product.active or v.state != "published":
+            return False
+        # A historical batch keeps its published package after a station retires.
+        # Do not suggest that route for a new dispatch (validate_route rejects it).
+        if any(not self.stations[step["stationId"]].active for step in v.operations):
             return False
         return not product.current_drawing or (
             product.current_drawing == v.drawing
@@ -365,11 +370,21 @@ class Library:
                 "available": a.balance if state == "available" else 0,
             }
             if live:
+                installed = r.kind == "machine" and a.active and a.station_id
+                station = self.stations.get(a.station_id) if installed else None
+                previous = a.previous_storage
+                if (
+                    installed
+                    and previous
+                    and self.can("assets.edit")
+                    and self.actor.for_right("assets.edit").can_view_asset(previous["areaId"], None)
+                ):
+                    item["previousStorage"] = previous
                 item.update(
                     areaId=a.area_id,
                     **self.appearance_info(r.id, a.id),
                     active=a.active,
-                    location=a.location,
+                    location=station_point(station) if station else "" if installed else a.location,
                     balance=a.balance,
                     moves=[
                         {
@@ -405,6 +420,10 @@ class Library:
             "models": [self.model_ref(m) for m in self.model_list[r.id]],
         }
         if live:
+            if r.kind == "machine":
+                data["stationType"] = r.station_kind
+                data["equipmentTypeId"] = r.equipment_type_id or r.station_kind
+                data["legacyType"] = not r.equipment_type_id
             data.update(
                 specification=r.specification,
                 brand=r.brand or "",

@@ -76,6 +76,21 @@ def arguments() -> argparse.Namespace:
     for cmd in (backup, restore):
         versions = cmd.add_mutually_exclusive_group()
         versions.add_argument(
+            "--from-types", action="store_true", help="verify a 0020_types database before migration"
+        )
+        versions.add_argument(
+            "--from-equipment", action="store_true", help="verify a 0019_equipment database before migration"
+        )
+        versions.add_argument(
+            "--from-numbering", action="store_true", help="verify a 0018_numbering database before migration"
+        )
+        versions.add_argument(
+            "--from-service", action="store_true", help="verify a 0017_service database before migration"
+        )
+        versions.add_argument(
+            "--from-v09968", action="store_true", help="verify a 0016_commission database before migration"
+        )
+        versions.add_argument(
             "--from-v09955", action="store_true", help="verify a V0.99.40–V0.99.57 database before migration"
         )
         versions.add_argument(
@@ -190,6 +205,11 @@ async def administer(args: argparse.Namespace, db: Database) -> str:
                 from_v09919=getattr(args, "from_v09919", False),
                 from_v09934=getattr(args, "from_v09934", False),
                 from_v09955=getattr(args, "from_v09955", False),
+                from_v09968=getattr(args, "from_v09968", False),
+                from_service=getattr(args, "from_service", False),
+                from_numbering=getattr(args, "from_numbering", False),
+                from_equipment=getattr(args, "from_equipment", False),
+                from_types=getattr(args, "from_types", False),
                 from_v09939=getattr(args, "from_v09939", False),
             )
         except SnapshotError as error:

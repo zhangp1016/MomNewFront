@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFile} from 'node:fs/promises';
 import {Box3,Vector3} from 'three';
+import {bindSignalLamps,stationVisual} from '../src/workshop-motion.js';
 import {presetShape} from '../src/machines/presets.js';
+import {equipmentFrame,facilityAppearance} from '../src/workshop-equipment.js';
 import {indexInspectionParts} from '../src/machines/part-index.js';
 import {appliedModel,assignmentLabel,compatible,familyHint,intendedModel,recommendation,usesWholeModel} from '../src/factory/appearance-data.js';
 import {impactError} from '../src/factory/appearance-editor.js';
+import {applicable,visualReferences} from '../src/factory/appearance-catalog.js';
+import {matches} from '../src/factory/find.js';
+import {presetOf} from '../src/factory/type-data.js';
 import {parseAppearance} from '../src/factory/display-glb.js';
 import {buildPlan,restorePlan,sceneItems} from '../src/factory/floor-plan.js';
 import {resources} from '../src/factory/resource-ledger.js';
@@ -37,6 +43,215 @@ function sample(){
   const spec={id:'r',name:'车床',type:'machine',code:'001',active:true,models:[],assets:[],unit:'台'};
   return {resources:[spec],stations,sceneModels:models,layouts:[layout],areas:[{id:'A',name:'一车间'}],factory:{areaId,factoryWide:true,areaFull:true}};
 }
+
+test('资源台账默认卡片，模型入口按权限展示且不计入规格',()=>{
+  const d=sample(),s={q:'',filter:''};
+  const ctx={d,s,can:()=>true};
+  const {body}=resources(ctx);
+  assert.match(body,/data-do="resource-style" data-id="cards" aria-pressed="true"/);
+  assert.match(body,/class="rs-spec-card"/);
+  assert.match(body,/data-do="list-filter" data-id="facilities" aria-pressed="false">辅助设施 <b>0 款/);
+  assert.doesNotMatch(body,/data-do="resource-tab" data-id="models"/);
+  assert.match(body,/全部规格 <b>1<\/b>/);
+  assert.match(body,/工装夹具 <b>0<\/b>/);
+  s.resourceCards=false;
+  ctx.can=right=>right!=='models.read';
+  const table=resources(ctx).body;
+  assert.match(table,/rs-ledger/);
+  assert.match(table,/制造设备 <b>1<\/b>/);
+  assert.doesNotMatch(table,/rs-spec-card|辅助设施|data-card-model|rs-workspaces|软件授权/);
+});
+
+test('三维外观的卡片和列表共享筛选、选择和引用，布局独立于台账',()=>{
+  const d=sample(),s={resourceTab:'visuals',resourceCards:false,q:'',id:'personal'};
+  const ctx={d,s,can:()=>true};
+  const [first,second,third]=d.sceneModels;
+  Object.assign(first,{code:'SYS-COMPACT',hidden:true});
+  Object.assign(second,{code:'SYS-CNC',active:false});
+  Object.assign(third,{name:'改装 "车床" <01>',code:'VIS-01',resourceId:'r'});
+  d.resources[0].appearanceId=third.id;
+  const grid=resources(ctx);
+  assert.match(grid.body,/rs-visual-grid/);
+  assert.match(grid.body,/data-do="visual-style" data-id="cards" aria-pressed="true"/);
+  assert.match(grid.body,/class="rs-visual-check"/);
+  assert.match(grid.body,/data-card-model="personal"/);
+  assert.match(grid.body,/已隐藏/);
+  assert.match(grid.body,/已停用/);
+  assert.doesNotMatch(grid.body,/<01>/);
+  assert.match(grid.body,/改装 &quot;车床&quot; &lt;01&gt; · V1/);
+  Object.assign(s,{filter:'owned',visualUse:'制造设备',q:'001'});
+  for(const visualCards of [false,true]){
+    s.visualCards=visualCards;
+    const {body,drawer}=resources(ctx);
+    assert.match(body,visualCards?/rs-visual-grid/:/rs-visual-table/);
+    assert.match(body,/data-selected="true"/);
+    assert.match(body,/VIS-01/);
+    assert.match(body,/1 个规格 · 0 台已应用/);
+    assert.doesNotMatch(body,/SYS-COMPACT|SYS-CNC/);
+    assert.equal(drawer.ref,grid.drawer.ref);
+    assert.match(drawer.body,/data-visual="personal"/);
+  }
+  s.visualUse='辅助设施';
+  assert.match(resources(ctx).body,/暂无符合条件的外观/);
+  assert.equal(resources(ctx).drawer,null);
+});
+
+test('辅助设施预览匹配车间各自的结构，企业副本保留占地比例',()=>{
+  const size=model=>new Box3().setFromObject(facilityAppearance(model)).getSize(new Vector3());
+  const bench=size({type:'bench'}),cart=size({type:'cart'}),rack=size({type:'rack'});
+  assert.ok(rack.y>bench.y&&bench.y>cart.y&&cart.y>0);
+  assert.ok(bench.x>cart.x&&rack.x>cart.x);
+  const copy=size({type:'bench',width:3.1,depth:.85});
+  assert.ok(Math.abs(copy.x-2*bench.x)<1e-6);
+  assert.ok(Math.abs(copy.z-bench.z)<1e-6);
+  assert.equal(facilityAppearance({type:'facility'}),null);
+  assert.equal(facilityAppearance({type:'mill'}),null);
+  const frame=equipmentFrame('facility',2.7,1.3);
+  assert.equal(frame.width,2.7);
+  assert.equal(frame.depth,1.3);
+});
+
+test('三维外观分别追踪规格、单机指定、当前布局和设施，不按库存推算',()=>{
+  const d=sample(),r=d.resources[0];
+  r.appearanceId='newer';
+  r.assets=[{id:'device',code:'EQ-22',active:true,stationId:'a',appearanceId:'personal'},
+    {id:'spare',code:'EQ-23',active:true}];
+  d.layouts[0].fixtures=[{modelId:'rack'},{modelId:'rack'}];
+  const get=visualReferences(d);
+  assert.equal(get('newer').specs[0],r);
+  assert.equal(get('newer').stations.length,0);
+  assert.equal(get('personal').assets[0].asset.id,'device');
+  assert.equal(get('current').stations[0].station.id,'a');
+  assert.equal(get('rack').places[0].items.length,2);
+  const glb={...d.sceneModels[2],resourceId:r.id};
+  d.resources.push({...r,id:'different'});
+  assert.deepEqual(applicable(d,glb),[r]);
+  assert.deepEqual(applicable(d,{...glb,active:false}),[]);
+});
+
+test('预置隐藏后保留原有映射与管理检索，限制新指派及不匹配的卧式副本',()=>{
+  const d=sample(),r=d.resources[0];
+  const m={...d.sceneModels[0],code:'HMC-01',shape:'horizontal',type:'mill',name:'卧式加工中心',hidden:true};
+  d.sceneModels=[m];
+  d.typeCatalog={equipment:[{id:'hmc',shape:'horizontal',active:true}]};
+  Object.assign(r,{stationType:'mill',equipmentTypeId:'hmc'});
+  assert.equal(presetOf(d,'hmc'),undefined);
+  assert.equal(presetOf(d,'hmc',{assigned:true}),m);
+  assert.deepEqual(applicable(d,m),[]);
+  const copy={...m,id:'copy',builtin:false,templateId:m.id,hidden:false};
+  assert.deepEqual(applicable(d,copy),[r]);
+  r.equipmentTypeId='vmc';
+  assert.deepEqual(applicable(d,copy),[]);
+  assert.equal(matches(d,'HMC-01',right=>right==='models.read')[0].kind,'三维外观');
+  assert.deepEqual(matches(d,'HMC-01'),[]);
+  const s={resourceTab:'visuals',filter:'system',visualState:'hidden',id:m.id,q:''};
+  const view=resources({d,s,can:right=>right==='models.read'});
+  assert.match(view.body,/已隐藏/);
+  assert.doesNotMatch(view.body,/资源设置|上传外观/);
+  assert.doesNotMatch(view.drawer.actions,/scene.copy|scene.visibility|scene.status/);
+});
+
+test('辅助设施共用台账的卡片、列表和详情导航，按款式与可见布局实例独立计数',()=>{
+  const d=sample();
+  d.factory.areaId='';
+  d.sceneModels.push({id:'cart',type:'cart',name:'周转料车',code:'SYS-CART',active:true,builtin:true,width:0.92,depth:1.1},
+    {id:'rack',type:'rack',name:'自有货架',code:'OWN-RACK',active:false,custom:true,width:1.2,depth:0.7});
+  d.layouts[0].fixtures=[{modelId:'cart',name:'上料车'},{modelId:'cart',name:'下料车'}];
+  d.layouts[0].stations[1].placed=false;
+  d.areas.push({id:'B',name:'二车间'});
+  d.layouts.push({areaId:'B',stations:[],fixtures:[{modelId:'cart',name:'备料车'}]});
+  const before=structuredClone(d);
+  const s={resourceTab:'models',id:'cart',q:'',filter:'fixtures',availability:''};
+  const ctx={d,s,stockFilters:{q:'001',filter:'machine'},can:()=>true};
+  for(const resourceCards of [true,false]){
+    s.resourceCards=resourceCards;
+    const {body,drawer}=resources(ctx);
+    assert.match(body,/制造资源库/);
+    assert.match(body,/全部规格 <b>1<\/b>/);
+    assert.doesNotMatch(body,/设施类型|全部设施|aria-label="资源类别"|data-catalog="filter"/);
+    assert.match(body,/data-id="facilities" aria-pressed="true">辅助设施 <b>2 款/);
+    assert.match(body,/2 款辅助设施 · 3 处布局引用 · 不计入库存/);
+    assert.match(body,/共 2 款/);
+    assert.match(body,/已引用 <b>1<\/b>/);
+    assert.match(body,/未引用 <b>1<\/b>/);
+    assert.match(body,/已停用 <b>1<\/b>/);
+    assert.match(body,/0.92 × 1.10 m/);
+    assert.match(body,/2 个车间 · 3 处布局引用/);
+    assert.match(body,resourceCards?/rs-spec-grid/:/rs-ledger rs-models/);
+    assert.doesNotMatch(body,/返回台账|登记数量|已领用|实物与批次|data-card-model="rack"|新增规格/);
+    assert.equal(drawer.ref,'SYS-CART');
+    assert.match(drawer.body,/上料车、下料车/);
+    assert.match(drawer.body,/备料车/);
+  }
+  // Old saved categories must never turn this view back into a machine catalogue.
+  Object.assign(s,{filter:'stations',availability:'used',id:'current'});
+  const stations=resources(ctx);
+  assert.match(stations.body,/1 款辅助设施 · 3 处布局引用/);
+  assert.match(stations.body,/SYS-CART/);
+  assert.doesNotMatch(stations.body,/设备外观|改装车床|OWN-RACK/);
+  assert.ok(!stations.drawer);
+  Object.assign(s,{filter:'rack',availability:'disabled',q:'货架',id:'cart'});
+  const inactive=resources(ctx);
+  assert.match(inactive.body,/共 1 款/);
+  assert.match(inactive.body,/OWN-RACK/);
+  assert.ok(!inactive.drawer);
+  assert.deepEqual(d,before);
+});
+
+test('仅在所属设备规格中展示企业设备外观，辅助设施筛选不改变规格合计',()=>{
+  const d=sample(),s={resourceTab:'stock',filter:'machine',q:'001',id:'r'};
+  Object.assign(d.sceneModels[2],{resourceId:'r',code:'OWN-01'});
+  const ctx={d,s,appearanceFilters:{filter:'all',q:'改装'},can:()=>true};
+  const stock=resources(ctx);
+  assert.match(stock.body,/辅助设施 <b>0 款/);
+  assert.match(stock.body,/共 1 个规格/);
+  assert.match(stock.drawer.body,/本规格外观 · 1 款/);
+  assert.match(stock.drawer.body,/改装车床/);
+  assert.doesNotMatch(stock.drawer.body,/scene.status/);
+  d.factory.areaId='';
+  assert.match(resources(ctx).drawer.body,/scene.status/);
+  Object.assign(s,{resourceTab:'models',filter:'all',q:'改装',id:'personal'});
+  const {body,drawer}=resources(ctx);
+  assert.doesNotMatch(body,/data-card-model="personal"|改装车床/);
+  assert.match(body,/0 处布局引用 · 不计入库存/);
+  assert.ok(!drawer);
+  ctx.can=right=>right!=='models.read';
+  const hidden=resources(ctx);
+  assert.doesNotMatch(hidden.body,/辅助设施|改装车床|data-card-model|布局引用|新增设施/);
+  assert.ok(!hidden.drawer);
+});
+
+test('资源卡区分登记实物数量与材料可用量，无模型权限时隐藏模型信息',()=>{
+  const d=sample(),machine=d.resources[0];
+  machine.assets=[{state:'inUse',active:true,available:0,areaId:'A',stationId:'a'}];
+  d.resources.push({id:'stock',code:'RM-01',type:'material',name:'铝棒',unit:'件',active:true,models:[],
+    assets:[{state:'available',active:true,available:38,areaId:'A',location:'料架'}]});
+  const {body}=resources({d,s:{q:'',filter:''},can:()=>false});
+  assert.match(body,/登记数量 <b>1 台<\/b>/);
+  assert.match(body,/可用量 <b>38 件<\/b>/);
+  assert.doesNotMatch(body,/工程模型|系统预置|data-card-model/);
+});
+
+test('资源类别和状态分别按另一组筛选结果计数，搜索和位置限制同时生效',()=>{
+  const d=sample();
+  const asset=(code,state,areaId='A')=>({code,state,areaId,available:state==='available'?1:0,active:true});
+  const gauge=(id,...assets)=>({id,name:'量具',type:'gauge',code:id,unit:'件',active:true,models:[],assets});
+  d.resources.push(
+    gauge('G1',asset('QC-1','unconfirmed'),asset('QC-2','unconfirmed')),
+    gauge('G2',asset('QC-3','available')),
+    gauge('G3',asset('QC-4','unconfirmed','B')),
+    gauge('G4',asset('CAL-5','unconfirmed'))
+  );
+  const s={q:'QC-',filter:'gauge',areaFilter:'A',availability:'unconfirmed'};
+  for(const resourceCards of [true,false]){
+    const {body}=resources({d,s:{...s,resourceCards},can:()=>true});
+    assert.match(body,/检测与量具 <b>1<\/b>/);
+    assert.match(body,/待校准 <b>1<\/b>/);
+    assert.match(body,/共 1 个规格/);
+    assert.match(body,/G1/);
+    assert.doesNotMatch(body,/G[234]/);
+  }
+});
 
 test('只有名称时推荐相近结构，三维预置不影响工程档案或实物数',()=>{
   const d=sample(),spec=d.resources[0],before=structuredClone(d);
@@ -92,7 +307,7 @@ test('原地试算替换完整占地，冲突工位阻止同步，默认和未�
 
 test('新增预置使用不同的三维结构，底面居中且不超过标称占地',()=>{
   const vertices=new Set();
-  for(const [shape,w,d] of [['compact',2.85,2.1],['flat',4.1,1.5],['gantry',4.3,4],['drill',0.9,1.4]]){
+  for(const [shape,w,d] of [['compact',2.85,2.1],['flat',4.1,1.5],['gantry',4.3,4],['drill',0.9,1.4],['horizontal',3.8,4.2],['generic',2.4,2]]){
     const scene=presetShape(shape,'',w,d);
     const box=new Box3().setFromObject(scene),size=box.getSize(new Vector3()),center=box.getCenter(new Vector3());
     assert.ok(Math.abs(box.min.y)<1e-5&&Math.abs(center.x)+Math.abs(center.z)<1e-5,shape);
@@ -102,15 +317,42 @@ test('新增预置使用不同的三维结构，底面居中且不超过标称�
     vertices.add(count);
     assert.ok(count>1000&&usesWholeModel({shape}),shape);
   }
-  assert.equal(vertices.size,4);
+  assert.equal(vertices.size,6);
+});
+
+test('体验车床外观能定位数控面板和刀具，三色灯仅跟随采集信号',async()=>{
+  for(const [shape,width,depth] of [['slant',3.6,2.1],['wide',4.12,2.36]]){
+    const file=new URL('../backend/examples/experience/cnc-'+shape+'.glb',import.meta.url);
+    const scene=await parseAppearance(new Blob([await readFile(file)]),{width,depth,front:0});
+    const parts=indexInspectionParts(scene);
+    assert.deepEqual(parts.ids,['spindle','table','tool','panel']);
+    assert.ok(parts.extent('panel').y>.84&&parts.center('panel').z>.8);
+    const bounds=new Box3().setFromObject(scene),size=bounds.getSize(new Vector3());
+    assert.ok(Math.abs(bounds.min.y)<1e-5&&size.x<=width+.001&&size.x>width*.96&&size.z<=depth+.001);
+    const apply=bindSignalLamps(scene);
+    for(const [state,lit] of [['运行','green'],['告警','red'],['待机','amber'],['未采集',null]]){
+      apply(stationVisual(state,'执行中'));
+      const lights=[];
+      scene.traverse(node=>{
+        if(node.material?.emissive?.getHex())lights.push(node.material.userData.minimomLamp);
+      });
+      assert.deepEqual(lights,lit?[lit]:[]);
+    }
+  }
+  assert.equal(bindSignalLamps(await parseAppearance(new Blob([testModel()]),{width:2,depth:2,front:0})),null);
 });
 
 test('全景只对标注部件定位，车间合批不增加分件，旋转后焦点跟随实物',async()=>{
-  for(const shape of ['compact','flat','gantry','drill']){
+  for(const shape of ['compact','flat','gantry','drill','horizontal']){
     assert.deepEqual(indexInspectionParts(presetShape(shape,'',3,2)).ids,[]);
     const model=presetShape(shape,'',3,2,{inspection:true});
     const indexed=indexInspectionParts(model);
-    assert.deepEqual(indexed.ids,['spindle','table',...(['gantry','drill'].includes(shape)?['tool']:[]),'panel']);
+    assert.deepEqual(indexed.ids,['spindle','table',...(['gantry','drill','horizontal'].includes(shape)?['tool']:[]),'panel']);
+    if(shape==='horizontal'){
+      assert.ok(indexed.center('tool').x<indexed.center('spindle').x);
+      assert.ok(indexed.center('tool').x>indexed.center('table').x);
+      assert.ok(Math.abs(indexed.center('tool').y-indexed.center('spindle').y)<.02);
+    }
     const center=indexed.center('panel');
     model.rotation.y=Math.PI/2;
     const rotated=indexInspectionParts(model).center('panel');

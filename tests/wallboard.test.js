@@ -22,13 +22,24 @@ test('A running spindle can coexist with a blocked job and expires independently
   assert.equal(device({kind:'mill'},0).key,'none');
 });
 
-test('First article is an executing operation and an inspection, one handoff appears once',()=>{
+test('A submitted first article counts only as inspection, one handoff appears once',()=>{
   const first={...station,progress:{kind:'first'},counts:{first:1,ready:2}};
   const r=summarize({...data,stations:[first,{...station,signal:null,counts:{technical:2},progress:null}],
     transfers:[{state:'transit',target:'QC'},{state:'discrepancy',source:'A'}]},3000);
   assert.equal(r.stats.valid,1);
   assert.equal(r.stats.inspect,1);
-  assert.equal(r.stats.active,1);
+  assert.equal(r.stats.active,0);
+  assert.equal(r.stats.first,1);
+  const repeat=summarize({...data,stations:[{...first,progress:{kind:'first',retest:true}}]},3000);
+  assert.equal(repeat.rows[0].job.name,'首件复验');
+  for(const [retest,expected] of [[false,'待报首件'],[true,'退修待重报']]){
+    const current={...station,progress:{kind:'running',done:0,awaitingReport:true,retest},counts:{running:1}};
+    const w=summarize({...data,stations:[current]},3000);
+    assert.equal(w.rows[0].job.name,expected);
+    assert.equal(w.stats.active,1);
+    assert.equal(w.stats.first+w.stats.inspect,0);
+  }
+  assert.equal(repeat.issues.find(i=>i.kind==='first').label,'首件复验');
   assert.equal(r.stats.blocked,2);
   assert.equal(r.stats.ready,2);
   assert.equal(r.stats.transfers,2);
@@ -62,7 +73,7 @@ test('A scoped machine and task chart counts linked channels and each operation 
     {...station,signal:null,kind:'qc',counts:{ready:2}}]},3000);
   const {machines,phases}=distributions(rows);
   assert.deepEqual(machines.map(x=>x.n),[1,0,0,0,0]);
-  assert.deepEqual(phases.map(x=>x.n),[2,2,1,1,3]);
+  assert.deepEqual(phases.map(x=>x.n),[2,2,0,1,4]);
   assert.deepEqual(intervals('RRA..R').map(x=>x.size),[2,1,2,1]);
 });
 

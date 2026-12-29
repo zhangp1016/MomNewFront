@@ -9,6 +9,7 @@ from asyncua import Server, ua
 from .guard_store import Lab
 from .profiles import AUX, FIELDS, MEASUREMENTS
 from .runtime import Runtime, millis
+from .showcase import Demonstrator
 from .signals import signal
 
 LOG = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ async def next_second():
     return millis() // 1000 * 1000
 
 
-async def opcua(source, runtime):
+async def opcua(source, runtime, demonstrator=None):
     if not source.simulated:
         raise ValueError("only virtual signals allowed")
     server = Server()
@@ -38,7 +39,7 @@ async def opcua(source, runtime):
     async with server:
         while True:
             at = await next_second()
-            frame = signal(source, runtime, at)
+            frame = signal(source, runtime, at, demonstrator)
             if frame is None:
                 continue
             stamp = datetime.fromtimestamp(at / 1000, UTC)
@@ -79,7 +80,7 @@ def shdr(row, at):
     return (stamp + "".join(f"|{k}|{items.get(k, 'UNAVAILABLE')}" for k in keys) + "\n").encode()
 
 
-async def adapter(source, runtime, port=7872):
+async def adapter(source, runtime, port=7872, demonstrator=None):
     if not source.simulated:
         raise ValueError("only virtual signals allowed")
     writers = set()
@@ -104,7 +105,7 @@ async def adapter(source, runtime, port=7872):
     try:
         while server.is_serving():
             at = await next_second()
-            frame = signal(source, runtime, at)
+            frame = signal(source, runtime, at, demonstrator)
             if frame is None:
                 continue
             latest = shdr(frame, at)
@@ -121,6 +122,7 @@ async def adapter(source, runtime, port=7872):
 
 
 async def run(sources, directory, shdr_port=7872):
+    demonstrator = Demonstrator.load(directory)
     runtime = Runtime(directory)
     try:
         async with asyncio.TaskGroup() as group:
@@ -128,8 +130,8 @@ async def run(sources, directory, shdr_port=7872):
                 if site.simulated:
                     Lab(runtime, site).restart()
                     if site.protocol == "opcua":
-                        group.create_task(opcua(site, runtime))
+                        group.create_task(opcua(site, runtime, demonstrator))
                     else:
-                        group.create_task(adapter(site, runtime, shdr_port))
+                        group.create_task(adapter(site, runtime, shdr_port, demonstrator))
     finally:
         runtime.close()

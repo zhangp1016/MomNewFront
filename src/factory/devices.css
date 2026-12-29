@@ -1,15 +1,54 @@
 /* 采集、程序交接和监护沿用设备全景的表面色与字号。 */
-.fx-signal-note,.fx-monitor-banner,.fx-program-ready,.fx-device-record>header,
+.fx-monitor-banner,.fx-program-ready,.fx-device-record>header,
 .fx-evidence-line,.fx-evidence-line>span,.fx-device-trail summary {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
 }
-.fx-monitor-banner,.fx-signal-note,.fx-program-ready,.fx-device-record {
+.fx-monitor-banner,.fx-program-ready,.fx-device-record {
   font-size:13px; min-width:0; overflow-wrap:anywhere; line-height:1.55;
   border:1px solid var(--panel-rule); border-radius:10px; padding:12px 14px; margin:8px 0;
 }
-.fx-signal-note,.fx-monitor-banner,.fx-program-ready { background:var(--panel-inset); }
-.fx-monitor-banner>.ui-icon,.fx-evidence-line .ui-icon,.fx-device-trail summary,.fx-signal-note b { color:var(--icon-accent); }
-.fx-program-ready,.fx-signal-note { justify-content:space-between; }
+.fx-monitor-banner,.fx-program-ready { background:var(--panel-inset); }
+.fx-monitor-banner>.ui-icon,.fx-evidence-line .ui-icon,.fx-device-trail summary { color:var(--icon-accent); }
+.fx-program-ready { justify-content:space-between; }
+
+/* Live readings remain visible while installation metadata stays folded. */
+.fx-device-glance { padding:13px; container-type:inline-size; }
+.fx-glance-line,.fx-device-glance summary,.fx-operation-name span,.fx-block-reason summary {
+  display:flex; gap:6px; align-items:center; justify-content:space-between; min-width:0;
+}
+.fx-glance-line { overflow-wrap:anywhere; }
+.fx-glance-line .pill { flex-shrink:0; }
+.fx-device-glance strong { font-size:17px; line-height:1.45; }
+.fx-device-glance summary,.fx-glance-time,.fx-operation-name span {
+  flex-wrap:wrap; color:var(--muted); font-size:13px; font-weight:400;
+}
+.fx-device-glance summary,.fx-block-reason summary { cursor:pointer; list-style:none; min-height:30px; }
+.fx-device-glance summary::-webkit-details-marker,.fx-block-reason summary::-webkit-details-marker { display:none; }
+.fx-device-glance summary { justify-content:flex-start; margin-top:4px; overflow-wrap:anywhere; }
+.fx-device-glance summary span:last-child { display:flex; align-items:center; gap:3px; margin-left:auto; color:var(--icon-accent); }
+.fx-device-glance .ui-icon,.fx-operation-name .ui-icon,.fx-block-reason .ui-icon { width:15px; height:15px; flex-shrink:0; }
+.fx-device-glance details[open]>summary .ui-icon,.fx-block-reason[open] .ui-icon:last-child { transform:rotate(180deg); }
+.fx-device-glance details[open]>div { padding-block:6px; border-top:1px solid var(--panel-rule); }
+.fx-signal-source { padding:2px 5px; font-size:12px; border-radius:4px; background:var(--panel-inset); color:var(--icon-accent); }
+.fx-device-glance .mc-strip { background:var(--panel-inset); margin:6px 0; padding:9px 0; border-radius:9px; gap:0; grid-template-columns:1.2fr 1fr 1.25fr; }
+.fx-device-glance .mc-strip>div { display:flex; flex-wrap:wrap; align-items:baseline; gap:1px 5px; text-align:left; padding:0 9px; border-radius:0; }
+.fx-device-glance .mc-strip>div+div { border-left:1px solid var(--panel-rule); }
+.fx-device-glance .mc-strip small:first-child { width:100%; }
+.fx-device-glance .mc-strip small:last-child { font-size:11px; }
+.fx-device-glance .mc-strip b { font-size:19px; }
+.fx-glance-time { margin-top:8px; font-variant-numeric:tabular-nums; }
+.fx-glance-time button.ui-link { color:var(--status-warn-text,var(--card-red)); font-size:13px; }
+.fx-operation-name { flex-wrap:wrap; margin-block:7px; }
+.fx-operation-name strong { font-size:15px; }
+.fx-block-reason { background:var(--status-danger-bg); color:var(--status-danger-text); padding:3px 9px; border-radius:7px; font-size:13px; margin:7px 0; }
+.fx-block-reason summary span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.fx-block-reason:not([open]) summary span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.fx-block-reason[open] summary { padding-block:4px; }
+.fx .detail-section>.fx-work-progress { height:6px; margin:7px 0 2px; }
+@container (max-width:300px) {
+  .fx-device-glance .mc-strip>div { padding-inline:6px; }
+  .fx-device-glance .mc-strip b { font-size:17px; width:100%; }
+}
 .fx-monitor-banner>span:first-of-type,.fx-device-record>header strong { margin-right:auto; }
 .fx-program-ready>b,.fx-device-record>header strong,.fx-evidence-line>span { min-width:0; }
 .fx-device-record>header strong { font-size:15px; }

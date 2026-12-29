@@ -32,13 +32,16 @@ def prop(mid, x=5, z=1):
 async def test_catalogue_and_station_changes_are_atomic(site):
     _, admin = site
     initial = await workspace(admin)
-    assert len(initial["sceneModels"]) == 10
+    assert len(initial["sceneModels"]) == 13
     assert {m["shape"] for m in initial["sceneModels"]} == {
         "lathe",
         "compact",
         "flat",
         "mill",
         "gantry",
+        "horizontal",
+        "generic",
+        "manual",
         "drill",
         "qc",
         "rack",
@@ -98,7 +101,9 @@ async def test_unplacing_preserves_assignments_and_checks_ledger(site):
     station = await write(admin, "station.save", **STATION)
     owner = await write(admin, "person.save", **{**STAFF, "stationIds": [station]})
     await write(admin, "station.assign", id=station, personId=owner)
-    rid = await write(admin, "resource.save", code="VMC", name="立加", type="machine", unit="台")
+    rid = await write(
+        admin, "resource.save", code="VMC", name="立加", type="machine", unit="台", stationType="mill"
+    )
     await write(
         admin, "asset.save", resourceId=rid, code="EQ01", stationId=station, source="采购", location="车间"
     )

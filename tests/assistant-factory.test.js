@@ -91,6 +91,18 @@ test('设备断采只显示信号和来源，不能将过期的待机状态解�
   assert.match(stations(d,p,'CNC-011 能接单吗？',{}).title,/未找到/);
 });
 
+test('预留工位保留工序核对和工位链接，不计入设备采集异常',()=>{
+  const empty={...d,stations:[{...d.stations[0],machineInstalled:false}]};
+  const reply=stations(empty,p,'CNC-01 能接下一批吗？',{});
+  assert.match(reply.title,/未安装设备/);
+  assert.equal(reply.links[0].kind,'station');
+  assert.doesNotMatch(JSON.stringify(reply),/全景|采集过期|模拟采集/);
+  const impact=stations(empty,p,'CNC-01 影响哪些订单？',{});
+  assert.equal(impact.subtitle,'未安装设备');
+  assert.equal(impact.links.at(-1).kind,'station');
+  assert.equal(stations(empty,p,'哪些工位采集异常？',{}).rows.length,0);
+});
+
 test('快照与历史只显示转义后的内容，无原业务链接或表单',()=>{
   const answer=snapshot({...draft(d,p,'返单',anchor),title:'<script>alert(1)</script>',secret:'bad'});
   assert.ok(!('links' in answer)&&!('secret' in answer));

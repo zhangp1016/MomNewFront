@@ -79,8 +79,8 @@ def solid(p):
     return shape, volume
 
 
-def write(p):
-    shape, expected = solid(p)
+def write(p, *, design=solid):
+    shape, expected = design(p)
     dest = ROOT / p.key
     dest.mkdir(exist_ok=True, parents=True)
     step = dest / (p.key + ".step")

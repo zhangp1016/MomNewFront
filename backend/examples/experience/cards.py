@@ -88,12 +88,9 @@ def route(p):
         setup, tools, _, check, scope = operation(p, stage)
         name = p.names[stage - 1]
         station = p.stations[stage - 1]
-        unit = (
-            "数控车床"
-            if station.startswith("TC")
-            else "立式加工中心"
-            if station.startswith("VMC")
-            else "检验台"
+        unit = {"TC": "数控车床", "QC": "检验台", "VMC": "立式加工中心"}[station.split("-")[0]]
+        unit = {"VMC-03": "钻铣加工中心", "VMC-05": "龙门加工中心", "VMC-06": "高速立式加工中心"}.get(
+            station, unit
         )
         rows.append(
             (

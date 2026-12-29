@@ -1,3 +1,4 @@
+import {canMonitor} from './floor-plan.js';
 import {request,sitePath} from './api.js';
 import {bar,esc,hint,link,lookup,tag,when} from './ui.js';
 import {canAt} from './areas.js';
@@ -34,7 +35,7 @@ export function lotProgress(ctx,p,b,v){
 
 export function stationPanel(ctx,lots){
   const ids=new Set(lots.flatMap(({b})=>b.tasks.filter(t=>t.state!=='completed').map(t=>t.stationId)));
-  const stations=(ctx.d.stations||[]).filter(st=>ids.has(st.id)&&st.active&&st.type!=='qc'&&
+  const stations=(ctx.d.stations||[]).filter(st=>ids.has(st.id)&&canMonitor(ctx.d,st)&&st.type!=='qc'&&
     canAt(ctx,st.id,'stations.read')&&canAt(ctx,st.id,'engineering.read')&&canAt(ctx,st.id,'snapshots.read'));
   if(!stations.length)return '';
   return `<section class="fx-sheet pa-signals"><header><h2>相关工位采集快照</h2>

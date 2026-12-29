@@ -107,7 +107,24 @@ function fileList({labels,kind,filter,options,ready,query,filtered},selected,ref
     <div class="pa-index">${filtered.map(f=>`<div>${documentButton(f,selected,true)}
       <small>${esc(refs.get(f.id)?.map(x=>(all?refLabels[referenceState(x.v,ready)]+' · 工艺 '+x.v.version+' · ':'')+x.scope).join('，')||'待整理 · 尚无可见引用')}</small></div>`).join('')||hint('当前条件下没有可见文件。')}</div>`;
 }
-function viewer(ctx,f,refs,all,p){
+// The image is an authorized sibling, never a render of the engineering original.
+// A locked package may use an older picture even when the catalog cover has changed.
+export function stepReference(ctx,p,f,files,drawing){
+  if(f.kind!=='part'||!/\.(step|stp)$/i.test(f.name))return '';
+  const image=(!drawing||drawing===f.version)&&files.find(file=>
+    file.kind==='image'&&file.version===f.version&&canPreview(ctx,file)&&
+    p.files.some(visible=>visible.id===file.id&&visible.version===f.version&&visible.kind==='image'));
+  const info=['STEP',p.drawingNo?'图号 '+p.drawingNo:'图号未登记','文件版次 '+f.version,formatSize(f.size)];
+  return `<div class="pa-model-reference">
+    <strong>${esc(info.join(' · '))}</strong>
+    ${image?`<div class="pa-paper" data-arc-preview="${esc(image.id)}" aria-live="polite"></div>
+      <small>同版产品图 · ${esc(image.name)}，仅供辨认外形。</small>`:
+      `<div class="pa-blank">${icon('product')}<small>暂无可查看的同版产品图</small></div>`}
+    <small>${ctx.can('documents.download')?'下载的是所选 STEP 原件，请用工程软件核对尺寸。':'当前权限仅可查看资料信息。'}</small>
+  </div>`;
+}
+
+function viewer(ctx,f,refs,all,p,files,drawing){
   if(!f)return `<section class="pa-view pa-blank">${icon('folder')}${hint('暂无可预览的文件')}</section>`;
   const {can}=ctx;
   const viewable=canPreview(ctx,f);
@@ -126,7 +143,7 @@ function viewer(ctx,f,refs,all,p){
       <small>${esc(f.name)} · ${formatSize(f.size)}</small></div>
       ${bar(viewable&&btn('preview-file','放大',f.id,'expand'),download&&btn('download','下载',f.id,'download','ui-secondary',f.name))}</div>
     ${f.kind==='program'?`<div class="pa-nc">${icon('program')}仅供技术核对，预览和下载不代表程序已交接。</div>`:''}
-    ${viewable?`<div class="pa-paper" data-arc-preview="${esc(f.id)}" aria-live="polite">${hint('正在读取原件…')}</div>`:fallback}
+    ${viewable?`<div class="pa-paper" data-arc-preview="${esc(f.id)}" aria-live="polite">${hint('正在读取原件…')}</div>`:stepReference(ctx,p,f,files,drawing)||fallback}
     <div class="pa-foot">${detail}${all&&f.kind==='drawing'&&p.currentDrawing===f.version?tag('新批适用图版','ok'):''}
     ${all&&p.active&&can('drawings.receive')&&(f.kind==='drawing'||can('products.edit'))?link('file.upload','上传新版',p.id,f.id):''}
      ${canSet?link('drawing.effect','设为新批适用图版',f.id,f.version):''}
@@ -160,7 +177,7 @@ function production(ctx,p,a,set,setupDetails){
     `<div class="pa-split"><div class="pa-library">
       ${all?heading('文件管理',files.length+' 份原件'):`<div class="pa-modes">${action('steps','按工序','process',!list)}${action('type','按类型','layers',list)}</div>`}
       ${list?fileList(index,selected,refs,all):routePanel(ctx,p,set,selected,setupDetails)}
-    </div>${viewer(ctx,selected,refs,all,p)}</div>`;
+    </div>${viewer(ctx,selected,refs,all,p,files,all?'':v.drawing)}</div>`;
 }
 
 export function archiveView(ctx,p,{setupDetails,versionActions},pages){

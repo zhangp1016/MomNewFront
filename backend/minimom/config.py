@@ -12,12 +12,13 @@ ROOT = BACKEND.parent
 API = "/api/v1"
 LOCAL_DB = f"sqlite+aiosqlite:///{BACKEND / '.local' / 'minimom.sqlite3'}"
 LOOPBACK = {"127.0.0.1", "localhost"}
+LAN_NETWORKS = tuple(ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MINIMOM_", hide_input_in_errors=True, frozen=True)
 
-    environment: Literal["local", "production"] = "local"
+    environment: Literal["local", "production", "lan_trial"] = "local"
     public_origin: str = "http://localhost:8100"
     database_url: SecretStr = SecretStr(LOCAL_DB)
     session_minutes: int = Field(default=480, ge=5, le=1440)
@@ -37,9 +38,16 @@ class Settings(BaseSettings):
     serve_ui: bool = False
     ui_build: Path = ROOT / "dist-api"
     mdc_directory: Path | None = None
+    trial_simulator_port: int | None = Field(default=None, ge=1024, le=65535)
     experience_directory: Path | None = None
     backup_directory: Path | None = None
     backup_days: int = Field(default=14, ge=2, le=365)
+
+    @property
+    def trial_simulator_origin(self) -> str | None:
+        if self.environment == "lan_trial" and self.trial_simulator_port is not None:
+            return f"http://127.0.0.1:{self.trial_simulator_port}"
+        return None
 
     @property
     def local_lab(self) -> Path | None:
@@ -56,10 +64,14 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_site(self):
         if (ROOT / "pilot-release.json").exists() and (
-            self.environment != "production" or self.experience_directory or self.mdc_directory
+            self.environment == "local" or self.experience_directory or self.mdc_directory
         ):
-            raise ValueError("Pilot release requires production settings without a local lab")
+            raise ValueError("Pilot release requires a deployed site without a local lab")
         site = urlsplit(self.public_origin)
+        if self.trial_simulator_port is not None and (
+            self.environment != "lan_trial" or self.trial_simulator_port == site.port
+        ):
+            raise ValueError("Simulator intake requires a separate LAN trial loopback port")
         if (
             not site.hostname
             or site.scheme not in ("https", "http")
@@ -80,6 +92,20 @@ class Settings(BaseSettings):
         if self.environment == "production":
             if site.scheme != "https" or database.drivername != "postgresql+asyncpg" or not database.database:
                 raise ValueError("Production requires an HTTPS origin and a PostgreSQL database")
+        elif self.environment == "lan_trial":
+            # One exact RFC 1918 origin. Never widen the production or local allowlists.
+            address = ip_address(site.hostname)
+            if (
+                site.scheme != "http"
+                or not any(address in network for network in LAN_NETWORKS)
+                or database.drivername != "postgresql+asyncpg"
+                or not database.database
+                or self.experience_directory
+                or self.mdc_directory
+                or self.ai_mode != "off"
+                or self.ai_allow_external
+            ):
+                raise ValueError("LAN trial requires a private HTTP IPv4 origin, PostgreSQL and AI off")
         elif site.hostname not in LOOPBACK:
             raise ValueError("Local mode is loopback only")
         if self.backup_directory is not None and (
@@ -130,7 +156,7 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> set[str]:
-        if self.environment == "production":
+        if self.environment != "local":
             return {self.public_origin}
         site = urlsplit(self.public_origin)
         suffix = f":{site.port}" if site.port else ""
@@ -146,6 +172,8 @@ class Settings(BaseSettings):
 
     @property
     def cookie(self) -> str:
+        if self.environment == "lan_trial":
+            return f"minimom_trial_{urlsplit(self.public_origin).port or 80}"
         return "__Host-minimom" if self.secure else f"minimom_local_{urlsplit(self.public_origin).port or 80}"
 
 

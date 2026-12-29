@@ -235,6 +235,22 @@ async def test_v0999_snapshot_and_migration(tmp_path):
             snapshot(db, tmp_path / "no.db", from_v0999=True)
 
 
+async def test_retired_station_keeps_published_history_out_of_new_dispatch(catalog):
+    _, admin = catalog
+    old = await write(admin, "station.save", **STATION)
+    new = await write(admin, "station.save", **{**STATION, "code": "CNC-02", "x": 6})
+    pid = await part(admin, "P-104")
+    await publish(admin, pid, "A", [dict(name="粗加工", stationId=new), dict(name="精加工", stationId=old)])
+    await write(admin, "station.save", id=old, active=False, **STATION)
+    assert (await browse(admin, state="ready"))["total"] == 0
+    await publish(admin, pid, "B", [dict(name="粗加工", stationId=new), dict(name="精加工", stationId=new)])
+    ready = await browse(admin, state="ready", mode="order")
+    assert ready["total"] == 1
+    for versions in (ready["items"][0]["versions"], (await workspace(admin))["versions"]):
+        assert {v["version"]: v["effective"] for v in versions} == {"A.1": False, "B.1": True}
+        assert all(v["state"] == "published" for v in versions)
+
+
 async def test_operator_denied(catalog):
     app, admin = catalog
     pid = await part(admin, "TEST")

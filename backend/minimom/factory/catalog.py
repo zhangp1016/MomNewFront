@@ -88,6 +88,11 @@ class ProductQuery:
         return condition
 
     def applicable(self):
+        # Keep in sync with Library.effective. Old routes stay searchable.
+        inactive = select(Station.id).where(Station.workshop_id == self.shop, ~Station.active)
+        retired_step = (
+            select(1).select_from(self.steps).where(self.station.in_(inactive)).correlate(Version).exists()
+        )
         ids = self.elements(Version.file_ids, strings=True)
         attached = (
             select(1)
@@ -104,6 +109,7 @@ class ProductQuery:
         return and_(
             Version.state == "published",
             Product.active,
+            ~retired_step,
             or_(
                 Product.current_drawing.is_(None),
                 and_(Version.drawing == Product.current_drawing, attached.exists()),

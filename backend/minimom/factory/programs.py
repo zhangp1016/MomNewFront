@@ -36,7 +36,7 @@ async def eligible(job, task_id, asset_id, file_id):
     task = await job.get(Task, task_id)
     station = await job.station(task.station_id)
     machine = await installed(job.db, station)
-    ensure(machine and machine.id == asset_id and station.kind != "qc", "machine_required")
+    ensure(machine and machine.id == asset_id and station.kind not in ("manual", "qc"), "machine_required")
     batch = await job.get(Batch, task.batch_id)
     ensure(not batch.technical_hold, "technical_hold")
     ensure(task.state in {"ready", "running"} and not batch.frozen, "program_unavailable")

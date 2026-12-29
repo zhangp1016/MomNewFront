@@ -134,7 +134,7 @@ async def resolve(
     # Existing full administrators retain all management tools after an additive upgrade.
     # Other persisted grant ceilings only change on explicit role assignment.
     if wide and roles == ("admin",) and "people.manage" in rights:
-        rights.update(PILOT)
+        rights.update(PILOT | {"maintenance.record"})
     allowed = grant.station_ids if grant else legacy_stations
     full = allowed is None
     if selected:

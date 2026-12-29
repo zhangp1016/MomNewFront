@@ -106,7 +106,7 @@ class ReportCase(Action):
 
     async def execute(self, job: Job):
         station = await job.station(self.stationId)
-        ensure(station.kind != "qc", "machine_required")
+        ensure(station.kind not in ("qc", "manual"), "machine_required")
         machine = await installed(job.db, station)
         if self.taskId:
             task = await job.get(Task, self.taskId)

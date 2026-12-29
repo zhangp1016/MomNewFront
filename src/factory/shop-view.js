@@ -1,6 +1,6 @@
 import {bar,btn,esc,hint,link,listOptions,tag} from './ui.js';
 import {areaName} from './areas.js';
-import {stateOf,workStatus} from './station-data.js';
+import {stateOf,workBucket,workStatus} from './station-data.js';
 export {stateOf};
 
 const defaults={walls:true,fixtures:true,markings:true,route:true,animation:true,density:'auto',quality:'auto'};
@@ -32,11 +32,11 @@ export function displayPanel(prefs){
     ${Object.entries(controls).map(([key,label])=>`<label>${label}<input type="checkbox" data-layer="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
     ${link('reset-display','恢复默认显示')}</div>`;
 }
-export const filterMatch=(d,station,key)=>!key||(d.tasks||[]).some(t=>t.stationId===station.id&&stateOf(t)===key);
+export const filterMatch=(d,station,key)=>!key||(d.tasks||[]).some(t=>t.stationId===station.id&&workBucket(t)===key);
 export function stats(tasks,stations,key){
   const options=[['','工位'],['running','执行中'],['blocked','暂停'],['pendingInspection','待判定']];
   return options.map(([state,title])=>{
-    const count=state?tasks?.filter(t=>stateOf(t)===state).length??'—':stations.length;
+    const count=state?tasks?.filter(t=>workBucket(t)===state).length??'—':stations.length;
     return `<button data-do="shop-filter" data-id="${state}" ${state&&!tasks?'disabled':''}
       aria-pressed="${key===state&&Boolean(state)}" title="${state?'筛选'+title+'工序':'查看所有工位'}">
       <strong>${count}</strong><span>${title}</span></button>`;
@@ -52,7 +52,7 @@ export function routeFor(d,batchId,items){
   for(const t of jobs){
     if(steps.length&&steps.at(-1).task.step+1!==t.step)steps.push({placed:false});
     steps.push({machine:t.stationId,placed:placed.has(t.stationId),task:t,
-      tone:({completed:'done',running:'active',blocked:'alert',pendingInspection:'alert'})[stateOf(t)]||'next'});
+      tone:({completed:'done',running:'active',blocked:'alert',pendingInspection:'alert'})[workBucket(t)]||'next'});
   }
   return {steps,ids:[...new Set(steps.filter(s=>s.placed).map(s=>s.machine))]};
 }

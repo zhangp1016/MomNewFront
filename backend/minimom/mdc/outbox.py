@@ -48,21 +48,24 @@ class Outbox:
         row = self.db.execute("SELECT * FROM counters WHERE channel=?", (channel,)).fetchone()
         return dict(row) if row else {}
 
-    def append(self, channel, at, row):
+    def append(self, channel, at, row, *copies):
+        """Persist one canonical observation for each independently acknowledged queue."""
+        queues = (channel, *copies)
         with self.transaction():
-            prev = self.stats(channel)
-            if prev and at <= prev["at"]:
+            previous = [self.stats(key) for key in queues]
+            if any(at <= prev.get("at", 0) for prev in previous):
                 return False
-            seq = max(at, prev.get("seq", 0) + 1)
+            seq = max(at, max(prev.get("seq", 0) for prev in previous) + 1)
             sample = Observation.model_validate({"seq": seq, "capturedAt": timestamp(at), **row})
-            self.db.execute(
+            payload = sample.model_dump_json(exclude_none=True)
+            self.db.executemany(
                 """INSERT INTO counters(channel,seq,at,pending) VALUES(?,?,?,1)
                 ON CONFLICT(channel) DO UPDATE SET seq=excluded.seq, at=excluded.at, pending=pending+1""",
-                (channel, seq, at),
+                [(key, seq, at) for key in queues],
             )
-            self.db.execute(
+            self.db.executemany(
                 "INSERT INTO spool VALUES(?,?,?,?)",
-                (channel, seq, at, sample.model_dump_json(exclude_none=True)),
+                [(key, seq, at, payload) for key in queues],
             )
         return True
 

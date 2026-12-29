@@ -367,6 +367,8 @@ export function buildWorkshop(scene,renderer){
   }
   function setRoom({width,depth,walls}){
     sides=walls;
+    // Leave the area code visible below the crane from the raised overview.
+    zone.position.y=2.3;
     room.scale.set(width/24,1,depth/22);
     const size=Math.max(18,Math.hypot(width,depth)/2+1);
     sun.position.set(9,21,9).multiplyScalar(size/18);

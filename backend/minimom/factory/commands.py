@@ -29,9 +29,13 @@ from .fields import Input, ensure
 from .files import BinaryModel, UploadFile, UploadModel
 from .handoffs import HandoffAction
 from .imports import ImportRows
+from .installation_types import SaveEquipmentType, SaveStationProfile
 from .inventory import ReturnStock, StockCount
-from .layouts import SaveLayout, SaveSceneModel, SceneStatus
+from .layouts import CopyPreset, PresetVisibility, SaveLayout, SaveSceneModel, SceneStatus
+from .maintenance import RecordService
+from .model_access import ReleaseModel, SaveClient
 from .monitoring import ReportCase, ReviewCase
+from .numbering import NumberedAction, SaveNumbering
 from .point_checks import ReviewPoints
 from .production import (
     AssignTask,
@@ -67,6 +71,10 @@ Command = (
     | SaveStation
     | StationTemplate
     | SaveSceneModel
+    | CopyPreset
+    | PresetVisibility
+    | SaveClient
+    | ReleaseModel
     | SaveAppearance
     | LinkAppearance
     | SceneStatus
@@ -104,6 +112,9 @@ Command = (
     | HandoffAction
     | Disposition
     | SaveResource
+    | SaveNumbering
+    | SaveEquipmentType
+    | SaveStationProfile
     | SaveAsset
     | Calibrate
     | RevokeModel
@@ -111,6 +122,7 @@ Command = (
     | OpenChannel
     | CloseChannel
     | ReviewPoints
+    | RecordService
     | ReportCase
     | ReviewCase
     | IssueProgram
@@ -207,6 +219,22 @@ async def commit(
     # SecretStr stays masked. Never store a fast hash of a password in an audit record.
     payload = cmd.model_dump(mode="json")
     # Old clients retain the same nonce fingerprint after optional fields were introduced.
+    if isinstance(cmd, NumberedAction) and not cmd.autoNumber:
+        payload.pop("autoNumber")
+    if isinstance(cmd, SaveResource) and "stationType" not in cmd.model_fields_set:
+        payload.pop("stationType")
+    if isinstance(cmd, (SaveResource, SaveAsset, SaveStation)):
+        for key in (
+            "equipmentTypeId",
+            "stationProfileId",
+            "confirmEquipmentTypeId",
+            "retireStation",
+            "useTypeAppearance",
+        ):
+            if key not in cmd.model_fields_set:
+                payload.pop(key, None)
+    if isinstance(cmd, SaveAsset) and cmd.confirmStationType is None:
+        payload.pop("confirmStationType")
     if isinstance(cmd, Dispatch) and cmd.opening is None:
         payload.pop("opening")
     if isinstance(cmd, Dispatch) and not cmd.firstArticle:
@@ -215,6 +243,17 @@ async def commit(
         payload.pop("reworkTaskId")
     if isinstance(cmd, FirstArticle) and not cmd.measurements:
         payload.pop("measurements")
+    if isinstance(cmd, SaveLayout):
+        for pose in payload["stations"]:
+            for field in ("stationProfileId", "confirmEquipmentTypeId"):
+                if pose[field] is None:
+                    pose.pop(field)
+            if pose["confirmStationType"] is None:
+                pose.pop("confirmStationType")
+            if pose["installAssetId"] is None:
+                pose.pop("installAssetId")
+            if not pose["reserved"]:
+                pose.pop("reserved")
     if isinstance(cmd, SaveVersion):
         if cmd.inspection is None:
             payload.pop("inspection")
@@ -244,7 +283,11 @@ async def commit(
         )
         ensure(space, "module_not_connected", 503)
         # Re-check after the workshop lock. An earlier command may have revoked the session.
-        fresh = await current(db, request.cookies.get(state.settings.cookie, ""))
+        # Match session_identity's business day for an offline sample build.
+        # A live app has sample_date=None and still re-evaluates the actual day.
+        fresh = await current(
+            db, request.cookies.get(state.settings.cookie, ""), business_date=state.sample_date
+        )
         ensure(fresh == actor, "scope_changed", 403)
         prior = await db.scalar(
             select(Change).where(

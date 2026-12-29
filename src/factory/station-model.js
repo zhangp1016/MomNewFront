@@ -45,8 +45,9 @@ export function createStationModel(onPart){
         </div>`);
     }
     const info=center.querySelector('#monitor-part-info');
-    const notes={spindle:(station.type==='lathe'?'卡盘':'主轴')+' · 转速与负载',
-      table:(station.type==='lathe'?(item.model?.shape==='flat'?'刀架':'刀塔'):'工作台')+' · 进给速度',
+    const horizontal=item.model?.shape==='horizontal';
+    const notes={spindle:(station.type==='lathe'?'卡盘':horizontal?'卧式主轴':'主轴')+' · 转速与负载',
+      table:(station.type==='lathe'?(item.model?.shape==='flat'?'刀架':'刀塔'):horizontal?'回转工作台':'工作台')+' · 进给速度',
       tool:item.reading?.tool?'刀具 · '+item.reading.tool:'刀具未采集',panel:item.reading?.block?'程序段 · '+item.reading.block:'控制台 · 无程序位置反馈'};
     info.hidden=!part;
     info.innerHTML=part?`<span>${esc(notes[part])}</span>

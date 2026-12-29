@@ -1,10 +1,12 @@
+import {firstHint,firstLabel,firstPending} from './first-article.js';
 import {bindChecks,checkForm,readMeasurements} from './inspection.js';
 import {book,grid,pagedPanels,panel} from './book.js';
 import {bar,btn,count,data,fields,hint,input,link,lookup,row,select,tag,when} from './ui.js';
 
+export const reviewNotice=item=>item?.reviewConflict==='reported'?'你参与了本批报工，需其他人复核。':
+  item?.reviewConflict==='assigned'?'你是本工序操作人，需其他人复核。':'';
 const reason=label=>input('reason',label,'','text','required maxlength="120"',true);
-export const firstPending=t=>t.firstArticle==='pending'&&t.done===1;
-export const firstTag=t=>firstPending(t)?tag('首件待验','warn'):t.firstArticle==='pending'?tag('首件先检','info'):'';
+export const firstTag=t=>firstLabel(t)?tag(firstLabel(t),firstPending(t)?'warn':'info'):'';
 export const lotLabel=b=>b.purpose==='rework'?'返工批':b.purpose==='replacement'?'补投批':'';
 export const history=o=>(o.adjustments||[]).map(x=>row(x.description,x.actor+' · '+when(x.at))+hint(x.reason)+
   (x.batches||[]).map(b=>row('撤回 '+b.batchNo,b.quantity+' 件 · '+b.drawing+' / '+b.version)).join('')).join('');
@@ -57,8 +59,12 @@ export function adjustmentForm(ctx,kind,id,extra){
   }
   if(kind==='task.first'){
     const t=lookup(d.tasks,id);
-    const config=fields('首件检验 · '+t.batchNo,kind,hint(t.product+' · '+t.name+' · 图版 '+t.drawing)+
-      select('decision','检验判定',[['','请选择判定结果'],['accept','首件通过，允许继续'],['reject','退修后重新报首件']],'',true)+checkForm(d,t,'first')+reason('检验依据与实测结果'),id,'提交首检',
+    const decision=[['','请选择判定结果']];
+    if(!reviewNotice(t))decision.push(['accept','首件通过，允许继续']);
+    decision.push(['reject','退修后重新报首件']);
+    const config=fields('首件检验 · '+t.batchNo,kind,hint(t.product+' · '+t.name+' · 图版 '+t.drawing)+hint(firstHint(t))+
+      (reviewNotice(t)?hint(reviewNotice(t)+'本人不可判定通过。'):'')+
+      select('decision','检验判定',decision,'',true)+checkForm(d,t,'first')+reason('检验依据与实测结果'),id,'提交首检',
       form=>({decision:form.elements.decision.value,reason:form.elements.reason.value,measurements:readMeasurements(form)}));
     return {...config,bind:bindChecks};
   }

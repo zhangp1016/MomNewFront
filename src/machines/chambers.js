@@ -28,8 +28,10 @@ export function verticalMechanism(build,f,detail){
   const zHead=build('spindle');
   zHead.box(f.trim,0,2.324,-.098,.77,.626,.828,.052);
   zHead.box(f.ivory,0,2.32,.312,.76,.59,.156,.025);
+  zHead.box(f.blue,0,2.249,.398,.677,.086,.024);
+  for(let n=-2;n<=2;n++)zHead.box(f.raw,n*.089,2.373,.396,.043,.084,.018);
   zHead.box(f.black,0,2.16,.396,.75,.041,.018);
-  zHead.drum(f.raw,0,1.99,.12,.325,.165);
+  zHead.drum(f.blue,0,1.99,.12,.325,.165);
   zHead.drum(f.steel,0,1.872,.12,.277,.098);
   zHead.drum(f.chrome,0,1.801,.12,.192,.06);
   zHead.drum(f.seal,0,1.753,.12,.176,.034);

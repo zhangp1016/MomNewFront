@@ -42,6 +42,28 @@ test('全景容纳底座与高墙，聚焦机床不被抽屉遮挡',()=>{
   }
 });
 
+test('三排机床的默认斜视留出前后排间隙，设施、单机、俯视和手动编辑不触发抬升',()=>{
+  const layout=[-7.4,.4,7.4].map(z=>({device:true,x:-6,z,modelWidth:3.55,modelDepth:2.34,angle:0}));
+  for(const [width,height] of [[1280,720],[1920,980],[2552,1308]]){
+    const opts={width,height,fov:35,mode:'angle',regions:{header:{bottom:74},footer:{top:height-88}}};
+    const low=frameWorkshop(opts);
+    const raised=frameWorkshop({...opts,layout});
+    const camera=new PerspectiveCamera(opts.fov,width/height,.15,200);
+    camera.position.copy(raised.position);
+    camera.lookAt(raised.target);camera.updateMatrixWorld();
+    const screenY=(z,y)=>new Vector3(-6,y,z).project(camera).y;
+    for(const [rear,front] of [[layout[0],layout[1]],[layout[1],layout[2]]]){
+      assert.ok(screenY(rear.z+1.17,0)>screenY(front.z-1.17,3));
+    }
+    for(const override of [{device:false},{x:6}]){
+      assert.deepEqual(frameWorkshop({...opts,layout:[...layout.slice(0,2),{...layout[2],...override}]}),low);
+    }
+    for(const mode of [{mode:'top'},{editing:true},{items:[layout[1]]},{items:layout}]){
+      assert.deepEqual(frameWorkshop({...opts,...mode,layout}),frameWorkshop({...opts,...mode}));
+    }
+  }
+});
+
 test('全景标签使用编号，异常带状态，靠边标签仍在画布内',()=>{
   const labels=placeLabels([{id:'a',x:25,y:70,side:-1,priority:0},{id:'b',x:960,y:70,side:1,priority:2}],
     {width:980,height:600,density:'pin'});

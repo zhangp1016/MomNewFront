@@ -43,7 +43,9 @@ async def commission(admin, directory, endpoint):
             keys[receipt["id"]] = receipt["observationKey"]
         return receipt["id"]
 
-    spec = await write("resource.save", code="M", name="加工中心", unit="台", type="machine")
+    spec = await write(
+        "resource.save", code="M", name="加工中心", unit="台", type="machine", stationType="mill"
+    )
     for index in range(MACHINES):
         name = f"BENCH-{index:02d}"
         sid = await write(
