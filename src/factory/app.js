@@ -72,7 +72,7 @@ import {homeArea,restoreArea,rememberArea,canInArea,areaForm,settings,terminalSt
 import {accountMenu,headerMenus} from './navigation.js';
 import {overview as factory} from './overview.js';
 import {transfers,transferForm,queryTransfers} from './transfers.js';
-import {training,siteRoot} from '../services/site.js';
+import {training,siteRoot,siteTitle} from '../services/site.js';
 import {login,logo} from './entry.js';
 import {restoreTheme,toggleTheme} from './theme.js';
 import {demoClock,openExercises} from './exercises.js';
@@ -112,7 +112,7 @@ async function fileData(file){
 }
 export async function mountFactory(){
   document.body.classList.add('fx');
-  document.title=training?'MiniMOM · 体验工厂':'MiniMOM · 制造工作台';
+  document.title=siteTitle(training?'MiniMOM · 体验工厂':'MiniMOM · 制造工作台');
   restoreTheme();
   const app=$('#app');
   app.innerHTML='<div class="fx-loading">正在读取账号与车间权限…</div>';

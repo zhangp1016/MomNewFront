@@ -4,6 +4,7 @@
   "description": "MiniMOM 精密机加工车间管理与三维可视化",
   "scripts": {
     "dev": "vite",
+    "dev:8200": "bash backend/deploy/mdc-lab.sh --dev",
     "test": "node --test tests/*.test.js",
     "check:panorama": "node scripts/check-panorama.mjs",
     "check:engineering": "node scripts/check-engineering.mjs",

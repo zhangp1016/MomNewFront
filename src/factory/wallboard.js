@@ -1,5 +1,5 @@
 import './wallboard.css';
-import {siteRoot,training} from '../services/site.js';
+import {siteRoot,training,siteTitle} from '../services/site.js';
 import {account,logout,request,sitePath} from './api.js';
 import {icon,listOptions} from './ui.js';
 import {currentShift,summarize,subset} from './wallboard-data.js';
@@ -27,7 +27,7 @@ function fullTime(zone){
 }
 
 export function mountWallboard(app,person,area,only){
-  document.title='生产大屏 · MiniMOM';
+  document.title=siteTitle('生产大屏 · MiniMOM');
   document.documentElement.dataset.theme='dark';
   document.body.dataset.page='production';
   app.innerHTML=shell(only);

@@ -1,15 +1,17 @@
 import {esc,icon} from './ui.js';
+import {development} from '../services/site.js';
 import {barRange,distributions,intervals,rosters,runningIndicator,speedLine,weeklySeries} from './wallboard-data.js';
 import {thumbnail} from './appearance-data.js';
 
 const integer=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:0});
 const n=value=>integer.format(value);
+
 export const button=(key,symbol,title,label='')=>`<button type="button" data-wall="${key}" aria-label="${title}" title="${title}">${icon(symbol)}${label}</button>`;
 
 export function shell(only){
   return `<main class="wb" aria-label="生产大屏">
     <header class="wb-top">
-      <div class="wb-brand">${icon('brand')}<b>MiniMOM</b></div>
+      <div class="wb-brand">${icon('brand')}<b>MiniMOM</b>${development?'<span class="fx-dev-tag">开发</span>':''}</div>
       <h1>生产大屏</h1>
       <span class="wb-factory"></span>
       <label class="wb-scope" hidden><select aria-label="大屏显示范围"></select>${icon('chevron')}</label>

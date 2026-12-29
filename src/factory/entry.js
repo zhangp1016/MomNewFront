@@ -1,10 +1,13 @@
 import {icon,input,esc} from './ui.js';
-import {hasTraining,training,siteRoot,demoDay,exercise,templateDay} from '../services/site.js';
+import {hasTraining,training,siteRoot,demoDay,exercise,templateDay,development,siteTitle} from '../services/site.js';
 import {demoClock,openExercises,practiceLabel} from './exercises.js';
 import {enter,request} from './api.js';
 import {toggleTheme} from './theme.js';
 
-const trialTag=training?'<small class="fx-trial-tag">'+(exercise?'练习':'体验')+'</small>':'';
+const scope=training?(exercise?'练习':'体验'):'';
+const trialTag=development
+  ?'<span class="fx-dev-tag" title="本机开发环境 · 8200">开发<span>'+(scope||'8200')+'</span></span>'
+  :scope?'<small class="fx-trial-tag">'+scope+'</small>':'';
 export const logo=`<span class="fx-logo">${icon('brand')} MiniMOM${trialTag}</span>`;
 
 // First path to try in a newly created experience database. Records remain editable.
@@ -91,7 +94,7 @@ function trainingFields(profiles){
 
 export async function login(app,message=''){
   document.body.dataset.page='signin';
-  if(!training)document.title='MiniMOM · '+productTitle;
+  if(!training)document.title=siteTitle('MiniMOM · '+productTitle);
   document.querySelector('#world').hidden=true;
   let setup,needsFactory,profiles;
   try{

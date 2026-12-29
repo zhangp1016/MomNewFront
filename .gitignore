@@ -13,6 +13,7 @@ node_modules
 # Python service, isolated local storage and test artifacts
 backend/.venv/
 backend/.local/
+backend/.local-8200-*/
 backend/.pytest_cache/
 backend/.ruff_cache/
 backend/.mypy_cache/
